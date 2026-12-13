@@ -17,7 +17,9 @@ export function normalizeBpmToReference(
   options = {},
 ) {
   if (!Number.isFinite(bpm)) return null
-  const allowTriplets = options.allowTriplets !== false
+  // Triplet folding (2:3, 3:4) is opt-in: applied by default it drags every tempo
+  // far from the reference onto a wrong one near it (84 → 126, 150 → 113).
+  const allowTriplets = options.allowTriplets === true
 
   let candidate = bpm
   while (candidate < minBpm) candidate *= 2
@@ -140,11 +142,12 @@ export function buildOnsetStrengthSignal(points) {
   return signal.map((v) => Math.max(0, v - mean * 0.5))
 }
 
-function generalizedAutocorrelation(signal, exponent = 0.5) {
+function generalizedAutocorrelation(signal, exponent = 0.5, maxLag = Infinity) {
   const transformed = signal.map((value) => Math.pow(Math.max(0, value), exponent))
-  const autocorr = new Float64Array(transformed.length)
+  const lags = Math.min(transformed.length, Math.floor(maxLag) + 1)
+  const autocorr = new Float64Array(lags)
 
-  for (let lag = 0; lag < transformed.length; lag++) {
+  for (let lag = 0; lag < lags; lag++) {
     let score = 0
     for (let i = lag; i < transformed.length; i++) {
       score += transformed[i] * transformed[i - lag]
@@ -169,6 +172,42 @@ function findLagPeaks(autocorr, minLag, maxLag, limit = 8) {
 
   peaks.sort((a, b) => b.score - a.score)
   return peaks.slice(0, limit)
+}
+
+/** Sub-sample position of a peak from its two neighbours (parabolic fit). */
+function interpolatePeak(values, index) {
+  if (index <= 0 || index >= values.length - 1) return index
+  const a = values[index - 1]
+  const b = values[index]
+  const c = values[index + 1]
+  const denominator = a - 2 * b + c
+  if (!Number.isFinite(denominator) || denominator >= 0) return index
+  const shift = 0.5 * (a - c) / denominator
+  return index + Math.max(-0.5, Math.min(0.5, shift))
+}
+
+/**
+ * Refine a beat lag using its multiples. The peak at 4 beats is located just
+ * as precisely as the peak at 1 beat, so dividing it by 4 gives 4× the tempo
+ * resolution.
+ */
+function refineLag(autocorr, lag) {
+  const base = autocorr[Math.round(lag)] || 0
+  for (const multiple of [8, 4, 2]) {
+    const center = Math.round(lag * multiple)
+    const reach = Math.max(2, Math.ceil(multiple * 0.75))
+    if (center + reach >= autocorr.length - 1) continue
+    let best = -1
+    for (let i = center - reach; i <= center + reach; i++) {
+      if (i < 1) continue
+      if (autocorr[i] >= autocorr[i - 1] && autocorr[i] >= autocorr[i + 1] && (best < 0 || autocorr[i] > autocorr[best])) {
+        best = i
+      }
+    }
+    // Longer lags overlap less of the window, so expect a smaller score.
+    if (best > 0 && autocorr[best] >= base * 0.35) return interpolatePeak(autocorr, best) / multiple
+  }
+  return interpolatePeak(autocorr, Math.round(lag))
 }
 
 function scorePulseTrain(signal, lag) {
@@ -202,15 +241,15 @@ export function estimateTempoFromOnsetSignal(points, referenceBpm, options = {})
   const signal = buildOnsetStrengthSignal(points)
   if (signal.length < 16) return null
 
-  const autocorr = generalizedAutocorrelation(signal, 0.5)
   const minLag = Math.max(1, Math.round((60000 / maxBpm) / frameMs))
   const maxLag = Math.max(minLag + 1, Math.round((60000 / minBpm) / frameMs))
+  const autocorr = generalizedAutocorrelation(signal, 0.5, maxLag * 8 + 8)
   const peaks = findLagPeaks(autocorr, minLag, maxLag, 8)
   if (!peaks.length) return null
 
   const candidates = []
   for (const peak of peaks) {
-    const baseBpm = 60000 / (peak.lag * frameMs)
+    const baseBpm = 60000 / (refineLag(autocorr, peak.lag) * frameMs)
     const pulseScore = scorePulseTrain(signal, peak.lag)
     const autocorrScore = peak.score / Math.max(autocorr[0] || 1, 1e-9)
     const baseWeight = autocorrScore * 0.6 + pulseScore * 0.4
@@ -227,7 +266,16 @@ export function estimateTempoFromOnsetSignal(points, referenceBpm, options = {})
   if (!candidates.length) return null
   const { bestBpm } = createTempoHistogram({ candidates, minBpm, maxBpm, bucketSize: 0.5, gaussianWidth: 1.4 })
   if (!bestBpm) return null
-  return normalizeBpmToReference(bestBpm, referenceBpm, minBpm, maxBpm)
+  // The histogram picks the winning tempo; report the precise candidate behind it.
+  let precise = bestBpm
+  let preciseWeight = -Infinity
+  for (const candidate of candidates) {
+    if (Math.abs(candidate.bpm - bestBpm) <= 2 && candidate.weight > preciseWeight) {
+      precise = candidate.bpm
+      preciseWeight = candidate.weight
+    }
+  }
+  return normalizeBpmToReference(precise, referenceBpm, minBpm, maxBpm)
 }
 
 export function estimateTempoFromPeakIntervals(peaksMs, referenceBpm, options = {}) {

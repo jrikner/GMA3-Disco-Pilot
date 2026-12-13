@@ -1,34 +1,56 @@
 # GMA3 Disco Pilot
 
-GMA3 Disco Pilot is an Electron app that listens to venue audio, detects BPM + genre locally, and drives GrandMA3 looks over OSC.
+An Electron app that listens to the room, follows the tempo and genre of the music, and runs a grandMA3 show to it over OSC — looks per genre, beat-synced dimmer pulse, mover patterns, and a flash on drops.
 
-This branch uses a rebuilt **Essentia + Discogs-MAEST** genre pipeline:
+## How it works
 
-- **Essentia** for audio preprocessing.
-- **Discogs-MAEST 30s PW 519-label** as the source genre taxonomy.
-- **TensorFlow.js** for browser/Electron inference.
-- A local mapping layer that collapses the 519 Discogs styles into the app's lighting genres.
+- Everything is sent to the console as **command-line text** on one OSC address (`/gma3/cmd`), e.g. `Goto Cue 22 Sequence 901 Fade 1`, `Master 3.1 At BPM 125`.
+- The app owns a block of **7 sequences** (default 901–907). It never touches your executors, pages or other sequences.
+- The setup builds those sequences for you by sending a build script over OSC (you can read and edit every line first, or export it as a Lua plugin).
+- Every action is **remappable**: in the dashboard, *Console → Commands* lets you replace any command with your own (for example `Go+ Sequence 12`) or silence it with `-`. If you already have a programmed show, point the app at it instead of building anything.
+
+| Sequence | Purpose |
+|---|---|
+| start+0 | Looks — 3 colour looks per genre (cue = genre×10 + look) |
+| start+1 | Base — dimmers at full |
+| start+2 / +3 / +4 | Mover circle / pan / tilt phasers |
+| start+5 | Dimmer pulse phaser |
+| start+6 | Hit — white flash for drops |
+
+Speed master 1 follows the beat; speed master 2 runs at a quarter of it for movement.
+
+## Gig-day quick start
+
+1. **Console** — *Menu → In & Out → OSC*: add a line with *Receive* and *Receive Command* = Yes, port `8000`, prefix `gma3`, and enable *Enable Input*. Make sure the laptop and console are on the same network.
+2. `npm install`, then `npm run dev`.
+3. **New setup** → enter the console IP → **Connect + send test** (a line appears in the console's Command Line History / System Monitor).
+4. Enter your fixture groups (group number or name, and whether they are movers / colour / dimmer-only), colour preferences and tonight's genres.
+5. **Build the show** → check the script → **Send to console**. Watch the Command Line History for errors.
+6. Open the **Dashboard**, pick the audio input, and let it listen.
+
+**Do a dry run before the gig.** The command syntax was written against the MA3 manual, not tested on a console. The look/tempo/on/off commands are standard; the lines most likely to need a tweak on your software version are the phaser-building ones (`Step 2`, `At Relative`, `At SpeedMaster`) and the option spellings `/Overwrite` and `/NoConfirm`. Run the build against grandMA3 onPC (host `127.0.0.1`), read the Command Line History, and fix any failing line in the script box — or untick the phasers and map your own effect sequences under *Console → Commands*.
+
+### During the show
+
+| Key | Action |
+|---|---|
+| `1`–`8` | Lock a genre · `0` back to auto |
+| `Space` | Tap tempo (BPM button returns to auto) |
+| `N` | Next look |
+| `D` | Drop / flash now |
+| `B` | Blackout (sends `Off` to all app sequences) |
+| `F` | Freeze — stop sending changes, keep what is on stage |
+| `R` | Resync — re-send the full current state |
+
+Without the genre model the app still runs: tempo, drops and looks work, and genre is guessed from tempo or set with the number keys. Full genre detection needs the model files below.
 
 ---
 
 ## 1. What you need
 
-### Always required
-
-- **macOS** with microphone access
-- **Node.js 20+**
-- **npm** (included with Node)
-- A working **GrandMA3 OSC setup** if you want to control a console live
-
-### Required only for full genre detection
-
-The repository does **not** commit the full MAEST runtime to Git. For live genre detection you must provide:
-
-- Essentia browser runtime files
-- MAEST metadata + labels
-- A **TensorFlow.js** export of the official `discogs-maest-30s-pw-519l` frozen graph
-
-If these files are missing, the app still opens and BPM works, but **genre detection stays unavailable**.
+- **Node.js 20+**, a microphone or line input carrying the music
+- **grandMA3** console or onPC, reachable over the network
+- Optional, for automatic genre detection: Essentia runtime + a TensorFlow.js export of `discogs-maest-30s-pw-519l` (sections 3–6)
 
 ---
 
@@ -211,71 +233,6 @@ Expected status:
 
 ---
 
-## 7. Run the app
-
-Development mode:
-
-```bash
-npm run dev
-```
-
-On first launch:
-
-- Grant macOS microphone permission when prompted.
-- Start with **New Session** to run the wizard.
-
-If you only want to test UI/wizard first, you can run before MAEST conversion is done. The app opens, but genre detection stays unavailable until Section 6 is complete.
-
-Create a macOS app build (DMG):
-
-```bash
-npm run build
-```
-
-Output is written in `dist/` (for example `dist/GMA3 Disco Pilot-0.1.0-arm64.dmg`).
-
----
-
-## 8. Configure GrandMA3
-
-On GrandMA3:
-
-1. Go to **Menu -> Setup -> Network -> OSC**.
-2. Enable OSC.
-3. Set OSC Input Port (default: `8000`).
-4. Set OSC Output Port to a different port (usually `8001`) for dashboard feedback.
-5. Note the MA3 IP address.
-
-In the app:
-
-1. Click **New Session**.
-2. Complete all wizard sections: `Fixture Groups`, `Color Preferences`, `Tonight's Context`, `Free Executor Spaces`, `Generate MA3 Plugin`, `Phaser Plugin`, `OSC Connection`.
-
-Plugin import on MA3:
-
-1. Copy generated plugin files to MA3 plugin storage or USB.
-2. In MA3 go to **Menu -> Plugins -> Import Plugin**.
-3. Import the `.xml` wrapper.
-4. Run the plugin in the Plugins view.
-
----
-
-## 9. What the remodeled detector does
-
-Live detection and control flow:
-
-1. Captures live audio from selected input device.
-2. Runs BPM estimation with stabilization and manual override support.
-3. Runs drop detection with calibration/best-effort fallback.
-4. Maintains a rolling **30-second** genre analysis window.
-5. Resamples to **16 kHz** and extracts MAEST-compatible mel features with Essentia.
-6. Runs the converted TensorFlow.js MAEST graph (`model.json` + shards).
-7. Maps 519 Discogs styles into app-level lighting genres.
-8. Applies smoothing/hysteresis and optional tonight-context weighting.
-9. Sends OSC look/phaser/master updates to GrandMA3.
-
----
-
 ## 10. Troubleshooting
 
 ### `npm run check:models` says TF.js graph is missing
@@ -365,46 +322,37 @@ npm run check:models
 
 ---
 
-## 11. Useful commands
-
-```bash
-mkdir -p ~/Desktop/Projects
-cd ~/Desktop/Projects
-git clone https://github.com/jrikner/GMA3-Disco-Pilot.git
-cd GMA3-Disco-Pilot
-git pull --ff-only
-npm install
-npm run setup:models
-npm run check:models
-npm run setup:python-ml
-npm run convert:maest -- /path/to/model.pb /path/to/model.json
-npm run dev
-npm run test:bpm
-npm run test:drop
-npm run build
-```
 
 ---
+
+## 11. Commands
+
+```bash
+npm run dev            # run the app (Vite + Electron)
+npm run build          # package (DMG on macOS)
+npm test               # unit tests + tempo and drop detection benchmarks
+npm run test:e2e       # full app run in Chromium with a fake microphone (needs `npx vite build` first)
+npm run setup:models   # fetch Essentia runtime + labels
+npm run check:models
+npm run convert:maest -- /path/to/model.pb
+```
+
+`DISCO_DEVTOOLS=1 npm run dev` opens DevTools.
 
 ## 12. Project structure
 
 ```text
-electron/main.js
-src/audio/genreDetector.js
-src/audio/bpmDetector.js
-src/audio/dropDetector.js
-src/dashboard/Dashboard.jsx
-src/wizard/SetupWizard.jsx
-src/luagen/generatePlugin.js
-src/luagen/generatePhaserPlugin.js
-src/osc/addressMap.js
-scripts/model-assets.mjs
-scripts/setup-python-ml.mjs
-scripts/convert-maest-frozen-model.mjs
-public/models/README.md
+electron/main.cjs              window, OSC over UDP, profile files
+src/ma3/commands.js            MA3 command-line strings
+src/ma3/showPlan.js            sequence layout + build script
+src/ma3/luaExport.js           build script as a Lua plugin
+src/engine/lightingEngine.js   what to send and when (pure, tested)
+src/osc/client.js              /gma3/cmd sender, script runner, log
+src/audio/                     capture, tempo, drop and genre detection
+src/dashboard/                 live view, console panel, audio pipeline
+src/wizard/                    setup steps
+tests/                         unit tests and the end-to-end run
 ```
-
----
 
 ## License
 

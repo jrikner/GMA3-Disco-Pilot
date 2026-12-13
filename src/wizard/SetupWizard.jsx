@@ -1,75 +1,58 @@
 import React from 'react'
 import useStore from '../store/appState.js'
+import ConsoleConnection from './ConsoleConnection.jsx'
 import FixtureGroupGrid from './FixtureGroupGrid.jsx'
 import ColorPreferences from './ColorPreferences.jsx'
 import GenreContext from './GenreContext.jsx'
-import ExecutorMap from './ExecutorMap.jsx'
-import PluginGenerator from './PluginGenerator.jsx'
-import PhaserGenerator from './PhaserGenerator.jsx'
-import OSCConnect from './OSCConnect.jsx'
+import BuildShow from './BuildShow.jsx'
 import styles from './Wizard.module.css'
 
 const STEPS = [
-  { label: 'Fixture Groups',     component: FixtureGroupGrid },
-  { label: 'Color Preferences',  component: ColorPreferences },
-  { label: "Tonight's Context",  component: GenreContext },
-  { label: 'Free Executor Spaces', component: ExecutorMap },
-  { label: 'Generate MA3 Plugin', component: PluginGenerator },
-  { label: 'Phaser Plugin',       component: PhaserGenerator },
-  { label: 'OSC Connection',      component: OSCConnect },
+  { label: 'Console', component: ConsoleConnection },
+  { label: 'Fixture groups', component: FixtureGroupGrid },
+  { label: 'Colour preferences', component: ColorPreferences },
+  { label: "Tonight's genres", component: GenreContext },
+  { label: 'Build the show', component: BuildShow },
 ]
 
 export default function SetupWizard() {
   const { wizardStep, setWizardStep, setScreen } = useStore()
-  const Step = STEPS[wizardStep]?.component
-
-  const prev = () => setWizardStep(Math.max(0, wizardStep - 1))
-  const next = () => {
-    if (wizardStep < STEPS.length - 1) {
-      setWizardStep(wizardStep + 1)
-    } else {
-      setScreen('dashboard')
-    }
-  }
+  const step = Math.min(wizardStep, STEPS.length - 1)
+  const Step = STEPS[step].component
 
   return (
     <div className={styles.wizard}>
-      {/* Header */}
       <div className={styles.header}>
         <h1>GMA3 Disco Pilot — Setup</h1>
         <div className={styles.stepIndicator}>
           {STEPS.map((s, i) => (
-            <div
-              key={i}
-              className={`${styles.stepDot} ${i === wizardStep ? styles.active : ''} ${i < wizardStep ? styles.done : ''}`}
+            <button
+              key={s.label}
+              className={`${styles.stepDot} ${i === step ? styles.active : ''} ${i < step ? styles.done : ''}`}
               title={s.label}
+              aria-label={`Step ${i + 1}: ${s.label}`}
+              onClick={() => setWizardStep(i)}
+              style={{ border: 'none', padding: 0, cursor: 'pointer' }}
             />
           ))}
         </div>
-        <div className={styles.stepLabel}>
-          Step {wizardStep + 1} / {STEPS.length} — {STEPS[wizardStep]?.label}
-        </div>
+        <div className={styles.stepLabel}>Step {step + 1} / {STEPS.length} — {STEPS[step].label}</div>
       </div>
 
-      {/* Step content */}
       <div className={styles.stepContent}>
-        {Step && <Step onNext={next} />}
+        <Step />
       </div>
 
-      {/* Navigation */}
       <div className={styles.nav}>
-        <button className={styles.btnSecondary} onClick={() => setScreen('home')} disabled={wizardStep > 4}>
-          Cancel
-        </button>
+        <button className={styles.btnSecondary} onClick={() => setScreen('home')}>Home</button>
         <div className={styles.navRight}>
-          {wizardStep > 0 && (
-            <button className={styles.btnSecondary} onClick={prev}>
-              ← Back
-            </button>
+          {step > 0 && (
+            <button className={styles.btnSecondary} onClick={() => setWizardStep(step - 1)}>← Back</button>
           )}
-          <button className={styles.btnPrimary} onClick={next}>
-            {wizardStep < STEPS.length - 1 ? 'Next →' : 'Go to Dashboard'}
-          </button>
+          <button className={styles.btnSecondary} onClick={() => setScreen('dashboard')}>Dashboard</button>
+          {step < STEPS.length - 1 && (
+            <button className={styles.btnPrimary} onClick={() => setWizardStep(step + 1)}>Next →</button>
+          )}
         </div>
       </div>
     </div>

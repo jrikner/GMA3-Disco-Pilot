@@ -1,59 +1,56 @@
 /**
- * Global app state via Zustand.
+ * Global app state (Zustand).
  *
- * Sections:
- *   - app:     current screen (wizard | dashboard)
- *   - session: tonight's config (fixture groups, color prefs, context)
- *   - osc:     connection status
- *   - live:    real-time audio/genre/BPM values
- *   - overrides: manual operator overrides
+ * The setup (rig, console address, show numbers, command overrides, audio
+ * input) is persisted, so a restart mid-show comes straight back to the
+ * dashboard with nothing to re-enter. Live values are never persisted.
  */
 
 import { create } from 'zustand'
+import { persist } from 'zustand/middleware'
+import { DEFAULT_SHOW_CONFIG } from '../ma3/showPlan.js'
 
-const useStore = create((set, get) => ({
-  // ── App navigation ──────────────────────────────────────────────────────────
+export const DEFAULT_SESSION = {
+  name: '',
+  fixtureGroups: [],      // [{ id, fixtureType, maGroupName, attributes: { pt, rgb, colorWheel, ... } }]
+  avoidColors: [],        // [{ h, s, l, label }]
+  emphasizeColors: [],    // [{ h, s, l, label }]
+  tonightContexts: [],    // ['edm', 'hiphop', ...]
+  show: { ...DEFAULT_SHOW_CONFIG },
+  actions: {},            // action id → operator's own command ("-" = send nothing)
+  builtAt: null,          // when the build script was last sent to the console
+}
+
+const useStore = create(persist((set) => ({
+  // ── Navigation ──────────────────────────────────────────────────────────────
   screen: 'home',  // 'home' | 'wizard' | 'dashboard'
   wizardStep: 0,
-
   setScreen: (screen) => set({ screen }),
   setWizardStep: (step) => set({ wizardStep: step }),
 
-  // ── Session config (set during wizard) ─────────────────────────────────────
-  session: {
-    name: '',
-    fixtureGroups: [],      // [{ fixtureType, attributes: {pt, rgb, colorWheel, strobe, dimmer, zoom} }]
-    avoidColors: [],        // [{ h, s, l, label }]
-    emphasizeColors: [],    // [{ h, s, l, label }]
-    tonightContexts: [],    // ['edm', 'hiphop', ...]
-    freeExecutorPage: 2,
-    freeExecutorStart: 1,
-    addressMap: null,       // built after wizard
-    boundaries: {},         // key: `${page}_${exec}` → { min, max }
-    phaserConfig: {
-      includePanOnly: true,
-      includeTiltOnly: true,
-      ptPreset: '',
-      panPreset: '',
-      tiltPreset: '',
-      switchIntervalMs: 180000,
-    },
-  },
-
-  updateSession: (patch) => set((s) => ({
-    session: { ...s.session, ...patch },
+  // ── Session (the setup) ─────────────────────────────────────────────────────
+  session: { ...DEFAULT_SESSION },
+  updateSession: (patch) => set((s) => ({ session: { ...s.session, ...patch } })),
+  updateShow: (patch) => set((s) => ({
+    session: { ...s.session, show: { ...DEFAULT_SHOW_CONFIG, ...s.session.show, ...patch } },
   })),
+  setAction: (id, command) => set((s) => {
+    const actions = { ...(s.session.actions || {}) }
+    if (String(command ?? '').trim()) actions[id] = command
+    else delete actions[id]
+    return { session: { ...s.session, actions } }
+  }),
+  resetSession: () => set({ session: { ...DEFAULT_SESSION, show: { ...DEFAULT_SHOW_CONFIG } }, wizardStep: 0 }),
 
-  // ── OSC connection ──────────────────────────────────────────────────────────
+  // ── Console link ────────────────────────────────────────────────────────────
   osc: {
-    connected: false,
-    socketReady: false,
-    host: '192.168.1.100',
+    host: '127.0.0.1',
     port: 8000,
-    lastMessage: null,
+    prefix: 'gma3',
+    ready: false,       // socket open — UDP gives no delivery confirmation
+    reachable: null,    // ping result: true | false | null (unknown)
     lastError: null,
   },
-
   updateOsc: (patch) => set((s) => ({ osc: { ...s.osc, ...patch } })),
 
   // ── Live audio state ────────────────────────────────────────────────────────
@@ -65,55 +62,34 @@ const useStore = create((set, get) => ({
     isCapturing: false,
     genre: 'unknown',
     genreConfidence: 0,
-    topGenres: [],        // [{ genre, raw, weighted }] top-N debug
+    topGenres: [],
     audioError: null,
     genreDetectorStatus: null,
   },
-
   updateLive: (patch) => set((s) => ({ live: { ...s.live, ...patch } })),
 
   // ── Operator overrides ──────────────────────────────────────────────────────
   overrides: {
-    lockedGenre: null,          // null = auto
-    disabledPhasers: {},        // { ptSlow: false, panOnly: false, ... }
-    manualBpm: null,            // null = auto
+    lockedGenre: null,
+    disabledPhasers: {},  // { pulse: true, circle: true, ... }
+    manualBpm: null,
     blackout: false,
-    killStrobe: false,
-    holdFreeze: false,          // Lock everything, stop automation
+    holdFreeze: false,
   },
-
-  setLockedGenre: (genre) => set((s) => ({
-    overrides: { ...s.overrides, lockedGenre: genre },
-  })),
-  clearLockedGenre: () => set((s) => ({
-    overrides: { ...s.overrides, lockedGenre: null },
-  })),
-  setManualBpm: (bpm) => set((s) => ({
-    overrides: { ...s.overrides, manualBpm: bpm },
-  })),
-  clearManualBpm: () => set((s) => ({
-    overrides: { ...s.overrides, manualBpm: null },
-  })),
+  setLockedGenre: (genre) => set((s) => ({ overrides: { ...s.overrides, lockedGenre: genre } })),
+  clearLockedGenre: () => set((s) => ({ overrides: { ...s.overrides, lockedGenre: null } })),
+  setManualBpm: (bpm) => set((s) => ({ overrides: { ...s.overrides, manualBpm: bpm } })),
+  clearManualBpm: () => set((s) => ({ overrides: { ...s.overrides, manualBpm: null } })),
   togglePhaser: (key) => set((s) => ({
     overrides: {
       ...s.overrides,
-      disabledPhasers: {
-        ...s.overrides.disabledPhasers,
-        [key]: !s.overrides.disabledPhasers[key],
-      },
+      disabledPhasers: { ...s.overrides.disabledPhasers, [key]: !s.overrides.disabledPhasers[key] },
     },
   })),
-  setBlackout: (val) => set((s) => ({
-    overrides: { ...s.overrides, blackout: val },
-  })),
-  setKillStrobe: (val) => set((s) => ({
-    overrides: { ...s.overrides, killStrobe: val },
-  })),
-  setHoldFreeze: (val) => set((s) => ({
-    overrides: { ...s.overrides, holdFreeze: val },
-  })),
+  setBlackout: (val) => set((s) => ({ overrides: { ...s.overrides, blackout: val } })),
+  setHoldFreeze: (val) => set((s) => ({ overrides: { ...s.overrides, holdFreeze: val } })),
 
-  // ── Audio device ─────────────────────────────────────────────────────────────
+  // ── Audio input ─────────────────────────────────────────────────────────────
   audioDeviceId: null,
   setAudioDeviceId: (id) => set({ audioDeviceId: id }),
   inputGain: 1.6,
@@ -121,16 +97,31 @@ const useStore = create((set, get) => ({
   setInputGain: (value) => set({ inputGain: Math.min(8, Math.max(0.25, value)) }),
   setAutoInputGain: (value) => set({ autoInputGain: !!value }),
 
-  // ── Session history ──────────────────────────────────────────────────────────
+  // ── Session history ─────────────────────────────────────────────────────────
   history: [],  // [{ ts, genre, bpm, confidence }]
-  appendHistory: (entry) => set((s) => ({ history: [...s.history, entry] })),
+  appendHistory: (entry) => set((s) => ({ history: [...s.history.slice(-499), entry] })),
   clearHistory: () => set({ history: [] }),
-
-  // ── Panic presets config ─────────────────────────────────────────────────────
-  panicConfig: {
-    houseDefaultExec: null,  // { page, exec } — set in session if configured
-  },
-  setPanicConfig: (patch) => set((s) => ({ panicConfig: { ...s.panicConfig, ...patch } })),
+}), {
+  name: 'disco-pilot',
+  version: 2,
+  partialize: (s) => ({
+    session: s.session,
+    osc: { host: s.osc.host, port: s.osc.port, prefix: s.osc.prefix },
+    audioDeviceId: s.audioDeviceId,
+    inputGain: s.inputGain,
+    autoInputGain: s.autoInputGain,
+  }),
+  merge: (persisted, current) => ({
+    ...current,
+    ...persisted,
+    session: {
+      ...current.session,
+      ...(persisted?.session || {}),
+      show: { ...DEFAULT_SHOW_CONFIG, ...(persisted?.session?.show || {}) },
+    },
+    osc: { ...current.osc, ...(persisted?.osc || {}) },
+  }),
+  migrate: (persisted) => persisted,
 }))
 
 export default useStore

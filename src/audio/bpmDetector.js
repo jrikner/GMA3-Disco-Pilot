@@ -1,7 +1,12 @@
 /**
- * Real-time BPM + energy detector using Meyda
+ * Real-time BPM + energy detector.
  *
- * Features extracted every ~93ms (bufferSize 4096 @ 44100Hz):
+ * Two time scales run side by side:
+ *   - Tempo: a 512-sample hop (~11 ms) energy envelope and onset list, time-
+ *     stamped from the sample position. Tempo needs this resolution: at 93 ms
+ *     per frame, 125 BPM can only be read as 129 or 123.
+ *   - Spectral features (Meyda) every 4096 samples (~93 ms), which also sets
+ *     the rate of the callback:
  * - rms              → energy/loudness
  * - energy           → frame energy
  * - spectralCentroid → brightness (higher = more treble-heavy)
@@ -40,8 +45,6 @@ const BEAT_ACTIVE_WINDOW_MS = 1400
 const BPM_LOCK_TOLERANCE = 5       // Tighter lock tolerance
 const BPM_LOCK_HARD_TOLERANCE = 10
 const MIN_ONSET_INTERVAL_MS = 220
-const MAX_ONSET_INTERVAL_MS = 1200
-const ENVELOPE_PEAK_MIN_INTERVAL_MS = 180
 
 // Spectral flux onset detection thresholds
 const FLUX_STDDEV_MULTIPLIER = 1.45  // Adaptive threshold on spectral-flux-like onset strength
@@ -101,11 +104,82 @@ let connectedSourceNode = null
 let currentSampleRate = DEFAULT_SAMPLE_RATE
 const loadedWorkletContexts = new WeakSet()
 
-export async function startBPMDetector(audioContext, sourceNode, cb) {
-  if (!audioContext || audioContext.state === 'closed') {
-    throw new Error('Audio context is unavailable for BPM detector startup.')
-  }
+// Hop-rate tempo tracker state (sample clock)
+const HOP_SIZE = 512
+const HOP_FLUX_HISTORY = 86          // ~1 s of hops
+const HOP_ONSET_STDDEV = 1.4
+let sampleClock = 0                  // samples consumed so far
+let hopFill = 0
+let hopEnergySum = 0
+let hopLowSum = 0
+let hopLowpassState = 0
+let hopLowpassAlpha = 0
+let hopPrevEnergy = 0
+let hopPrevLow = 0
+let hopFluxHistory = []
+let lastHopOnsetMs = -Infinity
+let newHopOnsets = 0
 
+// Agreement between recent tempo estimates
+const CONSENSUS_WINDOW = 10
+const CONSENSUS_MIN_AGREE = 6
+const CONSENSUS_TOLERANCE_BPM = 1
+const CONSENSUS_WEIGHT = 0.4
+let recentEstimates = []
+
+function resetHopTracker(sampleRate) {
+  sampleClock = 0
+  hopFill = 0
+  hopEnergySum = 0
+  hopLowSum = 0
+  hopLowpassState = 0
+  hopLowpassAlpha = Math.exp(-(2 * Math.PI * 180) / sampleRate)
+  hopPrevEnergy = 0
+  hopPrevLow = 0
+  hopFluxHistory = []
+  lastHopOnsetMs = -Infinity
+  newHopOnsets = 0
+  recentEstimates = []
+}
+
+function clockMs() {
+  return (sampleClock / currentSampleRate) * 1000
+}
+
+function finishHop() {
+  const energy = Math.sqrt(hopEnergySum / HOP_SIZE)
+  const low = Math.sqrt(hopLowSum / HOP_SIZE)
+  hopEnergySum = 0
+  hopLowSum = 0
+  hopFill = 0
+
+  const t = clockMs()
+  const flux = Math.max(0, energy - hopPrevEnergy) + Math.max(0, low - hopPrevLow) * 0.9
+  hopPrevEnergy = energy
+  hopPrevLow = low
+  hopFluxHistory.push(flux)
+  if (hopFluxHistory.length > HOP_FLUX_HISTORY) hopFluxHistory.shift()
+
+  envelopeHistory.push({ t, e: energy, low })
+  while (envelopeHistory.length && (t - envelopeHistory[0].t) > ENVELOPE_WINDOW_MS) envelopeHistory.shift()
+
+  if (
+    hopFluxHistory.length >= 8
+    && energy > SILENCE_THRESHOLD
+    && flux > computeAdaptiveThreshold(hopFluxHistory, HOP_ONSET_STDDEV)
+    && (t - lastHopOnsetMs) >= MIN_ONSET_INTERVAL_MS
+  ) {
+    lastHopOnsetMs = t
+    newHopOnsets++
+    onsetHistory.push(t)
+    while (onsetHistory.length && (t - onsetHistory[0]) > BPM_RESYNC_WINDOW_MS) onsetHistory.shift()
+    if (onsetHistory.length > BEAT_HISTORY_MAX) onsetHistory.shift()
+    onsetEnergies.push({ t, lowEnergy: low })
+    if (onsetEnergies.length > BEAT_HISTORY_MAX) onsetEnergies.shift()
+  }
+}
+
+function resetDetectorState(sampleRate, cb) {
   callback = cb
   onsetHistory = []
   onsetEnergies = []
@@ -128,11 +202,32 @@ export async function startBPMDetector(audioContext, sourceNode, cb) {
   stabilizedOutputBpm = 120
   lockedOutlierFrames = 0
   analysisWindowStartedAt = 0
-  currentSampleRate = audioContext?.sampleRate || DEFAULT_SAMPLE_RATE
+  currentSampleRate = sampleRate
+  resetHopTracker(sampleRate)
 
   Meyda.bufferSize = BUFFER_SIZE
   Meyda.sampleRate = currentSampleRate
   Meyda.windowingFunction = 'hanning'
+}
+
+/**
+ * Run the live detector without Web Audio: feed it mono samples directly.
+ * Used by the tempo accuracy tests so they exercise the real live code path.
+ */
+export function startOfflineBPMDetector(sampleRate, cb) {
+  resetDetectorState(sampleRate, cb)
+}
+
+export function feedBPMDetector(samples) {
+  processChunk(samples)
+}
+
+export async function startBPMDetector(audioContext, sourceNode, cb) {
+  if (!audioContext || audioContext.state === 'closed') {
+    throw new Error('Audio context is unavailable for BPM detector startup.')
+  }
+
+  resetDetectorState(audioContext?.sampleRate || DEFAULT_SAMPLE_RATE, cb)
 
   if (!audioContext.audioWorklet) {
     throw new Error('AudioWorklet is unavailable in this environment.')
@@ -218,6 +313,8 @@ function resetAnalysisWindow(now) {
   onsetEnergies = []
   envelopeHistory = []
   fluxHistory = []
+  hopFluxHistory = []
+  recentEstimates = []
   bpmMedianHistory = [heldBpm]
   previousAmplitudeSpectrum = null
   lastOnsetTime = now
@@ -232,15 +329,22 @@ function resetAnalysisWindow(now) {
 function processChunk(chunk) {
   if (!chunk?.length) return
 
-  pendingSamples.push(...chunk)
+  for (let i = 0; i < chunk.length; i++) {
+    const sample = chunk[i]
+    hopEnergySum += sample * sample
+    hopLowpassState = hopLowpassAlpha * hopLowpassState + (1 - hopLowpassAlpha) * sample
+    hopLowSum += hopLowpassState * hopLowpassState
+    sampleClock++
+    if (++hopFill === HOP_SIZE) finishHop()
 
-  while (pendingSamples.length >= BUFFER_SIZE) {
-    const frame = Float32Array.from(pendingSamples.slice(0, BUFFER_SIZE))
-    pendingSamples = pendingSamples.slice(BUFFER_SIZE)
-
-    const features = Meyda.extract(FEATURE_EXTRACTORS, frame, previousFrame)
-    previousFrame = frame
-    handleFrame(features, frame)
+    pendingSamples.push(sample)
+    if (pendingSamples.length === BUFFER_SIZE) {
+      const frame = Float32Array.from(pendingSamples)
+      pendingSamples = []
+      const features = Meyda.extract(FEATURE_EXTRACTORS, frame, previousFrame)
+      previousFrame = frame
+      handleFrame(features, frame)
+    }
   }
 }
 
@@ -320,7 +424,7 @@ function handleFrame(features, frameSamples = null) {
   if (!features) return
 
   const { rms, spectralCentroid, zcr, amplitudeSpectrum } = features
-  const now = performance.now()
+  const now = clockMs()
   if (!analysisWindowStartedAt) {
     analysisWindowStartedAt = now
   } else if ((now - analysisWindowStartedAt) >= BPM_ANALYSIS_RESET_INTERVAL_MS) {
@@ -350,10 +454,6 @@ function handleFrame(features, frameSamples = null) {
   smoothedLowBand = smoothedLowBand * 0.85 + bands.low * 0.15
   smoothedMidBand = smoothedMidBand * 0.85 + bands.mid * 0.15
 
-  // Keep an energy envelope history for autocorrelation tempo estimation.
-  envelopeHistory.push({ t: now, e: smoothedEnergy, low: bands.low })
-  envelopeHistory = envelopeHistory.filter((p) => (now - p.t) <= ENVELOPE_WINDOW_MS)
-
   // ── Onset detection ─────────────────────────────────────────────────
   // Adaptive thresholding inspired by Beat-and-Tempo-Tracking's moving mean/std-dev onset gate.
   const onsetStrength = Math.max(0, flux) + Math.max(0, bands.low - smoothedLowBand) * 0.85
@@ -368,24 +468,15 @@ function handleFrame(features, frameSamples = null) {
     && (now - lastOnsetTime) > MIN_ONSET_INTERVAL_MS
     && ((fluxOnset && energyOnset) || (lowBandOnset && energyOnset))
 
-  if (isOnset) {
-    lastOnsetTime = now
-    onsetHistory.push(now)
-    onsetHistory = onsetHistory.filter(ts => (now - ts) <= BPM_RESYNC_WINDOW_MS)
-    if (onsetHistory.length > BEAT_HISTORY_MAX) {
-      onsetHistory.shift()
-    }
+  if (isOnset) lastOnsetTime = now
 
-    // Track low-band energy at onset for half/double-time analysis
-    onsetEnergies.push({ t: now, lowEnergy: bands.low })
-    if (onsetEnergies.length > BEAT_HISTORY_MAX) {
-      onsetEnergies.shift()
-    }
-
+  // Tempo is nudged by the hop-rate onsets gathered since the previous frame.
+  if (newHopOnsets > 0) {
+    newHopOnsets = 0
     const onsetBpm = estimateOnsetBPM(onsetHistory, smoothedBpm)
     if (onsetBpm) {
       const beatLockStrength = estimateBeatLockStrength(onsetHistory, smoothedBpm)
-      const beatPresent = (now - lastOnsetTime) <= BEAT_ACTIVE_WINDOW_MS
+      const beatPresent = (now - lastHopOnsetMs) <= BEAT_ACTIVE_WINDOW_MS
       const delta = Math.abs(onsetBpm - smoothedBpm)
 
       let onsetWeight = 0.25
@@ -398,6 +489,7 @@ function handleFrame(features, frameSamples = null) {
       }
 
       smoothedBpm = smoothedBpm * (1 - onsetWeight) + onsetBpm * onsetWeight
+      applyConsensus(onsetBpm)
     }
   }
 
@@ -408,7 +500,7 @@ function handleFrame(features, frameSamples = null) {
     if (envelopeBpm) {
       lastEnvelopeBpm = envelopeBpm
       const beatLockStrength = estimateBeatLockStrength(onsetHistory, smoothedBpm)
-      const beatPresent = (now - lastOnsetTime) <= BEAT_ACTIVE_WINDOW_MS
+      const beatPresent = (now - lastHopOnsetMs) <= BEAT_ACTIVE_WINDOW_MS
       const delta = Math.abs(envelopeBpm - smoothedBpm)
 
       let envelopeWeight = 0.25
@@ -421,6 +513,7 @@ function handleFrame(features, frameSamples = null) {
       }
 
       smoothedBpm = smoothedBpm * (1 - envelopeWeight) + envelopeBpm * envelopeWeight
+      applyConsensus(envelopeBpm)
     }
   }
 
@@ -452,7 +545,6 @@ function handleFrame(features, frameSamples = null) {
       stabilizedOutputBpm,
       MIN_BPM,
       MAX_BPM,
-      { allowTriplets: tempoLocked || beatLockStrength > 0.65 },
     )
     const deltaToAnchor = stabilizedCandidate - stabilizedOutputBpm
 
@@ -604,47 +696,21 @@ function estimateEnvelopeBPM(points, referenceBpm) {
     maxBpm: MAX_BPM,
   })
   if (!onsetSignalBpm) return null
-
-  const peakBpm = pickEnvelopePeakBPM(points, (points[points.length - 1].t - points[0].t) / Math.max(1, points.length - 1), referenceBpm)
-  if (!peakBpm) return normalizeBpmToReference(onsetSignalBpm, referenceBpm, MIN_BPM, MAX_BPM)
-
-  const blended = onsetSignalBpm * 0.7 + peakBpm * 0.3
-  return normalizeBpmToReference(blended, referenceBpm, MIN_BPM, MAX_BPM)
+  return normalizeBpmToReference(onsetSignalBpm, referenceBpm, MIN_BPM, MAX_BPM)
 }
 
-function pickEnvelopePeakBPM(points, frameMs, referenceBpm) {
-  if (points.length < 32) return null
-
-  const minIntervalFrames = Math.max(1, Math.round(ENVELOPE_PEAK_MIN_INTERVAL_MS / frameMs))
-  const minPeakHeight = Math.max(0.01, smoothedEnergy * 0.9)
-  const peaks = []
-
-  for (let i = 1; i < points.length - 1; i++) {
-    const prev = points[i - 1].e
-    const curr = points[i].e
-    const next = points[i + 1].e
-    if (curr <= minPeakHeight || curr < prev || curr < next) continue
-
-    const lastPeak = peaks[peaks.length - 1]
-    if (!lastPeak || (i - lastPeak.index) >= minIntervalFrames) {
-      peaks.push({ index: i, t: points[i].t })
-    }
-  }
-
-  if (peaks.length < 4) return null
-
-  const intervals = []
-  for (let i = 1; i < peaks.length; i++) {
-    const dt = peaks[i].t - peaks[i - 1].t
-    if (dt >= MIN_ONSET_INTERVAL_MS && dt <= MAX_ONSET_INTERVAL_MS) {
-      intervals.push(dt)
-    }
-  }
-  if (intervals.length < 3) return null
-
-  const sorted = intervals.slice().sort((a, b) => a - b)
-  const medianInterval = sorted[Math.floor(sorted.length / 2)]
-  const bpm = 60000 / medianInterval
-  if (!Number.isFinite(bpm)) return null
-  return normalizeBpmToReference(bpm, referenceBpm)
+/**
+ * When the recent estimates agree with each other, believe them: pull the
+ * smoothed tempo to their median instead of creeping there over many seconds.
+ */
+function applyConsensus(estimate) {
+  recentEstimates.push(estimate)
+  if (recentEstimates.length > CONSENSUS_WINDOW) recentEstimates.shift()
+  if (recentEstimates.length < CONSENSUS_MIN_AGREE) return
+  const median = getMedian(recentEstimates)
+  const agreeing = recentEstimates.filter((value) => Math.abs(value - median) <= CONSENSUS_TOLERANCE_BPM)
+  if (agreeing.length < CONSENSUS_MIN_AGREE) return
+  const center = agreeing.reduce((sum, value) => sum + value, 0) / agreeing.length
+  smoothedBpm = smoothedBpm * (1 - CONSENSUS_WEIGHT) + center * CONSENSUS_WEIGHT
+  lastEnvelopeBpm = center
 }
