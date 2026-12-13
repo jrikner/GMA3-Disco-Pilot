@@ -6,6 +6,7 @@
 
 import { DEFAULT_SHOW_CONFIG, MATRICKS_POOL_SIZE, NAMED_COLORS, SEQUENCE_SLOTS, hslToRgbPercent } from './showPlan.js'
 import { DEFAULT_CHECKED_RANGE, speedMasterUntouched } from './clobber.js'
+import { MATRICKS_POOL } from '../engine/looks.js'
 
 // Groups that are a slice of another group make poor default picks.
 const SUBSET_NAME = /\b(odd|even|left|right|inner|outer|every|half|sl|sr|mirror)\b|\d\s*\/\s*\d/i
@@ -183,7 +184,8 @@ function recommendGroupPositions(dump, groups) {
 function recommendNumbers(dump, show) {
   // The layered build writes MAtricks of the same numbers as its sequences: either taken makes a block unfree.
   const used = new Set([...(dump.seqUsed || []), ...(dump.mat || []).map((m) => m.no)])
-  const size = SEQUENCE_SLOTS.length
+  // the block holds the sequences and, from the same start, one MAtricks per variant
+  const size = Math.max(SEQUENCE_SLOTS.length, MATRICKS_POOL.length)
   // Past the block the reader checked nothing is known, so a start there is not free.
   const [first, last] = dump.seqRange || DEFAULT_CHECKED_RANGE
   const checked = (start) => start >= first && start + size - 1 <= last

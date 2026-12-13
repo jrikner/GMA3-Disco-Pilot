@@ -127,7 +127,7 @@ test('a sequence start outside the checked block is "not checked", never free', 
   const reader = buildReaderCommands({ host: '192.168.1.20', token: 'abc', seqFrom: 1301, seqTo: 1308 })
   assert.match(reader.at(-1), /f\('192\.168\.1\.20',9124,'abc',1301,1308\)/)
   assert.throws(() => buildReaderCommands({ host: '1.2.3.4', token: 'abc', seqFrom: '1); os.exit(' }))
-  const checked = { ...dump, seqRange: [901, 1308] }
+  const checked = { ...dump, seqRange: [901, 1310] } // room for the 9 MAtricks from 1301
   assert.equal(recommend({ ...checked, seqRange: [800, 1200] }, { seqStart: 801 }).numbers.seqConflict, false)
   assert.equal(recommend({ ...checked, seqRange: [800, 1200], seqUsed: [...dump.seqUsed, 803] }, { seqStart: 801 }).numbers.seqConflict, true)
   // The MAtricks pool ends at 1000 (onPC 2.5.1.1): a checked, empty block past it is still not free.
@@ -163,4 +163,10 @@ test('positions: per group, only presets that reach the group, never aimed at th
   assert.deepEqual(named.groupPositions[1].map((p) => p.name), ['Down', 'Front'])
   assert.deepEqual([named.position.name, ...named.position.more.map((p) => p.name)], ['Down', 'Front'])
   assert.deepEqual(recommend(dump).groupPositions, {}, 'an older reader: no per-group lists')
+})
+
+test('the recommended block leaves room for every MAtricks variant', () => {
+  // MAtricks 909 taken: a block starting at 901 would overwrite it with the ninth variant
+  const rec = recommend({ ...dump, seqUsed: [], mat: [{ no: 909, name: 'Operator' }], matSize: 1000 }).numbers
+  assert.ok(rec.seqStart > 909, `start ${rec.seqStart}`)
 })
