@@ -353,3 +353,70 @@ test('the action list names the section actions', () => {
   const ids = listActions(plan).map((a) => a.id)
   assert.ok(ids.includes('sectionChanged') && ids.includes('buildProgress'))
 })
+
+// ── Look changes on musical boundaries ───────────────────────────────────────
+
+/** A fake beat clock at 128 BPM: every frame carries where the bar tracker says the beat is. */
+function beatClockFrames({ seconds, downbeatConfidence, startMs = 0 }) {
+  const beat = 60000 / 128, out = []
+  let phraseStartMs = null
+  for (let ms = startMs; ms < startMs + seconds * 1000; ms += 100) {
+    const beats = Math.floor(ms / beat)
+    if (beats % 32 === 0) phraseStartMs = beats * beat // 8-bar phrases
+    out.push(frame({ ms, beatInBar: (beats % 4) + 1, barStartMs: Math.floor(beats / 4) * 4 * beat, phraseStartMs, downbeatConfidence }))
+  }
+  return out
+}
+
+function looksDuring(frames, { genre = 'techno' } = {}) {
+  const { engine, sent, advance } = rig()
+  engine.start()
+  engine.lockGenre(genre)
+  sent.length = 0
+  const changes = []
+  for (const f of frames) {
+    advance(100)
+    const before = sent.length
+    engine.onFrame(f)
+    if (sent.slice(before).some((s) => s.action.startsWith('look:'))) changes.push(f)
+  }
+  return changes
+}
+
+test('looks: with a confident downbeat, every automatic change lands on the first beat of a phrase', () => {
+  const changes = looksDuring(beatClockFrames({ seconds: 120, downbeatConfidence: 0.9 }))
+  assert.ok(changes.length >= 3, `${changes.length} changes`)
+  for (const f of changes) {
+    assert.equal(f.beatInBar, 1, `change at ${f.ms} ms on beat ${f.beatInBar}`)
+    assert.ok(f.ms - f.phraseStartMs < 200, `change at ${f.ms} ms, phrase began at ${f.phraseStartMs}`)
+  }
+})
+
+test('looks: without a confident downbeat, they fall back to a bar count from the tempo', () => {
+  const changes = looksDuring(beatClockFrames({ seconds: 120, downbeatConfidence: 0.3 }))
+  const hold = lookHoldBeats(getProfile('techno')) * (60000 / 128)
+  assert.ok(changes.length >= 3)
+  for (let i = 1; i < changes.length; i++) {
+    const gap = changes[i].ms - changes[i - 1].ms
+    assert.ok(gap >= hold && gap < hold + 200, `gap ${gap} ms`)
+  }
+})
+
+test('looks: a section change moves the look at once', () => {
+  const { engine, sent, advance } = rig({ actions: { sectionChanged: 'Section {section}' } })
+  engine.start()
+  engine.lockGenre('latin') // does not act on drops, so the drop is a plain section change
+  sent.length = 0
+  const looks = [], sections = []
+  playSong(engine, advance, plantedSong(), (f) => {
+    if (sent.some((s) => s.action.startsWith('look:'))) looks.push(f.t)
+    if (sent.some((s) => s.action === 'sectionChanged')) sections.push(f.t)
+    sent.length = 0
+  })
+  const bar = 4 * 60 / 128
+  const later = sections.filter((t) => t > 20) // breakdown, build, drop, verse
+  assert.equal(later.length, 4, `sections at ${sections}`)
+  for (const at of later) {
+    assert.ok(looks.some((t) => t <= at && at - t < bar), `look change by ${at.toFixed(1)}s: ${looks.map((t) => t.toFixed(1))}`)
+  }
+})

@@ -31,6 +31,13 @@ const BPM_WINDOW_MS = 2000 // the tempo sent is the median of this much detector
 const BPM_RESYNC_MS = 15000
 const DROP_PULSE_BEATS = 16
 const HIT_MIN_MS = 180
+// ponytail: guessed, not tuned. The bar tracker's downbeat confidence (0.25 is chance) above which
+// look changes wait for a phrase start; the tracker is at chance on real music so far.
+const DOWNBEAT_CONFIDENT = 0.6
+const PHRASE_SLACK_BEATS = 4 // a phrase start this close to the end of the hold may take the change
+// ponytail: a detector flapping between build and breakdown would change the look every frame; one
+// bar between section-driven changes. Drop it once the section detector holds its sections.
+const SECTION_LOOK_MIN_BARS = 1
 
 /** How many beats a look holds before the next colour variant. */
 export function lookHoldBeats(profile) {
@@ -89,6 +96,7 @@ export function createLightingEngine({
     buildProgress: 0,
     sectionConfidence: 0,
     lastBuildProgressAt: -Infinity,
+    lastPhraseStartMs: null,
   }
   let hitTimer = null
   let bpmWindow = [] // [{ t, bpm }] of recent non-silent frames
@@ -363,6 +371,8 @@ export function createLightingEngine({
         emit('sectionChanged', '', { section: section.section })
         onEvent({ type: 'sectionChanged', section: section.section, confidence: section.confidence })
         if (section.section === 'drop' && dropActs()) triggerDrop({ auto: true, pulse: false })
+        // a new section is a new look (a drop that fired has already moved it)
+        if (t - state.lastLookAt >= SECTION_LOOK_MIN_BARS * 4 * beatMs()) nextLook()
       }
       if (section.section === 'build' && t - state.lastBuildProgressAt >= BUILD_PROGRESS_MS) {
         state.lastBuildProgressAt = t
@@ -375,8 +385,16 @@ export function createLightingEngine({
       // The drop pulse started or ran out.
       if (inDrop() !== state.pulseForDrop) applySequences()
 
+      // Otherwise the look holds for lookHoldBeats, then changes on the next phrase start when the
+      // downbeat is trusted, or right away (a bar count from the tempo) when it is not.
       const profile = getProfile(state.genre || fallbackGenre)
-      if (state.genre && (t - state.lastLookAt) >= lookHoldBeats(profile) * beatMs()) {
+      const phraseStarted = frame.phraseStartMs != null && frame.phraseStartMs !== state.lastPhraseStartMs
+      state.lastPhraseStartMs = frame.phraseStartMs ?? null
+      const held = t - state.lastLookAt
+      const holdMs = lookHoldBeats(profile) * beatMs()
+      if (state.genre && ((frame.downbeatConfidence ?? 0) > DOWNBEAT_CONFIDENT
+        ? phraseStarted && held >= holdMs - PHRASE_SLACK_BEATS * beatMs()
+        : held >= holdMs)) {
         nextLook()
       }
 
