@@ -482,7 +482,7 @@ test('layered: start sends the whole layer state once; resync sends it all again
   const cmds = take()
   assert.ok(cmds.includes('On Sequence 902'), 'base')
   assert.ok(cmds.some((c) => /^Goto Sequence 901 Cue \d+ Fade/.test(c)), 'colour')
-  assert.ok(cmds.some((c) => /^Goto Sequence 903 Cue [1-3]$/.test(c)), 'position')
+  assert.ok(cmds.some((c) => /^Goto Sequence 903 Cue [1-3] Fade [\d.]+$/.test(c)), 'position')
   assert.ok(cmds.includes('Off Sequence 908'), 'hit off')
   assert.ok(cmds.some((c) => c.startsWith('Master 3.1 At BPM')))
   assert.equal(new Set(cmds).size, cmds.length, 'nothing twice')
@@ -569,6 +569,30 @@ test('layered: drops count per song; the verse steps up after one, a new song st
   assert.ok(verse().includes('Master 3.2 At BPM 30'), 'the verse after a drop')
   r.engine.nextLook()
   assert.ok([...r.take(), ...verse()].includes('Master 3.2 At BPM 15'), 'a new song has had no drop')
+})
+
+test('layered: looks fade into each other, a breakdown fades down, a drop snaps', () => {
+  const BAR = 4 * 60000 / 120
+  const r = layeredRig(3, { createSections: scriptedSections([
+    { until: 8 * BAR, section: 'verse' }, { until: 16 * BAR, section: 'breakdown' }, { until: 24 * BAR, section: 'build' }, { until: Infinity, section: 'drop' },
+  ]) })
+  r.engine.start()
+  r.engine.lockGenre('edm')
+  r.engine.setManualBpm(120)
+  const sent = []
+  for (let ms = 0; ms < 26 * BAR; ms += 100) {
+    r.advance(100)
+    r.engine.onFrame(frame({ bpm: 120 }))
+    sent.push(...r.take().map((c) => ({ c, t: ms })))
+  }
+  const effects = (from, to) => sent.filter((s) => s.t >= from && s.t < to && /^Goto Sequence 90[456] /.test(s.c)).map((s) => s.c)
+  const breakdown = effects(8 * BAR, 8 * BAR + 500)
+  assert.ok(breakdown.length && breakdown.every((c) => c.endsWith(' Fade 2')), `into the breakdown over a bar: ${breakdown}`)
+  const build = effects(16 * BAR, 16 * BAR + 500)
+  assert.ok(build.length && build.every((c) => c.endsWith(' Fade 0.8')), `a short crossfade: ${build}`)
+  const drop = effects(24 * BAR, 24 * BAR + 500)
+  assert.ok(drop.length && drop.every((c) => c.endsWith(' Fade 0')), `onto the drop: a snap: ${drop}`)
+  assert.ok(sent.some((s) => /^Goto Sequence 901 Cue \d+ Fade 4$/.test(s.c)), 'colour over 2 bars')
 })
 
 test('layered: an EDM drop strobes for exactly 4 bars, then keeps moving without strobe', () => {
@@ -732,10 +756,10 @@ test('layered: a build ramps the speed masters in whole doublings up to the drop
       } else r.sent.length = 0
     }
     const move = masters['Master 3.2'], beat = masters['Master 3.1']
-    const base = bpm / 4 // edm movement runs at a quarter of the beat
-    // the verse before the first drop ran at half the base: the build starts at the base and doubles twice
-    assert.deepEqual([...new Set(move)], [base, base * 2, base * 4], `movement at ${bpm}: ${move}`)
-    assert.ok(r.sent.length === 0 && move.at(-1) === base * 4)
+    const base = bpm / 4 // layered movement runs at a quarter of the beat in every genre
+    // the verse before the first drop ran at half the base: the build starts at the base and doubles for its last bar
+    assert.deepEqual([...new Set(move)], [base, base * 2], `movement at ${bpm}: ${move}`)
+    assert.ok(r.sent.length === 0 && move.at(-1) === base * 2)
     for (let i = 1; i < move.length; i++) assert.ok(move[i] >= move[i - 1])
     for (let i = 1; i < beat.length; i++) assert.ok(beat[i] >= beat[i - 1], `beat at ${bpm}: ${beat}`)
     for (const b of beat) assert.ok(b <= 225 && [0.5, 1, 2].some((k) => b === Math.round(bpm * k)), `beat ${b} is a doubling of ${bpm}`)

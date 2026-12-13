@@ -24,7 +24,7 @@ import {
 } from '../ma3/commands.js'
 import { LOOK_VARIANTS, lookCue } from '../ma3/showPlan.js'
 import {
-  BEAM_POOL, COLOUR_POOL, DIMMER_POOL, MATRICKS_POOL, MOVEMENT_POOL,
+  BEAM_POOL, COLOUR_POOL, DIMMER_POOL, FADE_BEATS, MATRICKS_POOL, MOVEMENT_POOL,
   chooseSongIdentity, effectCue, nextMatricks, poolCue, sectionState,
 } from './looks.js'
 import { createSongChangeDetector } from './songChange.js'
@@ -194,7 +194,8 @@ export function createLightingEngine({
     }
     const rates = layered() ? state.rates : { beat: 1, move: 1 }
     const beat = Math.round(fitRate(bpm, rates.beat))
-    const move = Math.round(fitRate(movementBpm(bpm, profile), rates.move) * 10) / 10
+    // layers: one movement master beat per bar, so the section table's rates mean the same bars in every genre
+    const move = Math.round(fitRate(layered() ? bpm / 4 : movementBpm(bpm, profile), rates.move) * 10) / 10
     if (profile.bpmTracking !== false || force) {
       emit('bpm', plan ? speedMasterBpm(plan.speedMasters.beat, beat) : '', { bpm: beat })
     }
@@ -304,7 +305,8 @@ export function createLightingEngine({
     if (!state.identity) newSong('start')
     const seq = plan.sequences
     const { section, since } = currentSection()
-    if (section !== state.layerSection) {
+    const entering = section !== state.layerSection
+    if (entering) {
       // MAtricks is the variation inside a song: a new section gets a new variant
       // (at most once a bar, against a detector that flaps between sections)
       if (state.layerSection !== undefined && now() - state.lastLookAt >= SECTION_LOOK_MIN_BARS * 4 * beatMs()) {
@@ -328,6 +330,10 @@ export function createLightingEngine({
     }
     const goto = (key, cue, fadeSeconds) => (seq[key] == null || cue == null ? '' : gotoCue(seq[key], cue, fadeSeconds))
     const allowed = (key) => !state.disabled.has(key)
+    const seconds = (beats) => Math.round((beats * beatMs()) / 100) / 10
+    // onto a drop: a snap; into a breakdown: a slower fade down; otherwise a short crossfade
+    const effectFade = seconds(entering && section === 'drop' ? FADE_BEATS.drop
+      : entering && section === 'breakdown' ? FADE_BEATS.breakdown : FADE_BEATS.effect)
 
     const movement = Boolean(s.movement) && allowed('movement')
     const dimmer = Boolean(s.dimmer) && allowed('dimmer')
@@ -340,19 +346,19 @@ export function createLightingEngine({
     if (!beam) layer('beam', false)
 
     setSequence('base', true, { force })
-    const colourFade = fade ?? getProfile(genre).transitionTime
+    const colourFade = fade ?? seconds(FADE_BEATS.colour)
     layer('colour', true, `colour:${s.colour}`, goto('colour', poolCue(COLOUR_POOL, s.colour), colourFade), { fade: colourFade })
-    if (s.position != null) layer('position', true, `position:${s.position + 1}`, goto('position', s.position + 1))
+    if (s.position != null) layer('position', true, `position:${s.position + 1}`, goto('position', s.position + 1, colourFade))
     if (movement) {
       state.shownMatricks.movement = state.matricks
-      layer('movement', true, `movement:${s.movement.form}:${state.matricks}`, goto('movement', effectCue(MOVEMENT_POOL, s.movement.form, state.matricks)))
+      layer('movement', true, `movement:${s.movement.form}:${state.matricks}`, goto('movement', effectCue(MOVEMENT_POOL, s.movement.form, state.matricks), effectFade))
     }
     if (dimmer) {
       layer('level', true, 'level:dimmer', seq.dimmer == null ? '' : sequenceLevel(seq.dimmer, s.dimmer.intensity), { level: s.dimmer.intensity })
       state.shownMatricks.dimmer = state.matricks
-      layer('dimmer', true, `dimmer:${s.dimmer.effect}:${state.matricks}`, goto('dimmer', effectCue(DIMMER_POOL, s.dimmer.effect, state.matricks)))
+      layer('dimmer', true, `dimmer:${s.dimmer.effect}:${state.matricks}`, goto('dimmer', effectCue(DIMMER_POOL, s.dimmer.effect, state.matricks), effectFade))
     }
-    if (beam) layer('beam', true, `beam:${s.beam}`, goto('beam', poolCue(BEAM_POOL, s.beam)))
+    if (beam) layer('beam', true, `beam:${s.beam}`, goto('beam', poolCue(BEAM_POOL, s.beam), effectFade))
     if (strobe) setSequence('strobe', true, { force })
 
     const rates = { beat: s.dimmer?.rate ?? 1, move: s.movement?.rate ?? 1 }

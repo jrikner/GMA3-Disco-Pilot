@@ -142,7 +142,9 @@ export const MATRICKS_POOL = [
 
 /**
  * What each section does inside a song's identity, per genre. Data, not code:
- *   movement   null = off, or { rate }       rate × the movement speed master
+ *   movement   null = off, or { rate }       the movement speed master runs at a quarter of the tempo
+ *              (one master beat per bar) × rate, and a form's cycle is 2 master beats, so
+ *              rate 1 = one cycle per 2 bars, 0.5 = 4 bars, 2 = 1 bar. A verse stays at 1 or below.
  *   dimmer     null = off, or { rate, intensity, effect? }   rate × the beat; intensity 0–100
  *              (`effect` overrides the song's dimmer effect, e.g. a slow one in a breakdown)
  *   strobeBars strobe for this many bars from the start of the section
@@ -162,7 +164,7 @@ export const SECTION_TABLE = {
       { movement: { rate: 0.5 }, dimmer: { rate: 0.5, intensity: 40 }, strobeBars: 0, beam: null },
       { movement: { rate: 1 }, dimmer: { rate: 0.5, intensity: 60 }, strobeBars: 0, beam: null },
     ],
-    build: { movement: { rate: [1, 4] }, dimmer: { rate: [0.5, 2], intensity: [60, 100] }, strobeBars: 0, beam: 'tight' },
+    build: { movement: { rate: [1, 2] }, dimmer: { rate: [0.5, 2], intensity: [60, 100] }, strobeBars: 0, beam: 'tight' },
     drop: { movement: { rate: 2 }, dimmer: { rate: 1, intensity: 100 }, strobeBars: 4, beam: 'tight' },
     breakdown: BREAKDOWN,
   },
@@ -171,7 +173,7 @@ export const SECTION_TABLE = {
       { movement: { rate: 0.5 }, dimmer: { rate: 0.5, intensity: 40 }, strobeBars: 0, beam: 'tight' },
       { movement: { rate: 1 }, dimmer: { rate: 0.5, intensity: 70 }, strobeBars: 0, beam: 'tight' },
     ],
-    build: { movement: { rate: [1, 4] }, dimmer: { rate: [0.5, 2], intensity: [70, 100] }, strobeBars: 0, beam: 'tight' },
+    build: { movement: { rate: [1, 2] }, dimmer: { rate: [0.5, 2], intensity: [70, 100] }, strobeBars: 0, beam: 'tight' },
     drop: { movement: { rate: 2 }, dimmer: { rate: 1, intensity: 100 }, strobeBars: 2, beam: 'tight' },
     breakdown: BREAKDOWN,
   },
@@ -190,7 +192,7 @@ export const SECTION_TABLE = {
       { movement: { rate: 1 }, dimmer: { rate: 1, intensity: 50 }, strobeBars: 0, beam: null },
     ],
     build: { movement: { rate: [1, 2] }, dimmer: { rate: [1, 2], intensity: [40, 90] }, strobeBars: 0, beam: null },
-    drop: { movement: { rate: 1 }, dimmer: { rate: 1, intensity: 90 }, strobeBars: 0, beam: 'wide' },
+    drop: { movement: { rate: 2 }, dimmer: { rate: 1, intensity: 90 }, strobeBars: 0, beam: 'wide' },
     breakdown: STILL_BREAKDOWN,
   },
   hiphop: {
@@ -208,7 +210,7 @@ export const SECTION_TABLE = {
       { movement: { rate: 1 }, dimmer: { rate: 1, intensity: 50 }, strobeBars: 0, beam: null },
     ],
     build: { movement: { rate: [1, 2] }, dimmer: { rate: [1, 2], intensity: [50, 90] }, strobeBars: 0, beam: null },
-    drop: { movement: { rate: 1 }, dimmer: { rate: 1, intensity: 90 }, strobeBars: 0, beam: 'wide' },
+    drop: { movement: { rate: 2 }, dimmer: { rate: 1, intensity: 90 }, strobeBars: 0, beam: 'wide' },
     breakdown: BREAKDOWN,
   },
   latin: {
@@ -217,7 +219,7 @@ export const SECTION_TABLE = {
       { movement: { rate: 1 }, dimmer: { rate: 1, intensity: 40 }, strobeBars: 0, beam: null },
     ],
     build: { movement: { rate: [1, 2] }, dimmer: { rate: [1, 2], intensity: [40, 80] }, strobeBars: 0, beam: null },
-    drop: { movement: { rate: 1 }, dimmer: { rate: 1, intensity: 80 }, strobeBars: 0, beam: 'wide' },
+    drop: { movement: { rate: 2 }, dimmer: { rate: 1, intensity: 80 }, strobeBars: 0, beam: 'wide' },
     breakdown: STILL_BREAKDOWN,
   },
   corporate: {
@@ -230,6 +232,13 @@ export const SECTION_TABLE = {
     breakdown: STILL_BREAKDOWN,
   },
 }
+/**
+ * Fade times between looks, in beats (the engine converts with the tempo). A change
+ * onto a drop snaps; everything else fades. Intensity (FaderMaster) and switching a
+ * layer off are not faded: neither command has a fade proven on the console.
+ */
+export const FADE_BEATS = { effect: 1.5, colour: 8, breakdown: 4, drop: 0 }
+
 /** A genre missing from the table: calm, no strobe. */
 export const DEFAULT_SECTION_ROW = SECTION_TABLE.pop
 
