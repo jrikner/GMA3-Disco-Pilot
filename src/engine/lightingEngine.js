@@ -187,7 +187,6 @@ export function createLightingEngine({
     const changed = target !== state.genre
     state.genre = target
     if (changed) state.variant = 0
-    if (!DROP_GENRES.has(target)) dropDetector.reset()
     if (state.blackout) return changed
     const profile = getProfile(target)
     sendLook(fade ?? profile.transitionTime)
@@ -203,11 +202,11 @@ export function createLightingEngine({
     sendLook(fade ?? Math.min(2, (beatMs() * 2) / 1000))
   }
 
-  function triggerDrop() {
+  function triggerDrop({ auto = false } = {}) {
     if (state.blackout || !state.running) return
     const hitMs = Math.max(HIT_MIN_MS, beatMs())
     state.dropUntil = now() + beatMs() * DROP_PULSE_BEATS
-    onEvent({ type: 'drop' })
+    onEvent({ type: 'drop', auto, bpm: Math.round(effectiveBpm()) })
 
     setSequence('hit', true, { force: true })
     if (hitTimer) clearTimer(hitTimer)
@@ -296,7 +295,9 @@ export function createLightingEngine({
         state.bpm = sorted[Math.floor((sorted.length - 1) / 2)]
       }
 
-      if (state.dropDetection && DROP_GENRES.has(state.genre)) {
+      // The detector always listens, so its history is warm the moment a drop
+      // genre comes on stage; only drop genres act on what it hears.
+      if (state.dropDetection) {
         const result = dropDetector.update({
           nowMs: t,
           bpm: effectiveBpm(),
@@ -308,7 +309,7 @@ export function createLightingEngine({
           beatLockStrength: frame.beatLockStrength ?? 0,
           tempoLocked: frame.tempoLocked ?? false,
         })
-        if (result.triggered) triggerDrop()
+        if (result.triggered && DROP_GENRES.has(state.genre)) triggerDrop({ auto: true })
       }
 
       if (state.blackout) return
@@ -332,7 +333,7 @@ export function createLightingEngine({
     },
 
     nextLook,
-    triggerDrop,
+    triggerDrop: () => triggerDrop(),
 
     /** Latch the full-white hit look (panic "all white"). */
     setHit(on) {

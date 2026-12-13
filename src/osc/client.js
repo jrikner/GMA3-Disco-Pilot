@@ -64,6 +64,11 @@ export function isReady() {
   return ready
 }
 
+/** A line in the log that is not a command, e.g. an automatic drop. */
+export function note(text) {
+  record({ ts: Date.now(), command: String(text), action: 'note', ok: true })
+}
+
 /**
  * Send one command-line command. Never throws: a failed send is logged and
  * reported in the return value so the show loop keeps running.
