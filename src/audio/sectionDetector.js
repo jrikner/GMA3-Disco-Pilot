@@ -7,7 +7,7 @@
  *   breakdown  the bass has been away for a while (low against the reference, or thin against
  *              the mids). The detector starts here: no groove has been heard yet. It leaves on
  *              a step in the bass, or on bass plus a confident tempo (started mid-groove).
- *   build      a breakdown whose spectral flux has been rising for half a bar (riser, snare
+ *   build      a breakdown whose spectral flux has been rising for 2 bars (riser, snare
  *              roll); it ends only when the flux has been falling as long. buildProgress only rises
  *              within one quiet stretch
  *   drop       armed by a breakdown or build, fired on the first frames the bass is back from
@@ -64,8 +64,7 @@ const FALL_BARS = 2       // ...this long; or when the bass leaves (breakdown)
 // drops to the next section (as the owner marks them). Lift this cap together with those tests.
 const DROP_BARS = 16      // a drop holds at most this long, then verse
 const DWELL_BARS = 2      // no section change sooner than this, unless a drop fires or the bass is back
-// ponytail: 2 bars reads builds later and steadier (the owner's wish), but the engine tests' 8 s riser needs half a bar
-const RISE_BARS = 0.5     // the build evidence (rising flux) holds this long before build starts; gone this long, it ends
+const RISE_BARS = 2       // the build evidence (rising flux) holds this long before build starts; gone this long, it ends
 const STEP_BARS = 0.5     // fitted: un-armed (a step from a thin verse), the step must hold this long
 
 // Bar length from a tempo folded into 90..180 bpm, so a half-time reading does not double it.

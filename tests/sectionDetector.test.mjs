@@ -60,7 +60,8 @@ test('buildProgress ramps from 0 towards 1 through the build', () => {
   const progress = []
   for (const f of planted()) { const r = d.update(f); if (r.section === 'build') progress.push(r.buildProgress) }
   assert.ok(progress.length > 10)
-  assert.ok(progress[0] < 0.2 && progress.at(-1) > progress[0] && progress.every((p) => p >= 0 && p <= 1))
+  assert.ok(progress[0] < 0.3 && // it enters at RISE_BARS of BUILD_BARS (0.25)
+     progress.at(-1) > progress[0] && progress.every((p) => p >= 0 && p <= 1))
 })
 
 test('the same signal with the drop taken out yields no drop', () => {
