@@ -85,27 +85,29 @@ async function ask({ address, timeoutMs, replyHost, send, onMessage, onTimeout }
   return { ...result, replyHost: host }
 }
 
-/** Does grandMA3 itself answer? Resolves `{ success, version }` within `timeoutMs`. */
-export function pingConsole({ timeoutMs = 2000, replyHost } = {}) {
+/** Does grandMA3 itself answer? Resolves `{ success, version, preview }` within `timeoutMs`. */
+export function pingConsole({ timeoutMs = 2000, replyHost, action = 'test' } = {}) {
   return ask({
     address: PING_ADDRESS,
     timeoutMs,
     replyHost,
-    send: (host, token) => oscClient.sendCmd(buildPingCommand({ host, token }), { action: 'test' }),
-    onMessage: (args) => ({ success: true, version: String(args[1] ?? '') }),
+    send: (host, token) => oscClient.sendCmd(buildPingCommand({ host, token }), { action }),
+    onMessage: (args) => ({ success: true, version: String(args[1] ?? ''), preview: args[2] === 'true' }),
     onTimeout: () => 'grandMA3 did not answer.',
   })
 }
 
-export function importShow({ timeoutMs = 8000, replyHost } = {}) {
+/** Read the show. `seqFrom`–`seqTo`: a block to check besides 901–1200 (the one Build will write). */
+export function importShow({ timeoutMs = 8000, replyHost, seqFrom, seqTo } = {}) {
   let assembler
+  const block = Number.isInteger(seqFrom) && seqFrom >= 1 && Number.isInteger(seqTo) && seqTo >= seqFrom ? { seqFrom, seqTo } : {}
   return ask({
     address: IMPORT_ADDRESS,
     timeoutMs,
     replyHost,
     send: (host, token) => {
       assembler = createAssembler(token)
-      return oscClient.runScript(buildReaderCommands({ host, token }), { intervalMs: 60 })
+      return oscClient.runScript(buildReaderCommands({ host, token, ...block }), { intervalMs: 60 })
     },
     onMessage: (args) => {
       const state = assembler.add(args)

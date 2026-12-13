@@ -11,6 +11,7 @@
 import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import useStore from '../store/appState.js'
 import { setContextWeights } from '../audio/genreDetector.js'
+import { silentDefaultAlternative } from '../audio/capture.js'
 import { getProfile, TONIGHT_CONTEXTS } from '../profiles/genreProfiles.js'
 import { buildShowPlan } from '../ma3/showPlan.js'
 import { engine, onShowEvent } from '../engine/show.js'
@@ -19,6 +20,7 @@ import useAudioPipeline, { MIN_INPUT_GAIN, MAX_INPUT_GAIN } from './useAudioPipe
 import ConsolePanel from './ConsolePanel.jsx'
 import useLiveLayout from './useLiveLayout.js'
 import { pingConsole } from '../ma3/importShow.js'
+import { createConsoleWatch, PING_TIMEOUT_MS } from '../osc/heartbeat.js'
 import styles from './Dashboard.module.css'
 
 const EFFECTS = [
@@ -55,6 +57,8 @@ export default function Dashboard() {
   const {
     isStarting, audioDevices, autoGainStatus, startAudio, stopAudio, setGain, autoGainTargetRef, audioDeviceId,
   } = useAudioPipeline()
+  // A silent system default (often a virtual device): offer a real input, never over a chosen one.
+  const fallbackInput = silentDefaultAlternative(audioDevices, audioDeviceId)
 
   useConsoleLog()
   const [tapTimes, setTapTimes] = useState([])
@@ -95,8 +99,27 @@ export default function Dashboard() {
       if (!cancelled) engine.start()
     }
     boot()
+    // Keep asking the console to answer; when it comes back, put the show back on it.
+    const watch = createConsoleWatch({
+      ping: async () => {
+        const { osc: link } = useStore.getState()
+        if (!link.host) return false
+        if (!oscClient.isReady()) {
+          const result = await oscClient.connect({ host: link.host, port: link.port, prefix: link.prefix })
+          if (!result?.success) return false
+        }
+        return (await pingConsole({ timeoutMs: PING_TIMEOUT_MS, action: 'ping' })).success
+      },
+      onLost: () => updateOsc({ reachable: false, lastError: 'Console lost: grandMA3 stopped answering' }),
+      onFound: () => {
+        updateOsc({ ready: true, reachable: true, lastError: null })
+        engine.resync()
+      },
+    })
+    watch.start()
     return () => {
       cancelled = true
+      watch.stop()
       engine.stop()
     }
     // Boot once per dashboard visit.
@@ -240,7 +263,9 @@ export default function Dashboard() {
             ? `Sending to ${osc.host}:${osc.port} · ${consoleStatus.sentCount} sent`
             : 'Console not connected'}
           {consoleStatus.ready && osc.reachable === false && (
-            <span style={{ color: 'var(--orange)', marginLeft: 6 }}>grandMA3 not answering</span>
+            <span style={{ color: 'var(--orange)', marginLeft: 6 }} role="status">
+              {/lost/i.test(osc.lastError || '') ? 'Console lost, reconnecting…' : 'grandMA3 not answering'}
+            </span>
           )}
         </button>
 
@@ -323,9 +348,31 @@ export default function Dashboard() {
           </div>
         )}
 
+        {live.isCapturing && live.noSignal && (
+          <div className={styles.footnote} style={{ color: 'var(--orange)', marginBottom: 8 }} role="status" aria-live="polite">
+            No signal from {audioDeviceId
+              ? (audioDevices.find((d) => d.deviceId === audioDeviceId)?.label || 'the chosen input')
+              : 'the system default input'}. Pick the input that carries the music in the Audio input picker below.
+            {fallbackInput && (
+              <button
+                className={styles.btnSmall} style={{ marginLeft: 8 }}
+                onClick={async () => {
+                  setAudioDeviceId(fallbackInput.deviceId) // remembered, like a pick in the picker
+                  await stopAudio()
+                  await startAudio(fallbackInput.deviceId, { userInitiated: true })
+                }}
+              >
+                Use {fallbackInput.label || 'the built-in microphone'}
+              </button>
+            )}
+          </div>
+        )}
+
         <div className={styles.bpmRow}>
-          <div className={styles.bpmDisplay}>{overrides.manualBpm ?? (live.bpm || '–')}</div>
-          <div className={styles.bpmLabel}>BPM{overrides.manualBpm ? ' · tapped' : ''}</div>
+          {overrides.manualBpm ?? live.bpm
+            ? <div className={styles.bpmDisplay}>{overrides.manualBpm ?? live.bpm}</div>
+            : <div className={`${styles.bpmDisplay} ${styles.bpmEmpty}`} role="img" aria-label="no tempo yet">No tempo yet</div>}
+          {(overrides.manualBpm ?? live.bpm) ? <div className={styles.bpmLabel}>BPM{overrides.manualBpm ? ' · tapped' : ''}</div> : null}
         </div>
 
         <div className={styles.meterLabel}><span>Input level</span></div>

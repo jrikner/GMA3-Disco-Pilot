@@ -1,7 +1,7 @@
 /**
  * Show reader — a read-only Lua chunk the app pushes to the console to learn
  * what is in the running show (fixture types, groups, colour and position
- * presets, used sequences, speed masters).
+ * presets, used sequences and their names, speed masters).
  *
  * It travels as command-line text (`Lua "..."` over OSC, the app's only way
  * in), so the source must survive the MA3 command line. Verified on onPC
@@ -22,7 +22,8 @@ export const PING_ADDRESS = '/dp/ping'
 const SOURCE_PIECE = 900
 
 const READER_LUA = String.raw`
-local host, port, token = ...
+local host, port, token, seqFrom, seqTo = ...
+local seqLo, seqHi = math.min(901, seqFrom or 901), math.max(1200, seqTo or 1200)
 local socket = require('socket')
 local udp = socket.udp()
 local NUL, BS, QT = string.char(0), string.char(92), string.char(34)
@@ -152,9 +153,13 @@ local function read()
     if i > 400 then break end
     push(pos, { no = p.No, name = p.Name })
   end
-  local seqUsed = {}
-  for i = 901, 1200 do
-    if DataPool().Sequences[i] then push(seqUsed, i) end
+  local seqUsed, seq = {}, {}
+  for i = seqLo, seqHi do
+    local s = DataPool().Sequences[i]
+    if s then
+      push(seqUsed, i)
+      push(seq, { no = i, name = s.Name })
+    end
   end
   local speed = {}
   for i = 1, 16 do
@@ -163,9 +168,10 @@ local function read()
       if m then push(speed, { no = i, name = m.Name, refs = rawlen(m:GetReferences() or {}) }) end
     end)
   end
-  local show = ''
+  local show, preview = '', false
   pcall(function() show = Root().ManetSocket.Showfile end)
-  return { v = 1, show = show, version = Version(), types = types, groups = groups, color = color, pos = pos, seqUsed = seqUsed, speed = speed }
+  pcall(function() preview = Programmer():Parent().Name == 'Preview' end)
+  return { v = 1, show = show, preview = preview, version = Version(), types = types, groups = groups, color = color, pos = pos, seqUsed = seqUsed, seq = seq, seqRange = { seqLo, seqHi }, speed = speed }
 end
 local ok, result = pcall(read)
 if not ok then
@@ -188,27 +194,30 @@ export function readerSource() {
  * Command-line commands that carry the reader to the console and run it.
  * `host`/`port` are where the console should send the answer (this computer).
  */
-export function buildReaderCommands({ host, port = IMPORT_PORT, token }) {
+export function buildReaderCommands({ host, port = IMPORT_PORT, token, seqFrom = 901, seqTo = 1200 }) {
   if (!/^[\w.:-]+$/.test(String(host)) || !/^\w+$/.test(String(token))) {
     throw new Error('Reply address and token must be plain text.')
   }
+  // The reader always covers 901–1200, plus the exact block Build will write.
+  if (![seqFrom, seqTo].every((n) => Number.isInteger(n) && n >= 1)) throw new Error('Sequence numbers must be whole numbers.')
   const source = readerSource()
   const commands = ['Lua "DP_SRC={}"']
   for (let i = 0; i < source.length; i += SOURCE_PIECE) {
     commands.push(`Lua "DP_SRC[rawlen(DP_SRC)+1]=[==[${source.slice(i, i + SOURCE_PIECE)}]==]"`)
   }
   commands.push(
-    `Lua "local s=table.concat(DP_SRC) DP_SRC=nil local f=assert(load(s)) f('${host}',${Number(port)},'${token}')"`,
+    `Lua "local s=table.concat(DP_SRC) DP_SRC=nil local f=assert(load(s)) f('${host}',${Number(port)},'${token}',${seqFrom},${seqTo})"`,
   )
   return commands
 }
 
-/** One command that makes the console answer `/dp/ping  token, softwareVersion`. */
+/** One command that makes the console answer `/dp/ping  token, softwareVersion, inPreview ('true'/'false')`. */
 export function buildPingCommand({ host, port = IMPORT_PORT, token }) {
   if (!/^[\w.:-]+$/.test(String(host)) || !/^\w+$/.test(String(token))) {
     throw new Error('Reply address and token must be plain text.')
   }
   return `Lua "local u=require('socket').udp() local z=string.char(0) `
     + `local function p(s) return s..string.rep(z,4-s:len()%4) end `
-    + `u:sendto(p('${PING_ADDRESS}')..p(',ss')..p('${token}')..p(Version()),'${host}',${Number(port)}) u:close()"`
+    + `local v=false pcall(function() v=Programmer():Parent().Name=='Preview' end) `
+    + `u:sendto(p('${PING_ADDRESS}')..p(',sss')..p('${token}')..p(Version())..p(tostring(v)),'${host}',${Number(port)}) u:close()"`
 }

@@ -84,7 +84,7 @@ test('preset plan covers colour-wheel groups and survives a text round trip', ()
   assert.ok(!cmds.some((c) => c.includes('ColorRGB')))
   assert.equal(plan.sequences.looks, 500)
   assert.deepEqual(parseScriptText(scriptToText(plan.script)), cmds)
-  assert.deepEqual(removalCommands(plan), ['Off Sequence 500 Thru 506', 'Delete Sequence 500 Thru 506 /NoConfirmation'])
+  assert.deepEqual(removalCommands(plan, null), []) // nothing the console names as ours
 })
 
 test('no movers / no phasers leaves those sequences out', () => {

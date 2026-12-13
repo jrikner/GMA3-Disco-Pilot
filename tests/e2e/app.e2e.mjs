@@ -27,6 +27,7 @@ const browser = await chromium.launch({
     '--use-fake-device-for-media-stream',
     `--use-file-for-fake-audio-capture=${wav}`,
     '--autoplay-policy=no-user-gesture-required',
+    '--mute-audio',
   ],
 })
 const page = await browser.newPage({ viewport: { width: 1400, height: 900 } })
@@ -41,8 +42,15 @@ await page.addInitScript(() => {
     oscSend: async (msg) => {
       // Stand in for the console: answer the "are you there" ping, record everything else.
       const ping = String(msg.args?.[0]).match(/p\('\/dp\/ping'\)\.\.p\(',ss'\)\.\.p\('(\w+)'\)/)
+      // ...and the show reader, with an empty show, so the clobber check passes.
+      const read = String(msg.args?.[0]).match(/f\('[^']+',\d+,'(\w+)'/)
+      const emptyShow = JSON.stringify({
+        v: 1, show: 'e2e', types: [], groups: [], color: [], pos: [], seqUsed: [], seq: [],
+        speed: Array.from({ length: 16 }, (_, i) => ({ no: i + 1, name: `Speed${i + 1}`, refs: 0 })),
+      })
       if (ping) setTimeout(() => window.__oscReceived?.({ address: '/dp/ping', args: [ping[1], '2.5.1.1'] }), 20)
-      else window.__osc.push({ ...msg, t: Date.now() })
+      else if (read) setTimeout(() => window.__oscReceived?.({ address: '/dp/import', args: [read[1], 1, 1, emptyShow] }), 20)
+      else if (!/^Lua "DP_SRC/.test(String(msg.args?.[0]))) window.__osc.push({ ...msg, t: Date.now() })
       return { success: true }
     },
     oscStartReceive: async () => ({ success: true }),
@@ -89,6 +97,10 @@ try {
   await page.getByText('Build the show').first().waitFor()
   await shot('3-build')
 
+  // Build stays off until the console check passes for these numbers.
+  assert.equal(await page.getByRole('button', { name: /Send to Console/ }).isDisabled(), true, 'build needs a console check')
+  await page.getByRole('button', { name: 'Check Console' }).click()
+  await page.getByText('Console checked: the numbers Build writes are free.').waitFor({ timeout: 10000 })
   const before = (await osc()).length
   await page.getByRole('button', { name: /Send to Console/ }).click()
   await page.getByText(/Sent \d+ commands/).waitFor({ timeout: 120000 })
@@ -97,6 +109,9 @@ try {
   assert.ok(build.includes('Group 2'), 'selects numbered group')
   assert.equal(build.filter((c) => /^Store Sequence 901 Cue \d+ \/Overwrite$/.test(c)).length, 24)
   assert.ok(build.includes('Store Sequence 907 Cue 1 /Overwrite'))
+  assert.ok(!build.includes('ClearAll'), 'the operator\'s programmer is never cleared')
+  assert.equal(build[0], 'Preview On')
+  assert.equal(build.at(-1), 'Preview Off')
   console.log(`build script: ${build.length} commands delivered in order`)
 
   // ── Live show ─────────────────────────────────────────────────────────────

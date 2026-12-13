@@ -31,7 +31,7 @@ function rig(config = {}) {
     }
   }
   const take = () => sent.splice(0).map((s) => s.command)
-  return { engine, sent, advance, take }
+  return { engine, sent, advance, take, now: () => t }
 }
 
 const frame = (extra = {}) => ({ bpm: 128, energy: 0.1, lowBandEnergy: 0.05, isSilent: false, ...extra })
@@ -86,6 +86,45 @@ test('tempo: sent on change, rate limited, movement on its own master', () => {
   advance(16000)
   engine.onFrame(frame({ bpm: 128.4 }))
   assert.ok(take().includes('Master 3.1 At BPM 128')) // periodic resync
+})
+
+test('tempo: a wobbling detector does not flood the console; real changes still land; silence sends nothing', () => {
+  const { engine, sent, advance, now } = rig()
+  engine.start()
+  engine.lockGenre('techno')
+  const wobble = [3, -3, 1, -2, 2, -1, 0, 3, -3, 2, -2, 1]
+  const tempoSends = () => sent.filter((s) => s.action === 'bpm')
+  sent.length = 0
+  for (let i = 0; i < 300; i++) { // 30 s at 10 frames/s
+    advance(100)
+    engine.onFrame(frame({ bpm: i === 150 ? 174 : 128 + wobble[i % wobble.length] }))
+  }
+  for (let i = 0; i < 300; i++) { // and 30 s of slow drift, ±3 BPM over 6 s
+    advance(100)
+    engine.onFrame(frame({ bpm: 128 + 3 * Math.sin((2 * Math.PI * i) / 60) }))
+  }
+  const times = tempoSends().map((s) => s.t)
+  assert.ok(times.length >= 1, 'tempo sent at least once')
+  for (let i = 1; i < times.length; i++) {
+    assert.ok(times[i] - times[i - 1] >= 5000, `tempo sends ${times[i] - times[i - 1]} ms apart`)
+  }
+
+  sent.length = 0
+  const changedAt = now()
+  for (let i = 0; i < 50; i++) {
+    advance(100)
+    engine.onFrame(frame({ bpm: 96 + wobble[i % wobble.length] / 3 }))
+  }
+  const reached = tempoSends().find((s) => /At BPM 9[5-7]$/.test(s.command))
+  assert.ok(reached, 'the new tempo reached the console')
+  assert.ok(reached.t - changedAt <= 3000, `new tempo after ${reached.t - changedAt} ms`)
+
+  sent.length = 0
+  for (let i = 0; i < 300; i++) {
+    advance(100)
+    engine.onFrame(frame({ isSilent: true, bpm: 60 + (i % 7) * 10 }))
+  }
+  assert.deepEqual(sent, [], 'nothing sent while silent')
 })
 
 test('look advances on phrase boundaries and wraps', () => {

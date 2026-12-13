@@ -19,6 +19,10 @@ import { LOOK_VARIANTS, lookCue } from '../ma3/showPlan.js'
 const DROP_GENRES = new Set(['edm', 'techno', 'pop', 'rock'])
 const MOVER_ROTATE_MS = 180000
 const BPM_MIN_INTERVAL_MS = 500
+const BPM_CHANGE_MIN = 2 // BPM of change worth telling the console about
+const BPM_HOLD_MS = 5000 // small changes are sent at most this often
+const BPM_JUMP = 8 // a change this big is a new track: send it at once
+const BPM_WINDOW_MS = 2000 // the tempo sent is the median of this much detector output
 const BPM_RESYNC_MS = 15000
 const DROP_PULSE_BEATS = 16
 const HIT_MIN_MS = 180
@@ -72,6 +76,7 @@ export function createLightingEngine({
     dropDetection: true,
   }
   let hitTimer = null
+  let bpmWindow = [] // [{ t, bpm }] of recent non-silent frames
 
   // ── Output ──────────────────────────────────────────────────────────────────
 
@@ -115,10 +120,12 @@ export function createLightingEngine({
     if (!Number.isFinite(bpm) || bpm <= 0) return
     const t = now()
     if (!force) {
-      const changed = state.lastBpmSent == null || Math.abs(bpm - state.lastBpmSent) >= 1
-      const due = (t - state.lastBpmSentAt) >= BPM_RESYNC_MS
+      const change = state.lastBpmSent == null ? Infinity : Math.abs(bpm - state.lastBpmSent)
+      const since = t - state.lastBpmSentAt
+      const changed = change >= BPM_JUMP || (change >= BPM_CHANGE_MIN && since >= BPM_HOLD_MS)
+      const due = since >= BPM_RESYNC_MS
       if (!changed && !due) return
-      if ((t - state.lastBpmSentAt) < BPM_MIN_INTERVAL_MS) return
+      if (since < BPM_MIN_INTERVAL_MS) return
     }
     const beat = Math.round(bpm)
     const move = movementBpm(bpm, profile)
@@ -180,7 +187,6 @@ export function createLightingEngine({
     const changed = target !== state.genre
     state.genre = target
     if (changed) state.variant = 0
-    if (!DROP_GENRES.has(target)) dropDetector.reset()
     if (state.blackout) return changed
     const profile = getProfile(target)
     sendLook(fade ?? profile.transitionTime)
@@ -196,11 +202,11 @@ export function createLightingEngine({
     sendLook(fade ?? Math.min(2, (beatMs() * 2) / 1000))
   }
 
-  function triggerDrop() {
+  function triggerDrop({ auto = false } = {}) {
     if (state.blackout || !state.running) return
     const hitMs = Math.max(HIT_MIN_MS, beatMs())
     state.dropUntil = now() + beatMs() * DROP_PULSE_BEATS
-    onEvent({ type: 'drop' })
+    onEvent({ type: 'drop', auto, bpm: Math.round(effectiveBpm()) })
 
     setSequence('hit', true, { force: true })
     if (hitTimer) clearTimer(hitTimer)
@@ -276,12 +282,22 @@ export function createLightingEngine({
       if (!state.running || state.frozen) return
       if (frame.isSilent) {
         dropDetector.reset()
+        bpmWindow = []
         return
       }
-      if (Number.isFinite(frame.bpm) && frame.bpm > 0) state.bpm = frame.bpm
       const t = now()
+      if (Number.isFinite(frame.bpm) && frame.bpm > 0) {
+        // A median over a short window ignores wobble and one-frame outliers,
+        // and still follows a real tempo change within about half the window.
+        bpmWindow = bpmWindow.filter((x) => t - x.t < BPM_WINDOW_MS)
+        bpmWindow.push({ t, bpm: frame.bpm })
+        const sorted = bpmWindow.map((x) => x.bpm).sort((a, b) => a - b)
+        state.bpm = sorted[Math.floor((sorted.length - 1) / 2)]
+      }
 
-      if (state.dropDetection && DROP_GENRES.has(state.genre)) {
+      // The detector always listens, so its history is warm the moment a drop
+      // genre comes on stage; only drop genres act on what it hears.
+      if (state.dropDetection) {
         const result = dropDetector.update({
           nowMs: t,
           bpm: effectiveBpm(),
@@ -293,7 +309,7 @@ export function createLightingEngine({
           beatLockStrength: frame.beatLockStrength ?? 0,
           tempoLocked: frame.tempoLocked ?? false,
         })
-        if (result.triggered) triggerDrop()
+        if (result.triggered && DROP_GENRES.has(state.genre)) triggerDrop({ auto: true })
       }
 
       if (state.blackout) return
@@ -317,7 +333,7 @@ export function createLightingEngine({
     },
 
     nextLook,
-    triggerDrop,
+    triggerDrop: () => triggerDrop(),
 
     /** Latch the full-white hit look (panic "all white"). */
     setHit(on) {

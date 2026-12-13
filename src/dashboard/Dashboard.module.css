@@ -146,6 +146,13 @@
   font-variant-numeric: tabular-nums;
 }
 
+.bpmEmpty {
+  font-size: 28px;
+  font-weight: 400;
+  letter-spacing: 0;
+  color: var(--label-2);
+}
+
 .bpmLabel { font-size: 15px; color: var(--label-2); }
 
 .meterLabel {
