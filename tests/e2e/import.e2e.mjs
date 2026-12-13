@@ -19,18 +19,32 @@ const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'disco-pilot-e2e-'))
 const shots = process.env.E2E_SHOTS || ''
 
 // Unpackaged Electron loads the renderer from the Vite dev server.
-const vite = await createServer({ root, server: { port: 5173, strictPort: true }, logLevel: 'error' })
+// Its own port, so it runs beside a normal `npm run dev`.
+const vite = await createServer({ root, server: { port: 5183, strictPort: true }, logLevel: 'error' })
 await vite.listen()
-const app = await electron.launch({ args: [root, `--user-data-dir=${profile}`] })
+const app = await electron.launch({
+  args: [root, `--user-data-dir=${profile}`],
+  env: { ...process.env, DISCO_DEV_URL: 'http://localhost:5183' },
+})
 try {
   const page = await app.firstWindow()
   await page.locator('button', { hasText: /set ?up|start|new/i }).first().click()
   await page.getByPlaceholder('192.168.1.100').fill(process.env.E2E_MA_HOST || '127.0.0.1')
   await page.locator('summary').first().click().catch(() => {})
-  await page.locator('input[type="number"]').first().fill(process.env.E2E_MA_PORT || '8000')
+  // A port nothing listens on, then a wrong prefix: neither may look connected.
+  const connect = page.locator('button', { hasText: /connect/i }).first()
+  await page.locator('input[type="number"]').first().fill('8019')
   await page.getByPlaceholder('(none)').fill(process.env.E2E_MA_PREFIX || '')
-  await page.locator('button', { hasText: /connect/i }).first().click()
-  await page.waitForTimeout(1500)
+  await connect.click()
+  await page.getByText(/No answer from grandMA3 at .*:8019/).waitFor({ timeout: 8000 })
+  await page.locator('input[type="number"]').first().fill(process.env.E2E_MA_PORT || '8000')
+  await page.getByPlaceholder('(none)').fill('wrongprefix')
+  await connect.click()
+  await page.getByText(/No answer from grandMA3 .*prefix "wrongprefix"/).waitFor({ timeout: 8000 })
+  await page.getByPlaceholder('(none)').fill(process.env.E2E_MA_PREFIX || '')
+  await connect.click()
+  await page.getByText(/grandMA3 [\d.]+ answered/).waitFor({ timeout: 8000 })
+  if (shots) await page.screenshot({ path: path.join(shots, 'console-answered.png') })
   await page.getByRole('button', { name: 'Continue' }).click()
 
   await page.getByRole('button', { name: 'Import from console' }).click()
@@ -48,6 +62,17 @@ try {
   const names = await page.getByPlaceholder('e.g. Moving Heads or Group 3').evaluateAll((els) => els.map((e) => e.value))
   assert.ok(names.length >= 1 && names.every(Boolean), 'applied groups fill the Lights list')
   if (shots) await page.screenshot({ path: path.join(shots, 'import-applied.png'), fullPage: true })
+  // On macOS the app outlives its window. Closing it and opening a new one must not
+  // leave a dead socket behind ("Not running" on the next connection test).
+  await page.close()
+  const reopened = app.waitForEvent('window')
+  await app.evaluate(({ app: electronApp }) => electronApp.emit('activate'))
+  const again = await reopened
+  await again.getByRole('button', { name: /Edit Setup|Get Started/ }).first().click()
+  await again.locator('nav button', { hasText: 'Console' }).click()
+  await again.locator('button', { hasText: /connect/i }).first().click()
+  await again.getByText(/grandMA3 [\d.]+ answered/).waitFor({ timeout: 8000 })
+
   console.log(`import e2e ok: ${names.length} groups applied: ${names.join(', ')}`)
 } finally {
   await app.close()

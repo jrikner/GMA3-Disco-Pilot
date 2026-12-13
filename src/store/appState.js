@@ -48,7 +48,7 @@ const useStore = create(persist((set) => ({
     port: 8000,
     prefix: 'gma3',
     ready: false,       // socket open — UDP gives no delivery confirmation
-    reachable: null,    // ping result: true | false | null (unknown)
+    reachable: null,    // did grandMA3 answer: true | false | null (unknown)
     lastError: null,
   },
   updateOsc: (patch) => set((s) => ({ osc: { ...s.osc, ...patch } })),

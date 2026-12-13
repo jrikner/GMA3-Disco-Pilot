@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
-import { buildReaderCommands, readerSource } from '../src/ma3/reader.js'
+import { buildPingCommand, buildReaderCommands, readerSource } from '../src/ma3/reader.js'
 import { createAssembler, pickReplyAddress } from '../src/ma3/importShow.js'
 import { recommend, buildPatch, classifyType, presetRgb, uncoveredGroups } from '../src/ma3/recommend.js'
 
@@ -19,6 +19,14 @@ test('reader survives the MA3 command line', () => {
   assert.throws(() => buildReaderCommands({ host: `x') os.exit() ('`, token: 'abc' }))
   // Read-only: no command keyword that changes the show.
   assert.doesNotMatch(readerSource(), /\bCmd|Store|Delete|Assign|SelFix|\.Set\b|:Set\(/)
+})
+
+test('ping is one short command that survives the command line', () => {
+  const command = buildPingCommand({ host: '127.0.0.1', token: 'abc' })
+  assert.match(command, /^Lua "[^"\\]*"$/)
+  assert.ok(command.length < 400)
+  assert.match(command, /'abc'.*Version\(\).*'127\.0\.0\.1',9124/)
+  assert.throws(() => buildPingCommand({ host: '1.2.3.4', token: `a') x('` }))
 })
 
 test('answer pieces are assembled in order and gaps are not accepted', () => {

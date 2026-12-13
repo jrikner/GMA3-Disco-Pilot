@@ -38,7 +38,15 @@ await page.addInitScript(() => {
   window.__osc = []
   window.electronAPI = {
     oscConnect: async () => ({ success: true, reachable: true, localAddresses: ['10.0.0.5'] }),
-    oscSend: async (msg) => { window.__osc.push({ ...msg, t: Date.now() }); return { success: true } },
+    oscSend: async (msg) => {
+      // Stand in for the console: answer the "are you there" ping, record everything else.
+      const ping = String(msg.args?.[0]).match(/p\('\/dp\/ping'\)\.\.p\(',ss'\)\.\.p\('(\w+)'\)/)
+      if (ping) setTimeout(() => window.__oscReceived?.({ address: '/dp/ping', args: [ping[1], '2.5.1.1'] }), 20)
+      else window.__osc.push({ ...msg, t: Date.now() })
+      return { success: true }
+    },
+    oscStartReceive: async () => ({ success: true }),
+    onOscReceived: (cb) => { window.__oscReceived = cb; return () => { window.__oscReceived = null } },
     oscDisconnect: async () => ({ success: true }),
     onMicrophonePermission: () => () => {},
     fileSave: async () => ({ success: true }),
@@ -61,7 +69,7 @@ try {
   await page.getByRole('button', { name: 'Get Started' }).click()
   await page.getByPlaceholder('192.168.1.100').fill('192.168.1.50')
   await page.getByRole('button', { name: 'Test Connection' }).click()
-  await page.getByText('Test message sent').waitFor()
+  await page.getByText('grandMA3 2.5.1.1 answered').waitFor()
   let sent = await osc()
   assert.equal(sent[0].address, '/gma3/cmd')
   assert.match(sent[0].cmd, /Disco Pilot connected/)
