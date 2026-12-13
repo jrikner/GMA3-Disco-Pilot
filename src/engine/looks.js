@@ -1,0 +1,253 @@
+/**
+ * Layered looks — the pools a look is combined from, and the two pure choices
+ * the engine makes with them (docs/adr/0001-looks-are-combined-from-layers.md).
+ *
+ * A song keeps its identity: colour palette and form (position + movement
+ * family) are chosen once per song and held. Sections change intensity inside
+ * it (SECTION_TABLE). MAtricks variants re-distribute the running effects.
+ *
+ * Every pool entry is plain data: `id` (stable, used in action names), `label`,
+ * `genres` (genre ids, or ['*'] for any), `energy` (any of 'calm' | 'medium' |
+ * 'wild'), and what the console needs to build it. Cue numbers on the console
+ * follow pool order, so append new entries at the end of a pool.
+ */
+
+import { GENRES } from '../ma3/commands.js'
+
+const ANY = ['*']
+
+/**
+ * Colour: per-group colours, group i gets colours[i % n].
+ * `colors` is a list of { h, s, l }; or `from: { genre, rotate }` takes the
+ * genre's palette (session colour wishes applied) rotated by `rotate`.
+ * The first 24 are the old 24 look cues (genre × 3 variants).
+ */
+export const COLOUR_POOL = [
+  ...GENRES.flatMap((genre) => [0, 1, 2].map((rotate) => ({
+    id: `${genre}-${rotate + 1}`,
+    label: `${genre} ${rotate + 1}`,
+    genres: [genre],
+    energy: ['calm', 'medium', 'wild'],
+    from: { genre, rotate },
+  }))),
+  { id: 'warm-split', label: 'Warm split', genres: ['hiphop', 'latin', 'rock', 'eighties', 'pop'], energy: ['medium', 'wild'], colors: [{ h: 0, s: 100, l: 50 }, { h: 30, s: 100, l: 50 }] },
+  { id: 'cold-split', label: 'Cold split', genres: ['techno', 'edm', 'pop', 'corporate'], energy: ['calm', 'medium', 'wild'], colors: [{ h: 230, s: 100, l: 50 }, { h: 185, s: 100, l: 50 }] },
+  { id: 'magenta-cyan', label: 'Magenta and cyan', genres: ['edm', 'pop', 'eighties', 'techno'], energy: ['medium', 'wild'], colors: [{ h: 315, s: 100, l: 55 }, { h: 185, s: 100, l: 50 }] },
+]
+
+/**
+ * Movement forms: relative pan/tilt phasers, so any position still applies.
+ * `steps`: values per phaser step (relative degrees); `phase`: a fixed phase
+ * offset per attribute (added to the MAtricks variant's spread).
+ */
+export const MOVEMENT_POOL = [
+  { id: 'circle', label: 'Circle', genres: ANY, energy: ['medium', 'wild'], steps: [{ Pan: -20, Tilt: -12 }, { Pan: 20, Tilt: 12 }], phase: { Tilt: 90 } },
+  { id: 'pan', label: 'Pan sweep', genres: ANY, energy: ['medium', 'wild'], steps: [{ Pan: -30 }, { Pan: 30 }] },
+  { id: 'tilt', label: 'Tilt sweep', genres: ANY, energy: ['calm', 'medium'], steps: [{ Tilt: -18 }, { Tilt: 18 }] },
+  { id: 'ballyhoo', label: 'Ballyhoo', genres: ['techno', 'edm', 'rock', 'latin'], energy: ['wild'], steps: [{ Pan: -35, Tilt: -20 }, { Pan: 35, Tilt: 20 }], phase: { Tilt: 90 } },
+  { id: 'drift', label: 'Slow drift', genres: ANY, energy: ['calm'], steps: [{ Pan: -8, Tilt: -5 }, { Pan: 8, Tilt: 5 }], phase: { Tilt: 90 } },
+]
+
+/**
+ * Dimmer effects: absolute dimmer phasers on the beat speed master.
+ * `measure`: beats per cycle (1 = one bright/dim cycle per beat, measured on onPC).
+ */
+export const DIMMER_POOL = [
+  { id: 'pulse', label: 'Beat pulse', genres: ANY, energy: ['medium', 'wild'], steps: [{ Dimmer: 100 }, { Dimmer: 25 }], measure: 1 },
+  { id: 'chase', label: 'Chase', genres: ['techno', 'edm', 'rock', 'eighties', 'latin', 'pop'], energy: ['medium', 'wild'], steps: [{ Dimmer: 100 }, { Dimmer: 0 }], measure: 1 },
+  { id: 'breathe', label: 'Slow breathe', genres: ANY, energy: ['calm'], steps: [{ Dimmer: 100 }, { Dimmer: 30 }], measure: 4 },
+]
+
+/**
+ * Beam: `values` are absolute attribute values for groups that have the attribute
+ * (`needs`, a group attribute flag). Strobe is its own entry with `strobe: true`:
+ * a fast dimmer phaser above every other layer but the hit.
+ * ponytail: Zoom values are written as plain numbers; whether the console reads them as degrees or
+ * percent is unchecked. Gobo, focus, iris, texture and a real shutter strobe come with issue 116.
+ */
+export const BEAM_POOL = [
+  { id: 'tight', label: 'Tight beam', genres: ANY, energy: ['medium', 'wild'], needs: 'zoom', values: { Zoom: 10 } },
+  { id: 'wide', label: 'Wide beam', genres: ANY, energy: ['calm', 'medium'], needs: 'zoom', values: { Zoom: 60 } },
+]
+export const STROBE = { id: 'strobe', label: 'Strobe', steps: [{ Dimmer: 100 }, { Dimmer: 0 }], measure: 0.25 }
+
+/**
+ * MAtricks variants: how the running movement and dimmer effects are spread
+ * over the fixtures. `matricks`: MAtricks properties set on the selection
+ * (manual: keyword_matricks); `phase`: [from, to] degrees spread over the
+ * selection, written as the effect's phase range.
+ */
+export const MATRICKS_POOL = [
+  { id: 'spread', label: 'Phase spread', matricks: {}, phase: [0, 360] },
+  { id: 'unison', label: 'Unison', matricks: {}, phase: [0, 0] },
+  { id: 'half', label: 'Half spread', matricks: {}, phase: [0, 180] },
+  { id: 'reverse', label: 'Reverse spread', matricks: {}, phase: [360, 0] },
+  { id: 'wings2', label: 'Wings 2', matricks: { XWings: 2 }, phase: [0, 360] },
+  { id: 'blocks2', label: 'Blocks 2', matricks: { XBlock: 2 }, phase: [0, 360] },
+  { id: 'groups2', label: 'Groups 2', matricks: { XGroup: 2 }, phase: [0, 180] },
+  { id: 'shuffle', label: 'Shuffle', matricks: { XShuffle: 7 }, phase: [0, 360] },
+]
+
+/**
+ * What each section does inside a song's identity, per genre. Data, not code:
+ *   movement   null = off, or { rate }       rate × the movement speed master
+ *   dimmer     null = off, or { rate, intensity, effect? }   rate × the beat; intensity 0–100
+ *              (`effect` overrides the song's dimmer effect, e.g. a slow one in a breakdown)
+ *   strobeBars strobe for this many bars from the start of the section
+ *   beam       a BEAM_POOL id, or null for none
+ * A [from, to] pair ramps with buildProgress: rates double in musical steps, intensities rise linearly.
+ */
+const BREAKDOWN = { movement: null, dimmer: { rate: 0.5, intensity: 40, effect: 'breathe' }, strobeBars: 0, beam: 'wide' }
+const STILL_BREAKDOWN = { movement: null, dimmer: null, strobeBars: 0, beam: 'wide' }
+
+export const SECTION_TABLE = {
+  edm: {
+    verse: { movement: { rate: 1 }, dimmer: { rate: 1, intensity: 60 }, strobeBars: 0, beam: null },
+    build: { movement: { rate: [1, 4] }, dimmer: { rate: [1, 4], intensity: [60, 100] }, strobeBars: 0, beam: 'tight' },
+    drop: { movement: { rate: 2 }, dimmer: { rate: 1, intensity: 100 }, strobeBars: 4, beam: 'tight' },
+    breakdown: BREAKDOWN,
+  },
+  techno: {
+    verse: { movement: { rate: 1 }, dimmer: { rate: 1, intensity: 70 }, strobeBars: 0, beam: 'tight' },
+    build: { movement: { rate: [1, 4] }, dimmer: { rate: [1, 4], intensity: [70, 100] }, strobeBars: 0, beam: 'tight' },
+    drop: { movement: { rate: 2 }, dimmer: { rate: 1, intensity: 100 }, strobeBars: 2, beam: 'tight' },
+    breakdown: BREAKDOWN,
+  },
+  rock: {
+    verse: { movement: { rate: 1 }, dimmer: null, strobeBars: 0, beam: null },
+    build: { movement: { rate: [1, 2] }, dimmer: { rate: [1, 2], intensity: [50, 100] }, strobeBars: 0, beam: 'tight' },
+    drop: { movement: { rate: 2 }, dimmer: { rate: 1, intensity: 100 }, strobeBars: 1, beam: 'tight' },
+    breakdown: STILL_BREAKDOWN,
+  },
+  pop: {
+    verse: { movement: null, dimmer: null, strobeBars: 0, beam: null },
+    build: { movement: { rate: [1, 2] }, dimmer: { rate: [1, 2], intensity: [40, 90] }, strobeBars: 0, beam: null },
+    drop: { movement: { rate: 1 }, dimmer: { rate: 1, intensity: 90 }, strobeBars: 0, beam: 'wide' },
+    breakdown: STILL_BREAKDOWN,
+  },
+  hiphop: {
+    verse: { movement: { rate: 0.5 }, dimmer: null, strobeBars: 0, beam: null },
+    build: { movement: { rate: [0.5, 1] }, dimmer: { rate: [1, 2], intensity: [40, 80] }, strobeBars: 0, beam: null },
+    drop: { movement: { rate: 1 }, dimmer: { rate: 1, intensity: 80 }, strobeBars: 0, beam: null },
+    breakdown: STILL_BREAKDOWN,
+  },
+  eighties: {
+    verse: { movement: null, dimmer: { rate: 1, intensity: 50 }, strobeBars: 0, beam: null },
+    build: { movement: { rate: [1, 2] }, dimmer: { rate: [1, 2], intensity: [50, 90] }, strobeBars: 0, beam: null },
+    drop: { movement: { rate: 1 }, dimmer: { rate: 1, intensity: 90 }, strobeBars: 0, beam: 'wide' },
+    breakdown: BREAKDOWN,
+  },
+  latin: {
+    verse: { movement: { rate: 1 }, dimmer: null, strobeBars: 0, beam: null },
+    build: { movement: { rate: [1, 2] }, dimmer: { rate: [1, 2], intensity: [40, 80] }, strobeBars: 0, beam: null },
+    drop: { movement: { rate: 1 }, dimmer: { rate: 1, intensity: 80 }, strobeBars: 0, beam: 'wide' },
+    breakdown: STILL_BREAKDOWN,
+  },
+  corporate: {
+    verse: { movement: null, dimmer: null, strobeBars: 0, beam: null },
+    build: { movement: null, dimmer: { rate: 0.5, intensity: [30, 60], effect: 'breathe' }, strobeBars: 0, beam: null },
+    drop: { movement: { rate: 0.5 }, dimmer: null, strobeBars: 0, beam: 'wide' },
+    breakdown: STILL_BREAKDOWN,
+  },
+}
+/** A genre missing from the table: calm, no strobe. */
+export const DEFAULT_SECTION_ROW = SECTION_TABLE.pop
+
+function suits(entry, genre) {
+  return entry.genres.includes('*') || entry.genres.includes(genre)
+}
+
+/** 0–1 → 'calm' | 'medium' | 'wild' */
+export function energyBand(energy) {
+  if (!(energy >= 0.34)) return 'calm'
+  return energy >= 0.67 ? 'wild' : 'medium'
+}
+
+/** One entry from the pool: genre and energy first, never `avoid` while anything else is left. */
+function pick(pool, { genre, band, avoid }, rng) {
+  const fresh = pool.filter((e) => e.id !== avoid)
+  const tiers = [
+    fresh.filter((e) => suits(e, genre) && e.energy.includes(band)),
+    fresh.filter((e) => suits(e, genre)),
+    fresh,
+    pool,
+  ]
+  const list = tiers.find((t) => t.length) || []
+  return list.length ? list[Math.min(list.length - 1, Math.floor(rng() * list.length))].id : null
+}
+
+function pickIndex(count, avoid, rng) {
+  if (!(count > 0)) return null
+  const options = Array.from({ length: count }, (_, i) => i).filter((i) => count === 1 || i !== avoid)
+  return options[Math.min(options.length - 1, Math.floor(rng() * options.length))]
+}
+
+/**
+ * A new song's identity: palette, form (position index + movement) and its dimmer effect.
+ * Palette, movement and position each differ from `previous` whenever the pool allows.
+ * `positions` is how many position cues the console has (0 = no position layer).
+ */
+export function chooseSongIdentity(genre, energy, previous = null, rng = Math.random, { positions = 0 } = {}) {
+  const band = energyBand(energy)
+  return {
+    genre,
+    colour: pick(COLOUR_POOL, { genre, band, avoid: previous?.colour }, rng),
+    position: pickIndex(positions, previous?.position, rng),
+    movement: pick(MOVEMENT_POOL, { genre, band, avoid: previous?.movement }, rng),
+    dimmer: pick(DIMMER_POOL.filter((e) => e.id !== 'breathe' || band === 'calm'), { genre, band, avoid: previous?.dimmer }, rng),
+  }
+}
+
+/** A different MAtricks variant from `current`. */
+export function nextMatricks(current, rng = Math.random) {
+  const options = MATRICKS_POOL.filter((m) => m.id !== current)
+  return options[Math.min(options.length - 1, Math.floor(rng() * options.length))].id
+}
+
+/** [from, to] ramps with progress: rates in doubling steps (so they stay musical), the rest linearly. */
+function ramp(value, progress, { musical = false } = {}) {
+  if (!Array.isArray(value)) return value
+  const [from, to] = value
+  const p = Math.max(0, Math.min(1, progress || 0))
+  if (!musical) return Math.round(from + (to - from) * p)
+  const steps = [from]
+  while (steps[steps.length - 1] * 2 <= to) steps.push(steps[steps.length - 1] * 2)
+  return steps[Math.min(steps.length - 1, Math.floor(p * steps.length))]
+}
+
+/**
+ * Which layers are on and how hard, for a section of the song.
+ * section null (silence, not yet known) is a verse.
+ * @returns {{ colour, position, movement: null | { form, rate },
+ *   dimmer: null | { effect, rate, intensity }, beam: string | null, strobe: boolean }}
+ */
+export function sectionState(identity, genre, section, buildProgress = 0, barsIntoSection = 0) {
+  const row = (SECTION_TABLE[genre] ?? DEFAULT_SECTION_ROW)[section ?? 'verse'] ?? (SECTION_TABLE[genre] ?? DEFAULT_SECTION_ROW).verse
+  const p = section === 'build' ? buildProgress : 0
+  return {
+    colour: identity.colour,
+    position: identity.position,
+    movement: row.movement ? { form: identity.movement, rate: ramp(row.movement.rate, p, { musical: true }) } : null,
+    dimmer: row.dimmer ? {
+      effect: row.dimmer.effect ?? identity.dimmer,
+      rate: ramp(row.dimmer.rate, p, { musical: true }),
+      intensity: ramp(row.dimmer.intensity, p),
+    } : null,
+    beam: row.beam ?? null,
+    strobe: barsIntoSection < (row.strobeBars || 0),
+  }
+}
+
+/** Cue number of an effect entry in a MAtricks variant: entry 3, variant 4 → cue 304. */
+export function effectCue(pool, id, matricksId) {
+  const entry = pool.findIndex((e) => e.id === id)
+  const variant = MATRICKS_POOL.findIndex((m) => m.id === matricksId)
+  if (entry < 0 || variant < 0) return null
+  return (entry + 1) * 100 + variant + 1
+}
+
+/** Cue number of a pool entry that has no MAtricks variants (colour, beam). */
+export function poolCue(pool, id) {
+  const i = pool.findIndex((e) => e.id === id)
+  return i < 0 ? null : i + 1
+}
