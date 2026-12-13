@@ -50,7 +50,10 @@
       "target": "dmg",
       "extendInfo": {
         "NSMicrophoneUsageDescription": "GMA3 Disco Pilot needs microphone access to analyze BPM and detect music genre for live lighting automation."
-      }
+      },
+      "hardenedRuntime": true,
+      "entitlements": "build/entitlements.mac.plist",
+      "entitlementsInherit": "build/entitlements.mac.plist"
     },
     "files": [
       "dist/**/*",
