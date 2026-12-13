@@ -199,5 +199,9 @@ export async function runBuild(commands, { run, inPreview, sendOff = async () =>
   }
   const rest = await run(commands.slice(1), 1)
   if (!rest.success) return rescue(1 + rest.sent, rest.error)
+  // A lost Preview Off would leave the console in Preview while the app says it is done.
+  if (await inPreview() !== false) {
+    return rescue(commands.length, `All ${commands.length} commands were sent, but the console did not confirm it left Preview. Preview Off was sent again: look at the console and make sure Preview is off.`)
+  }
   return { ...rest, sent: 1 + rest.sent }
 }

@@ -125,9 +125,9 @@ test('the build stops after Preview On unless the console confirms Preview', asy
     assert.equal(result.sent, sent.length)
     return { sent, result }
   }
-  // Before Preview On: not in Preview. After it: in Preview.
+  // Before Preview On: not in Preview. After it: in Preview. After the last command: out of Preview.
   for (const [after, expected] of [[false, 1], [null, 1], [true, commands.length]]) {
-    const { sent, result } = await send([false, after])
+    const { sent, result } = await send([false, after, false])
     assert.equal(sent.length, expected, String(after))
     assert.equal(result.success, after === true)
     assert.equal(sent[0], 'Preview On')
@@ -215,6 +215,28 @@ test('a build stopped after Preview On sends Preview Off', async () => {
   await runBuild(commands, unconfirmed)
   assert.equal(unconfirmed.sent.length, 1)
   assert.equal(unconfirmed.offs, 1)
+})
+
+test('a build that ends with the console still in Preview sends Preview Off again and says so', async () => {
+  const commands = commandsOf({ fixtureGroups: [movers, pars] })
+  // The build's own Preview Off was lost.
+  const lost = fakeConsole({ offLost: true })
+  let result = await runBuild(commands, lost)
+  assert.equal(lost.sent.length, commands.length)
+  assert.equal(result.success, false)
+  assert.match(result.error, /did not confirm it left Preview/)
+  assert.equal(lost.offs, 1)
+  assert.equal(lost.preview, false)
+  // No answer after the last command counts the same.
+  const silent = fakeConsole({ offLost: true, silent: true })
+  result = await runBuild(commands, silent)
+  assert.equal(result.success, false)
+  assert.equal(silent.offs, 1)
+  // A clean build: Preview off, success, no extra Preview Off.
+  const clean = fakeConsole()
+  result = await runBuild(commands, clean)
+  assert.equal(result.success, true)
+  assert.equal(clean.offs, 0)
 })
 
 test('a check belongs to the connection it was made on', () => {

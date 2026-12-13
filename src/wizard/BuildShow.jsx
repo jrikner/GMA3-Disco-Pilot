@@ -322,7 +322,7 @@ export default function BuildShow() {
         {progress?.done && (
           <div className={`${styles.notice} ${progress.error ? styles.bad : styles.ok}`} style={{ marginTop: 12 }} role="status">
             {progress.error
-              ? `Stopped after ${progress.sent} of ${progress.total}: ${progress.error}`
+              ? (progress.sent === progress.total ? progress.error : `Stopped after ${progress.sent} of ${progress.total}: ${progress.error}`)
               : `Sent ${progress.sent} commands. Check the console's Command Line History for red lines, then open the dashboard.`}
           </div>
         )}
