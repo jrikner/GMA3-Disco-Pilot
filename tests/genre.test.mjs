@@ -102,3 +102,19 @@ test('tempo never overrides a confident model verdict, and only tips a close cal
   fast.onFrame(140)
   assert.equal(fast.onModel({ genre: 'edm', scores: { edm: 0.3, techno: 0.29 } }), 'edm')
 })
+
+test('a provisional verdict comes within 12 s and the full window replaces it', async () => {
+  const g = await import('../src/audio/genreDetector.js')
+  const lengths = []
+  g.useGenreModelForTest({ labels: ['Electronic---Techno', 'Pop---Vocal'], predict: async (samples) => { lengths.push(samples.length); return [0.9, 0.1] } })
+  const { tick, feed, results } = await startDetector(g)
+  feed(5); await tick()
+  feed(5); await tick()
+  assert.ok(results.length >= 1, 'a verdict after 10 s of audio')
+  assert.equal(results[0].provisional, true)
+  assert.equal(results[0].genre, 'techno')
+  assert.equal(lengths[0], 30 * 8000, 'the short audio is looped to the full window')
+  for (let i = 0; i < 6; i += 1) { feed(5); await tick() }
+  assert.equal(results.at(-1).provisional, false, 'full-window verdicts replace it')
+  g.stopGenreDetector()
+})

@@ -134,7 +134,7 @@ export default function useAudioPipeline() {
     if (useStore.getState().overrides.holdFreeze) return
     const genre = genrePipelineRef.current.onModel(result)
     const confidence = result.scores?.[genre] ?? result.rawConfidence ?? 0
-    applyGenre(genre, confidence, { topGenres: (result.topGenres || []).slice(0, 3) })
+    applyGenre(genre, confidence, { topGenres: (result.topGenres || []).slice(0, 3), genreProvisional: Boolean(result.provisional) })
   }, [applyGenre])
 
   // ── Start / stop ──────────────────────────────────────────────────────────

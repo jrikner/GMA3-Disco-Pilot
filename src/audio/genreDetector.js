@@ -19,6 +19,7 @@ const CURRENT_GENRE_STICKINESS = 0.08
 const CANDIDATE_GENRE_STICKINESS = 0.05
 const MIN_CONFIDENCE = 0.18
 const MIN_MARGIN = 0.035
+const PROVISIONAL_MIN_SECONDS = 10 // a first, provisional verdict from this much audio, looped to fill the window
 const MAX_RETRY_SKIP_WINDOWS = 11 // after repeated failures, retry at least once a minute
 const DEFAULT_LABELS_URL = getAppAssetUrl('models/discogs_519labels.txt')
 const DEFAULT_METADATA_URL = getAppAssetUrl('models/maest-30s-pw/metadata.json')
@@ -700,10 +701,41 @@ function aggregateDiscogsScores(logits) {
   return normalizeScoreMap(genreScores)
 }
 
+function loopToLength(samples, length) {
+  const output = new Float32Array(length)
+  for (let offset = 0; offset < length && samples.length; offset += samples.length) {
+    output.set(samples.subarray(0, Math.min(samples.length, length - offset)), offset)
+  }
+  return output
+}
+
+function recoverFromFailure() {
+  failureCount = 0
+  if (detectorStatus.reason === 'retrying') {
+    detectorStatus = { mode: 'maest', reason: 'ready', detail: 'Genre inference recovered.' }
+  }
+}
+
+function report(genre, selection, provisional) {
+  callback?.({
+    genre,
+    provisional,
+    confidence: selection.weightedScores[genre] || 0,
+    rawConfidence: selection.rawScores[genre] || 0,
+    weightedConfidence: selection.weightedScores[genre] || 0,
+    scores: selection.rawScores,
+    weightedScores: selection.weightedScores,
+    topGenres: selection.topGenres,
+  })
+}
+
 async function runAnalysis() {
   if (isAnalysisRunning || !['ready', 'retrying'].includes(detectorStatus.reason)) return
 
-  if (audioRingLength < audioRingCapacity) return
+  // Before the window is full, the audio so far is looped to fill it and the
+  // verdict is marked provisional; the first full window replaces it.
+  const provisional = audioRingLength < audioRingCapacity
+  if (provisional && audioRingLength < currentSampleRate * PROVISIONAL_MIN_SECONDS) return
 
   if (windowsToSkip > 0) {
     windowsToSkip -= 1
@@ -713,10 +745,18 @@ async function runAnalysis() {
   isAnalysisRunning = true
 
   try {
-    const windowSamples = getRecentAudioSamples(audioRingCapacity)
+    const windowSamples = provisional
+      ? loopToLength(getRecentAudioSamples(audioRingLength), audioRingCapacity)
+      : getRecentAudioSamples(audioRingCapacity)
     const logits = await predictWindow(windowSamples)
     const aggregatedScores = aggregateDiscogsScores(logits)
     const selection = selectGenre(aggregatedScores)
+    recoverFromFailure()
+
+    if (provisional) {
+      report(selection.genre, selection, true)
+      return
+    }
 
     if (selection.genre === candidateGenre) {
       candidateCount += 1
@@ -727,23 +767,8 @@ async function runAnalysis() {
 
     if (candidateCount >= HYSTERESIS_WINDOWS) currentGenre = selection.genre
 
-    failureCount = 0
-    if (detectorStatus.reason === 'retrying') {
-      detectorStatus = { mode: 'maest', reason: 'ready', detail: 'Genre inference recovered.' }
-    }
-
     // Every window, not only on change, so the scores on screen stay current.
-    if (currentGenre !== 'unknown') {
-      callback?.({
-        genre: currentGenre,
-        confidence: selection.weightedScores[currentGenre] || 0,
-        rawConfidence: selection.rawScores[currentGenre] || 0,
-        weightedConfidence: selection.weightedScores[currentGenre] || 0,
-        scores: selection.rawScores,
-        weightedScores: selection.weightedScores,
-        topGenres: selection.topGenres,
-      })
-    }
+    if (currentGenre !== 'unknown') report(currentGenre, selection, false)
   } catch (error) {
     // Retry with backoff: next window, then skip 1, 3, 7… windows, at most a minute apart.
     failureCount += 1
