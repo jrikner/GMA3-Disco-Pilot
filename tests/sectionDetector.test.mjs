@@ -69,6 +69,16 @@ test('the same signal with the drop taken out yields no drop', () => {
   assert.ok(!changes.some((c) => c.section === 'drop'), JSON.stringify(changes))
 })
 
+test('started mid-groove, it reaches verse within a few bars, without a bass jump', () => {
+  const r = rng(5), d = createSectionDetector()
+  let at = null
+  for (let t = 0; t < 20 && at == null; t += FRAME_MS / 1000) {
+    const res = d.update({ nowMs: t * 1000, bpm: BPM, lowBandEnergy: 0.9 + 0.2 * r(), midBandEnergy: 0.2, rms: 0.3, spectralFlux: 3, tempoConfidence: 0.4 })
+    if (res.changed) { assert.equal(res.section, 'verse'); at = t }
+  }
+  assert.ok(at != null && at < 4 * BAR_S, `verse at ${at}`)
+})
+
 /** Audio through the real bpmDetector into the section detector. */
 function runAudio(samples) {
   const d = createSectionDetector()
