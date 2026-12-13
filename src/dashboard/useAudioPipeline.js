@@ -35,6 +35,7 @@ const AUTO_GAIN_LOUD_PEAK_P95 = 0.92
 const AUTO_GAIN_LOUD_RMS_P95 = 0.1
 const AUTO_GAIN_MAX_BOOST = 2
 const AUTO_MIC_RETRY_MS = 2500
+const NO_SIGNAL_MS = 5000 // this long below the silence level and the input is called out
 
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value))
 const mean = (values) => (values.length ? values.reduce((a, b) => a + b, 0) / values.length : 0)
@@ -70,6 +71,7 @@ export default function useAudioPipeline() {
   const shouldRunRef = useRef(true)
   const retryTimerRef = useRef(null)
   const adjustedBpmRef = useRef(null)
+  const lastSignalAtRef = useRef(0)
   const candidatesRef = useRef(newCandidates())
   const gainImmediateRef = useRef(true)
   const autoGainTargetRef = useRef(1.6)
@@ -131,6 +133,12 @@ export default function useAudioPipeline() {
         clipRatio: Number.isFinite(frame.clipRatio) ? frame.clipRatio : 0,
       })
     }
+
+    // Checked straight from the level, not from the detector's slower silence flag.
+    const now = Date.now()
+    if (!lastSignalAtRef.current || (frame.rms || 0) >= AUTO_GAIN_SILENT_RMS_THRESHOLD) lastSignalAtRef.current = now
+    const noSignal = now - lastSignalAtRef.current >= NO_SIGNAL_MS
+    if (noSignal !== Boolean(state.live.noSignal)) updateLive({ noSignal })
 
     if (state.overrides.holdFreeze) return
 
@@ -269,7 +277,8 @@ export default function useAudioPipeline() {
     adjustedBpmRef.current = null
     candidatesRef.current = newCandidates()
     await teardown()
-    updateLive({ isCapturing: false })
+    lastSignalAtRef.current = 0
+    updateLive({ isCapturing: false, noSignal: false })
   }, [updateLive])
 
   useEffect(() => {

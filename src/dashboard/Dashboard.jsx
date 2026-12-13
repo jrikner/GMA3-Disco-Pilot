@@ -323,6 +323,14 @@ export default function Dashboard() {
           </div>
         )}
 
+        {live.isCapturing && live.noSignal && (
+          <div className={styles.footnote} style={{ color: 'var(--orange)', marginBottom: 8 }} role="status" aria-live="polite">
+            No signal from {audioDeviceId
+              ? (audioDevices.find((d) => d.deviceId === audioDeviceId)?.label || 'the chosen input')
+              : 'the system default input'}. Pick the input that carries the music in the Audio input picker below.
+          </div>
+        )}
+
         <div className={styles.bpmRow}>
           <div className={styles.bpmDisplay}>{overrides.manualBpm ?? (live.bpm || '–')}</div>
           <div className={styles.bpmLabel}>BPM{overrides.manualBpm ? ' · tapped' : ''}</div>
