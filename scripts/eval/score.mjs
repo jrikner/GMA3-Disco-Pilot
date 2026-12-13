@@ -5,6 +5,7 @@
  *   node scripts/eval/score.mjs --all    also tracks whose labels nobody has checked (provisional)
  *   node scripts/eval/score.mjs --tune   without the hold-out tracks: the only figures to tune against
  *   node scripts/eval/score.mjs --holdout  the hold-out tracks only, summary line only
+ *   node scripts/eval/score.mjs --tune --why  also real versus false drops by what led to them
  *
  * Hold-out ids come from DP_EVAL_HOLDOUT (comma separated), default 03,09,14,16.
  *
@@ -78,8 +79,8 @@ export function scoreTrack(label, analysis) {
   // drops: one-to-one matching inside the window
   const wanted = label.markers.filter((m) => m.section === 'drop').map((m) => m.t)
   const returns = analysis.low ? bassReturns(analysis.low, dt, wanted, bar) : wanted.map(() => null)
-  const match = (early, late) => {
-    const free = live.drops.slice()
+  const match = (early, late, drops = live.drops) => {
+    const free = drops.slice()
     const latency = [], audio = [] // audio: detection minus the bass return, for hits whose return was found
     wanted.forEach((w, i) => {
       const k = free.findIndex((d) => d >= w - early && d <= w + late)
@@ -88,7 +89,9 @@ export function scoreTrack(label, analysis) {
       latency.push(d - w)
       if (returns[i] != null) audio.push(d - returns[i])
     })
-    return { hit: latency.length, extra: free.length, latency, audio }
+    // false drops before the track's first labelled drop (the cold start) and after it
+    const early1 = free.filter((d) => !(d >= (wanted[0] ?? Infinity) - late)).length
+    return { hit: latency.length, extra: free.length, extraBefore: early1, latency, audio, free }
   }
   // sections: seconds of each labelled section, and how many of them the detector called the same;
   // the loose table leaves out the bar either side of every labelled boundary
@@ -108,7 +111,10 @@ export function scoreTrack(label, analysis) {
   // stability: section changes the detector reported, and how many of them were a build/breakdown swap
   const swaps = live.sections.filter((m, k) => k > 0 && [m.section, live.sections[k - 1].section].sort().join() === 'breakdown,build').length
   const changes = { n: live.sections.length - 1, swaps, minutes: duration / 60 }
-  return { changes, tempo, drops: { wanted: wanted.length, ...match(DROP_EARLY, DROP_LATE), loose: match(bar, bar) }, bars, confusion, confusionLoose }
+  const loose = match(bar, bar)
+  // what led to each detected drop (bars the bass was away, bars of build), and whether it was real (within a bar)
+  const why = (live.dropInfo ?? []).map((d) => ({ ...d, real: !loose.free.includes(d.t) }))
+  return { changes, tempo, drops: { wanted: wanted.length, ...match(DROP_EARLY, DROP_LATE), loose }, why, bars, confusion, confusionLoose }
 }
 
 export function summarize(rows) {
@@ -116,10 +122,10 @@ export function summarize(rows) {
   const withTempo = rows.filter((r) => r.tempo)
   const share = (f) => (withTempo.length ? withTempo.reduce((s, r) => s + f(r.tempo), 0) / withTempo.length : null)
   const dropStats = (pick) => {
-    const hit = sum((r) => pick(r).hit), extra = sum((r) => pick(r).extra)
+    const hit = sum((r) => pick(r).hit), extra = sum((r) => pick(r).extra), extraBefore = sum((r) => pick(r).extraBefore)
     // a drop fired more than a frame before the bass returned is early: counted apart, not in the latency
     const all = rows.flatMap((r) => pick(r).audio), audio = all.filter((x) => x >= -0.1)
-    return { wanted, hit, extra, recall: wanted ? hit / wanted : null, precision: hit + extra ? hit / (hit + extra) : null, medianLatency: median(rows.flatMap((r) => pick(r).latency)),
+    return { wanted, hit, extra, extraBefore, recall: wanted ? hit / wanted : null, precision: hit + extra ? hit / (hit + extra) : null, medianLatency: median(rows.flatMap((r) => pick(r).latency)),
       audioLatency: { n: audio.length, early: all.length - audio.length, median: median(audio), p90: p90(audio) } }
   }
   const wanted = sum((r) => r.drops.wanted)
@@ -155,11 +161,26 @@ export function summarize(rows) {
 const pct = (v) => (v == null ? '  n/a' : `${(v * 100).toFixed(0).padStart(4)}%`)
 const tempoLine = (t) => `right on ${t.tracksRight}/${t.of} tracks (${t.tracksRightOctave}/${t.of} allowing half/double), ${t.octaveErrors} half/double/triplet errors, on target ${pct(t.meanOnTarget)} of the time (${pct(t.meanOnTargetOctave)} allowing half/double)`
 const barsLine = (b) => `of ${b.starts} section starts, ${pct(b.starts ? b.onPhrase / b.starts : null).trim()} within a bar of a detected phrase boundary; strict: ${pct(b.starts ? b.onBar / b.starts : null).trim()} within a beat of a detected bar start`
-const dropsPart = (d) => `${d.hit}/${d.wanted} found (recall ${pct(d.recall)}), ${d.extra} false, precision ${pct(d.precision)}`
+const dropsPart = (d) => `${d.hit}/${d.wanted} found (recall ${pct(d.recall)}), ${d.extra} false (${d.extraBefore} before the first real drop), precision ${pct(d.precision)}`
 const ms = (v) => (v == null ? 'n/a' : `${Math.round(v * 1000)} ms`)
 const audioPart = (a) => `after the bass returned (${a.n} hits, ${a.early} early): median ${ms(a.median)}, 90th pct ${ms(a.p90)}`
 const dropsLine = (d) => `within a bar: ${dropsPart(d.loose)}, ${audioPart(d.loose.audioLatency)}; strict: ${dropsPart(d)}, median latency ${d.medianLatency?.toFixed(2) ?? 'n/a'} s`
 const sectionsLine = (s) => `${pct(s.sectionAccuracyLoose)} of the time correct away from the labelled boundaries; strict: ${pct(s.sectionAccuracy).trim()}; ${s.changesPerMin.toFixed(1)} changes a minute (${s.swapsPerMin.toFixed(1)} build/breakdown swaps)`
+
+/** Real versus false drops by what led to them: bars since the bass left (and mod 4, mod 8), bars of build. */
+function whyHistograms(why) {
+  const hist = (label, key) => {
+    const keys = [...new Set(why.map(key))].sort((a, b) => a - b)
+    console.log(`  ${label.padEnd(26)} ${keys.map((k) => String(k).padStart(4)).join('')}`)
+    for (const real of [true, false]) console.log(`  ${(real ? '  real' : '  false').padEnd(26)} ${keys.map((k) => String(why.filter((d) => d.real === real && key(d) === k).length).padStart(4)).join('')}`)
+  }
+  const quietBars = (d) => Math.round(d.quietMs / d.barMs)
+  console.log(`Why       ${why.filter((d) => d.real).length} real and ${why.filter((d) => !d.real).length} false drops`)
+  hist('bars since the bass left', quietBars)
+  hist('  mod 4', (d) => quietBars(d) % 4)
+  hist('  mod 8', (d) => quietBars(d) % 8)
+  hist('bars of build', (d) => Math.round(d.buildMs / d.barMs))
+}
 
 export function main(argv = process.argv.slice(2)) {
   const all = argv.includes('--all'), tune = argv.includes('--tune'), holdoutOnly = argv.includes('--holdout')
@@ -194,6 +215,7 @@ export function main(argv = process.argv.slice(2)) {
     console.log(`  bars      ${barsLine(s.bars)}`)
     console.log(`  sections  ${sectionsLine(s)}; recall away from boundaries ${SECTIONS.map((x) => `${x} ${pct(s.sectionsLoose[x].recall).trim()}`).join(', ')}`)
   }
+  if (argv.includes('--why')) whyHistograms(rows.flatMap((r) => r.why))
   for (const r of rows) console.log(`  ${r.id}  tempo ${r.tempo ? `${r.tempo.live} vs ${r.tempo.label}` : 'n/a'}  drops within a bar ${r.drops.loose.hit}/${r.drops.wanted} +${r.drops.loose.extra} false, strict ${r.drops.hit}/${r.drops.wanted} +${r.drops.extra} false`)
   fs.writeFileSync(path.join(DIR, 'results', 'latest.json'), JSON.stringify({ summary, genres, rows }, null, 1))
 }

@@ -2,7 +2,7 @@
  * Live section detector: verse, build, drop or breakdown (GLOSSARY.md), causally, one
  * bpmDetector frame (~93 ms) at a time. Pure: no audio, no clock, no globals.
  *
- * Levels are relative to the track's own, so loudness and genre matter little: "bass" is the
+ * Levels are relative to the track's own, so loudness matters little and genre is not used: "bass" is the
  * low band against a high percentile of itself over the last minutes (the reference).
  *   breakdown  the bass has been away for a while (low against the reference, or thin against
  *              the mids). The detector starts here: no groove has been heard yet. It leaves on
@@ -23,7 +23,7 @@
  * Constants marked "fitted" were swept on the eval tuning set (11 tracks, 5 genres);
  * the others were set from the definitions and left alone. Fitted: BASS_AWAY, THIN, AWAY_S,
  * BASS_BACK, QUIET_BARS, HEARD_BARS, STEP_FROM, STEP_TO, BUILD_RISE, ARM_BACK, ARM_FRAMES,
- * PRE_MAX, LOUD, DROP_FALL, STEP_BARS, the per-genre table. Principled: the rest (EMA rates,
+ * PRE_MAX, LOUD, DROP_FALL, STEP_BARS. Principled: the rest (EMA rates,
  * reference percentile and length, bar counts from the definitions: DWELL_BARS, RISE_BARS,
  * FALL_BARS, HOLD_BARS, BUILD_BARS, DROP_BARS).
  */
@@ -68,14 +68,6 @@ const DWELL_BARS = 2      // no section change sooner than this, unless a drop f
 const RISE_BARS = 0.5     // the build evidence (rising flux) holds this long before build starts; gone this long, it ends
 const STEP_BARS = 0.5     // fitted: un-armed (a step from a thin verse), the step must hold this long
 
-// Per-genre sensitivity, fitted on the four EDM and four hip-hop tuning tracks: hip-hop's sparse
-// 808 dips without leaving and its breakdowns stay bassier; EDM breakdowns keep some sub.
-// ponytail: fitted on four tracks a genre; any other genre, or none, uses the defaults above.
-const GENRE = {
-  edm: { away: 0.5 },
-  hiphop: { away: 0.3, thin: 1.5 },
-}
-
 // Bar length from a tempo folded into 90..180 bpm, so a half-time reading does not double it.
 const barMs = (bpm) => { let b = bpm > 0 ? bpm : 120; while (b < 90) b *= 2; while (b > 180) b /= 2; return 240000 / b }
 
@@ -93,15 +85,18 @@ function reference() {
 
 const sortedIndex = (a, v) => { let lo = 0, hi = a.length; while (lo < hi) { const m = (lo + hi) >> 1; if (a[m] < v) lo = m + 1; else hi = m } return lo }
 
-/** genre: one of the app's genres (genreTaxonomy.js), or nothing for the defaults. */
-export function createSectionDetector({ genre } = {}) {
-  const away = GENRE[genre]?.away ?? BASS_AWAY, thinRatio = GENRE[genre]?.thin ?? THIN
+/**
+ * No genre: live, the genre is unknown for the first seconds and wrong most of the time, and a per-genre
+ * table bought 2 points on the tuning set only with the labelled (perfect) genre. One detector per song.
+ */
+export function createSectionDetector() {
   let fast = 0, slow = 0, mid = 0, flux = null, ref = 0 // bass EMAs start at zero, so a click at the start is no level
   let section = 'breakdown', heard = false, start = null, quietSince = null, since = null, awaySince = null, qMin = Infinity, presentSince = null, backSince = null, stepSince = null
   const levels = [] // [ms, flux, slow bass], the last RISE_S seconds
   const lows = [] // [ms, raw bass], the last PRE_S
   let run = 0, pre = Infinity, runLow = 0
   let loud = 0, risingSince = null, fallingSince = null, softSince = null, buildStart = null, progress = 0
+  let leftAt = null // when the bass left, for this quiet stretch
   const bassRef = reference(), loudnessRef = reference()
   let loudRef = 0
 
@@ -113,7 +108,7 @@ export function createSectionDetector({ genre } = {}) {
     fast += EMA_FAST * (low - fast)
     slow += EMA_SLOW * (low - slow)
     mid += EMA_SLOW * ((frame.midBandEnergy ?? 0) - mid)
-    const thin = slow < thinRatio * mid // spectrally thin: little bass for the mids, whatever the loudness
+    const thin = slow < THIN * mid // spectrally thin: little bass for the mids, whatever the loudness
     const fl = frame.spectralFlux ?? 0
     flux = flux ? flux + EMA_TREND * (fl - flux) : fl // starts at the first real value (the first frame's flux is 0)
     start ??= now
@@ -129,12 +124,12 @@ export function createSectionDetector({ genre } = {}) {
     while (levels.length > 1 && now - levels[1][0] >= RISE_S * 1000) levels.shift()
 
     // away, with a grace period so one loud frame does not restart the clock
-    if ((ref > 0 && slow < away * ref) || thin) { awaySince ??= now; presentSince = null }
+    if ((ref > 0 && slow < BASS_AWAY * ref) || thin) { awaySince ??= now; presentSince = null }
     else { presentSince ??= now; if (now - presentSince >= AWAY_GRACE_S * 1000) awaySince = null }
     // the lowest bass of this stretch away (the EMA's first rise from zero is not a low)
     qMin = awaySince != null || quiet ? (now - start < WARM_S * 1000 ? qMin : Math.min(qMin, slow)) : Infinity
     // back: near the reference, and a step up from the stretch's low (not a slow fade-in)
-    backSince = ref > 0 && fast >= thinRatio * mid && fast > BASS_BACK * ref && fast > RETURN_JUMP * qMin ? (backSince ?? now) : null
+    backSince = ref > 0 && fast >= THIN * mid && fast > BASS_BACK * ref && fast > RETURN_JUMP * qMin ? (backSince ?? now) : null
 
     // a step up in the bass from a verse: the beat or the full bass coming in
     let before = 0, n = 0
@@ -142,7 +137,7 @@ export function createSectionDetector({ genre } = {}) {
     stepSince = n && fast > STEP_TO * ref && before / n < STEP_FROM * ref ? (stepSince ?? now) : null
 
     // pre: the mean raw bass of the PRE_S before the latest run of frames over ARM_BACK
-    const over = low > ARM_BACK * ref && low >= thinRatio * mid
+    const over = low > ARM_BACK * ref && low >= THIN * mid
     run = over ? run + 1 : 0
     if (run === 1) { let p = 0; for (const [, l] of lows) p += l; pre = lows.length ? p / lows.length : Infinity; runLow = low }
     lows.push([now, low])
@@ -174,8 +169,11 @@ export function createSectionDetector({ genre } = {}) {
     // the first bass of a track only sets the reference: it is verse, not a drop
     if (!quiet && now - since >= HEARD_BARS * bar) heard = true
     const changed = next !== section
+    let drop
     if (changed) {
-      if (!quiet) quietSince = now
+      // what led to a drop: how long the bass was away and how long the build ran (the eval's histograms)
+      if (next === 'drop') drop = { quietMs: quiet ? now - leftAt : 0, buildMs: quiet && buildStart != null ? now - buildStart : 0, barMs: bar }
+      if (!quiet) { quietSince = now; leftAt = awaySince ?? now }
       since = now
       section = next
     }
@@ -184,8 +182,8 @@ export function createSectionDetector({ genre } = {}) {
     else if (section === 'build') { buildStart ??= risingSince ?? now; // the build began when its rise did
        progress = Math.max(progress, Math.min(1, (now - buildStart) / (BUILD_BARS * bar))) }
     const buildProgress = section === 'build' ? progress : 0
-    const confidence = ref > 0 ? Math.min(1, Math.abs(slow / ref - (away + BASS_BACK) / 2) * 4) : 0
-    return { section, changed, confidence, sinceMs: now - since, buildProgress }
+    const confidence = ref > 0 ? Math.min(1, Math.abs(slow / ref - (BASS_AWAY + BASS_BACK) / 2) * 4) : 0
+    return { section, changed, confidence, sinceMs: now - since, buildProgress, drop }
   }
 
   return { update }
