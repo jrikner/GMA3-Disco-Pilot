@@ -6,7 +6,7 @@ import {
 } from '../ma3/showPlan.js'
 import { generateLuaPlugin, generatePluginXml } from '../ma3/luaExport.js'
 import { importShow, pickReplyAddress, pingConsole } from '../ma3/importShow.js'
-import { buildGate, checkTargets, runBuild, scriptTargets, targetsKey } from '../ma3/clobber.js'
+import { buildGate, checkTargets, connectionKey, scriptTargets, sendChecked, targetsKey } from '../ma3/clobber.js'
 import {
   BUILT_ADDRESS, LIVE_PORT, PLUGIN_NAME, TILES, buildCommand, installCommands, liveConfig, parseBuilt,
   pluginSource, pluginXml, removeCommand,
@@ -39,17 +39,21 @@ export default function BuildShow() {
   const last = plan.sequences.looks + SEQUENCE_SLOTS.length - 1
   const running = progress && !progress.done
   // The check belongs to the live connection, not to what the host field says now.
-  const link = oscClient.getStatus()
-  const consoleId = `${link.host}:${link.port}#${link.connectionId}`
+  const consoleId = connectionKey(oscClient.getStatus())
   const gate = buildGate({ commands, check, host: consoleId })
   const removal = check?.host === consoleId ? removalCommands(plan, check.dump) : []
+
+  // Reads the console, covering the sequences these commands name.
+  const readFor = (list) => {
+    const numbers = scriptTargets(list).sequences.map((t) => t.no)
+    return importShow(numbers.length ? { seqFrom: Math.min(...numbers), seqTo: Math.max(...numbers) } : {})
+  }
 
   const checkConsole = async () => {
     setChecking(true)
     setCheckError('')
     const targets = scriptTargets(commands)
-    const numbers = targets.sequences.map((t) => t.no)
-    const result = await importShow(numbers.length ? { seqFrom: Math.min(...numbers), seqTo: Math.max(...numbers) } : {})
+    const result = await readFor(commands)
     setChecking(false)
     if (!result.success) { setCheckError(result.error); return }
     lastCheck = { host: consoleId, key: targetsKey(targets), result: checkTargets(result.dump, targets), dump: result.dump }
@@ -64,9 +68,18 @@ export default function BuildShow() {
       shouldStop: () => stopRef.current,
     })
     const inPreview = async () => { const ping = await pingConsole({ action: 'build' }); return ping.success ? ping.preview : null }
-    const result = await runBuild(list, { run, inPreview })
-    // A build cut short must not leave the console in Preview.
-    if (!result.success && list[0] === 'Preview On' && result.sent > 0) await oscClient.sendCmd('Preview Off', { action: 'build' })
+    // The console is read again right before sending: a check from before the operator stored
+    // or loaded something must not let a build or removal through.
+    const result = await sendChecked(list, {
+      readConsole: readFor,
+      allowedRemoval: (dump) => removalCommands(plan, dump),
+      run,
+      inPreview,
+      sendOff: () => oscClient.sendCmd('Preview Off', { action: 'build' }),
+    })
+    // What was checked has now changed: the next send needs a new check.
+    lastCheck = null
+    setCheckState(null)
     setProgress({ sent: result.sent, total: list.length, done: true, error: result.error || (stopRef.current ? 'Stopped' : null) })
     if (result.success) updateSession({ builtAt: Date.now() })
   }

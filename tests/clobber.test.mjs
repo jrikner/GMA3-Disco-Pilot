@@ -10,7 +10,9 @@ import os from 'node:os'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { buildShowPlan, parseScriptText, removalCommands, scriptToText, SEQUENCE_SLOTS } from '../src/ma3/showPlan.js'
-import { buildGate, checkTargets, isOwnName, runBuild, scriptProblems, scriptTargets, targetsKey } from '../src/ma3/clobber.js'
+import {
+  buildGate, checkTargets, connectionKey, isOwnName, runBuild, scriptProblems, scriptTargets, sendChecked, targetsKey,
+} from '../src/ma3/clobber.js'
 import { generateLuaPlugin } from '../src/ma3/luaExport.js'
 
 const shown = JSON.parse(fs.readFileSync(new URL('./fixtures/show-dump.json', import.meta.url)))
@@ -135,6 +137,95 @@ test('the build stops after Preview On unless the console confirms Preview', asy
   // Removal lists have no Preview framing and go out as they are.
   const removal = ['Off Sequence 903', 'Delete Sequence 903 /NoConfirmation']
   assert.deepEqual((await send([], removal)).sent, removal)
+})
+
+/**
+ * A console for runBuild: Preview follows the commands; `stopAt` makes the sender
+ * stop after that many commands, `leaveAt` takes the console out of Preview after
+ * that many, `offLost` drops the build's own Preview Off, `silent` never answers.
+ */
+function fakeConsole({ stopAt = Infinity, leaveAt = Infinity, offLost = false, silent = false } = {}) {
+  const io = { sent: [], offs: 0, preview: false, asked: 0 }
+  io.run = async (part) => {
+    let n = 0
+    for (const c of part) {
+      if (io.sent.length >= stopAt) return { success: false, sent: n }
+      io.sent.push(c)
+      n += 1
+      if (c === 'Preview On') io.preview = true
+      if (c === 'Preview Off' && !offLost) io.preview = false
+      if (io.sent.length === leaveAt) io.preview = false
+    }
+    return { success: true, sent: n }
+  }
+  io.inPreview = async () => { io.asked += 1; return silent && io.preview ? null : io.preview }
+  io.sendOff = async () => { io.offs += 1; io.preview = false }
+  return io
+}
+
+test('a build or a removal reads the console again just before sending', async () => {
+  const free = { fixtureGroups: [movers, pars], show: { seqStart: 903, beatSpeedMaster: 4, moveSpeedMaster: 5 } }
+  const commands = commandsOf(free)
+  const plan = buildShowPlan(free)
+  const allowedRemoval = (d) => removalCommands(plan, d)
+  // Checked free, then the operator stored their own sequence 905: nothing goes out.
+  const stored = { ...dump, seqUsed: [...dump.seqUsed, 905], seq: [...(dump.seq || []), { no: 905, name: 'Operator FX' }] }
+  let io = fakeConsole()
+  let result = await sendChecked(commands, { readConsole: async () => ({ success: true, dump: stored }), allowedRemoval, ...io })
+  assert.equal(result.sent, 0)
+  assert.equal(io.sent.length, 0)
+  assert.match(result.error, /changed since the check[\s\S]*905/)
+  // No answer to the fresh read: nothing goes out either.
+  io = fakeConsole()
+  result = await sendChecked(commands, { readConsole: async () => ({ success: false, error: 'No answer.' }), allowedRemoval, ...io })
+  assert.equal(io.sent.length, 0)
+  assert.match(result.error, /could not be read/)
+  // Still free: the build goes out.
+  io = fakeConsole()
+  result = await sendChecked(commands, { readConsole: async () => ({ success: true, dump }), allowedRemoval, ...io })
+  assert.equal(result.success, true)
+  assert.equal(io.sent.length, commands.length)
+  // Removal: built, checked, then the operator stored their own 903. The removal list from the
+  // old read is refused, and the read the list came from is the one asked for.
+  const built = { ...dump, seqUsed: [...dump.seqUsed, 903, 904, 905, 906, 907, 908, 909], seq: SEQUENCE_SLOTS.map((s) => ({ no: 903 + s.offset, name: s.label })) }
+  const removal = removalCommands(plan, built)
+  assert.ok(removal.includes('Delete Sequence 903 /NoConfirmation'))
+  const theirs = { ...built, seq: built.seq.map((s) => (s.no === 903 ? { ...s, name: 'Song B' } : s)) }
+  io = fakeConsole()
+  let asked = null
+  result = await sendChecked(removal, { readConsole: async (list) => { asked = list; return { success: true, dump: theirs } }, allowedRemoval, ...io })
+  assert.equal(asked, removal)
+  assert.equal(io.sent.length, 0)
+  assert.match(result.error, /no longer all labelled/)
+  io = fakeConsole()
+  result = await sendChecked(removal, { readConsole: async () => ({ success: true, dump: built }), allowedRemoval, ...io })
+  assert.deepEqual(io.sent, removal)
+})
+
+test('a build stopped after Preview On sends Preview Off', async () => {
+  const commands = commandsOf({ fixtureGroups: [movers, pars] })
+  const io = fakeConsole({ stopAt: 5 })
+  const result = await runBuild(commands, io)
+  assert.equal(result.success, false)
+  assert.equal(result.sent, 5)
+  assert.equal(io.offs, 1)
+  assert.equal(io.preview, false)
+  // Preview On not confirmed: Preview Off goes out too.
+  const unconfirmed = fakeConsole({ leaveAt: 1 })
+  await runBuild(commands, unconfirmed)
+  assert.equal(unconfirmed.sent.length, 1)
+  assert.equal(unconfirmed.offs, 1)
+})
+
+test('a check belongs to the connection it was made on', () => {
+  const free = { fixtureGroups: [movers, pars], show: { seqStart: 903, beatSpeedMaster: 4, moveSpeedMaster: 5 } }
+  const commands = commandsOf(free)
+  const link = { host: HOST, port: 8000, connectionId: 3 }
+  const check = passedCheck(commands, connectionKey(link))
+  assert.equal(buildGate({ commands, check, host: connectionKey(link) }).ok, true)
+  // Same address, reconnected: the check no longer counts.
+  assert.match(buildGate({ commands, check, host: connectionKey({ ...link, connectionId: 4 }) }).reason, /not run/i)
+  assert.match(buildGate({ commands, check, host: connectionKey({ ...link, port: 8001 }) }).reason, /not run/i)
 })
 
 test('build gate: only a passed check for exactly these numbers and this console', () => {

@@ -142,23 +142,62 @@ export function buildGate({ commands = [], check = null, host = '' }) {
   return { ok: true, reason: '' }
 }
 
+/** The live connection a check belongs to: a reconnect makes an older check "not run". */
+export function connectionKey(status = {}) {
+  return `${status.host}:${status.port}#${status.connectionId}`
+}
+
+/**
+ * Why a fresh console read forbids sending these commands, or [] when it allows
+ * them. A build must pass the clobber check again; a removal must be exactly
+ * what `allowedRemoval(dump)` (the names on the console now) allows.
+ */
+export function freshProblems(commands, dump, allowedRemoval = () => []) {
+  if (commands[0] === 'Preview On') {
+    const result = checkTargets(dump, scriptTargets(commands))
+    return result.status === 'passed' ? [] : result.problems
+  }
+  const allowed = allowedRemoval(dump)
+  const same = allowed.length === commands.length && allowed.every((c, i) => c === commands[i])
+  return same ? [] : ['The sequences to remove are no longer all labelled by Disco Pilot. Check the console again.']
+}
+
+/**
+ * Send a build or a removal only on a console read taken just now, so a check
+ * made before the operator stored or loaded something cannot let it through.
+ * `readConsole(commands)` resolves `{ success, dump, error }`; the rest go to runBuild.
+ */
+export async function sendChecked(commands, { readConsole, allowedRemoval, ...io }) {
+  const read = await readConsole(commands)
+  if (!read?.success) {
+    return { success: false, sent: 0, error: `The console could not be read just before sending, so nothing was sent.${read?.error ? ` ${read.error}` : ''}` }
+  }
+  const problems = freshProblems(commands, read.dump, allowedRemoval)
+  if (problems.length) return { success: false, sent: 0, error: `Nothing was sent: the console changed since the check. ${problems.join(' ')}` }
+  return runBuild(commands, io)
+}
+
 /**
  * Send a build: refuse if the operator is in Preview now (the check may be old),
  * then Preview On, then the rest only once the console says it is in Preview, so
  * a lost or refused Preview On never lets the stores reach the live programmer.
  * Lists that do not start with Preview On (removal) are sent as they are.
- * `run(list, offset)` sends commands; `inPreview()` asks the console.
+ * `run(list, offset)` sends commands; `inPreview()` asks the console; `sendOff()`
+ * sends Preview Off when a build stops after Preview On went out.
  */
-export async function runBuild(commands, { run, inPreview }) {
+export async function runBuild(commands, { run, inPreview, sendOff = async () => {} }) {
   if (commands[0] !== 'Preview On') return run(commands, 0)
   if (await inPreview() !== false) {
     return { success: false, sent: 0, error: 'The console is in Preview or did not answer, so nothing was sent. Leave Preview on the console and send again.' }
   }
   const first = await run(commands.slice(0, 1), 0)
   if (!first.success) return first
+  // A build cut short must not leave the console in Preview.
+  const rescue = async (sent, error) => { await sendOff(); return { success: false, sent, error } }
   if (await inPreview() !== true) {
-    return { success: false, sent: 1, error: 'The console did not confirm Preview, so nothing was stored. Check the console and send again.' }
+    return rescue(1, 'The console did not confirm Preview, so nothing was stored. Check the console and send again.')
   }
   const rest = await run(commands.slice(1), 1)
+  if (!rest.success) return rescue(1 + rest.sent, rest.error)
   return { ...rest, sent: 1 + rest.sent }
 }
