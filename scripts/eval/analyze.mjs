@@ -3,6 +3,7 @@
  *
  *   node scripts/eval/analyze.mjs                  every track, one process per track in parallel
  *   node scripts/eval/analyze.mjs --only 01,07     just these ids
+ *   node scripts/eval/analyze.mjs --old            sections and drops from the old drop-only detector
  *
  * Decoding is ~0.4 s a track and the detectors ~3 s, so there is no PCM cache:
  * running the tracks side by side is what makes a re-run take seconds.
@@ -21,6 +22,7 @@ import { execFile, execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { startOfflineBPMDetector, feedBPMDetector, stopBPMDetector } from '../../src/audio/bpmDetector.js'
 import { createDropDetector } from '../../src/audio/dropDetector.js'
+import { createSectionDetector } from '../../src/audio/sectionDetector.js'
 import { analyzeOfflineTempo } from '../../src/audio/tempoAnalysis.js'
 
 export const DIR = process.env.DP_EVAL_DIR || path.join(os.homedir(), 'DiscoPilotEval')
@@ -33,8 +35,11 @@ function decode(file, channel) {
   return { pan, samples: new Float32Array(raw.buffer, raw.byteOffset, Math.floor(raw.byteLength / 4)) }
 }
 
-/** Feed the live tempo detector and the drop detector exactly as the app does. */
-export function runDetectors(samples) {
+/**
+ * Feed the live tempo detector and the section detector exactly as the app does.
+ * old: sections and drops from the old drop-only detector instead (--old, kept to compare).
+ */
+export function runDetectors(samples, { old = process.env.DP_EVAL_OLD === '1' } = {}) {
   let fed = 0
   const realNow = performance.now
   performance.now = () => 1000 + (fed / SR) * 1000
@@ -42,6 +47,8 @@ export function runDetectors(samples) {
   const drops = []
   const bars = new Set(), phrases = new Set() // start times, s
   const dropDetector = createDropDetector()
+  const sectionDetector = createSectionDetector()
+  const sections = [], sectionDrops = []
   startOfflineBPMDetector(SR, (f) => {
     const t = fed / SR
     frames.push({ t, bpm: f.bpm, rms: f.rms, low: f.lowBandEnergy })
@@ -53,6 +60,9 @@ export function runDetectors(samples) {
       beatLockStrength: f.beatLockStrength ?? 0, tempoLocked: f.tempoLocked ?? false,
     })
     if (r.triggered) drops.push({ t, bpm: f.bpm })
+    const s = sectionDetector.update({ ...f, nowMs: t * 1000 })
+    if (!sections.length || s.changed) sections.push({ t: sections.length ? t : 0, section: s.section })
+    if (s.changed && s.section === 'drop') sectionDrops.push(t)
   })
   for (let i = 0; i + 128 <= samples.length; i += 128) {
     fed = i + 128
@@ -60,14 +70,16 @@ export function runDetectors(samples) {
   }
   stopBPMDetector()
   performance.now = realNow
-  // The app only knows "in the drop for 16 beats" and "not". Everything else is verse.
-  const sections = [{ t: 0, section: 'verse' }]
+  const result = { frames, drops: sectionDrops, sections, bars: [...bars], phrases: [...phrases] }
+  if (!old) return result
+  // The old engine only knows "in the drop for 16 beats" and "not". Everything else is verse.
+  const oldSections = [{ t: 0, section: 'verse' }]
   for (const d of drops) {
     const end = d.t + (60 / (d.bpm || 120)) * DROP_BEATS
-    if (sections.at(-1).t >= d.t) sections.pop()
-    sections.push({ t: d.t, section: 'drop' }, { t: end, section: 'verse' })
+    if (oldSections.at(-1).t >= d.t) oldSections.pop()
+    oldSections.push({ t: d.t, section: 'drop' }, { t: end, section: 'verse' })
   }
-  return { frames, drops: drops.map((d) => d.t), sections, bars: [...bars], phrases: [...phrases] }
+  return { ...result, drops: drops.map((d) => d.t), sections: oldSections }
 }
 
 const smooth = (a, n) => a.map((_, i) => {
@@ -139,6 +151,7 @@ const readTracks = () => fs.readFileSync(path.join(DIR, 'tracks.txt'), 'utf8').s
   .map((line, k) => { const [file, channel] = line.split('\t'); return { id: String(k + 1).padStart(2, '0'), file, channel } })
 
 async function main(argv) {
+  if (argv.includes('--old')) process.env.DP_EVAL_OLD = '1' // the per-track processes inherit it
   for (const d of ['audio', 'analysis']) fs.mkdirSync(path.join(DIR, d), { recursive: true })
   const tracks = readTracks()
   const one = argv.indexOf('--one')

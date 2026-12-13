@@ -1,0 +1,91 @@
+// The section detector on generated signals: planted sections are found, nothing is invented.
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { createSectionDetector } from '../src/audio/sectionDetector.js'
+import { startOfflineBPMDetector, feedBPMDetector, stopBPMDetector } from '../src/audio/bpmDetector.js'
+
+const FRAME_MS = 4096 / 44.1 // bpmDetector's frame rate
+const BPM = 128
+const BAR_S = 240 / BPM
+
+// a seeded random, so the tests are the same every run
+const rng = (seed) => () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32)
+
+/**
+ * 30 s verse, then a 16 s breakdown whose last 8 s rise (a build), then the drop at
+ * 46 s, then 30 s of drop. withDrop false: the bass never comes back and the level falls away.
+ */
+function planted({ withDrop = true } = {}) {
+  const r = rng(7), frames = []
+  for (let t = 0; t < 76; t += FRAME_MS / 1000) {
+    let low = 1, rms = 0.3
+    if (t >= 30 && (t < 46 || !withDrop)) { low = 0.08; rms = t < 38 ? 0.12 : Math.min(0.3, 0.12 * 1.12 ** (t - 38)) }
+    if (!withDrop && t >= 46) rms = 0.1
+    frames.push({ nowMs: t * 1000, bpm: BPM, lowBandEnergy: low * (0.9 + 0.2 * r()), rms: rms * (0.95 + 0.1 * r()) })
+  }
+  return frames
+}
+
+function run(frames) {
+  const d = createSectionDetector()
+  const changes = []
+  let last
+  for (const f of frames) {
+    last = d.update(f)
+    if (last.changed) changes.push({ t: f.nowMs / 1000, section: last.section, buildProgress: last.buildProgress })
+  }
+  return { changes, last }
+}
+
+test('a planted breakdown, build and drop are found at the right times', () => {
+  const { changes } = run(planted())
+  const first = (s) => changes.find((c) => c.section === s)
+  assert.ok(first('breakdown') && first('breakdown').t > 30 && first('breakdown').t < 30 + 2 * BAR_S + 1, JSON.stringify(changes))
+  assert.ok(first('build') && first('build').t > 38 && first('build').t < 46, JSON.stringify(changes))
+  const drops = changes.filter((c) => c.section === 'drop')
+  assert.equal(drops.length, 1, JSON.stringify(changes))
+  assert.ok(drops[0].t >= 46 && drops[0].t < 46.6, `drop at ${drops[0].t}`) // the moment the bass returns
+  // no drop is called anywhere in the verse before
+  assert.ok(changes.every((c) => c.t > 30))
+})
+
+test('buildProgress ramps from 0 towards 1 through the build', () => {
+  const d = createSectionDetector()
+  const progress = []
+  for (const f of planted()) { const r = d.update(f); if (r.section === 'build') progress.push(r.buildProgress) }
+  assert.ok(progress.length > 10)
+  assert.ok(progress[0] < 0.2 && progress.at(-1) > progress[0] && progress.every((p) => p >= 0 && p <= 1))
+})
+
+test('the same signal with the drop taken out yields no drop', () => {
+  const { changes } = run(planted({ withDrop: false }))
+  assert.ok(changes.some((c) => c.section === 'breakdown'))
+  assert.ok(!changes.some((c) => c.section === 'drop'), JSON.stringify(changes))
+})
+
+/** Audio through the real bpmDetector into the section detector. */
+function runAudio(samples) {
+  const d = createSectionDetector()
+  const sections = new Set()
+  let changes = 0, t = 0
+  startOfflineBPMDetector(44100, (f) => { const r = d.update({ ...f, nowMs: t }); sections.add(r.section); if (r.changed) changes++ })
+  for (let i = 0; i + 4096 <= samples.length; i += 4096) { t = ((i + 4096) / 44100) * 1000; feedBPMDetector(samples.subarray(i, i + 4096)) }
+  stopBPMDetector()
+  return { changes, sections: [...sections] }
+}
+
+test('silence yields no section change and no drop', () => {
+  assert.deepEqual(runAudio(new Float32Array(44100 * 30)), { changes: 0, sections: ['verse'] })
+})
+
+test('steady pink noise yields no section change and no drop', () => {
+  // Paul Kellet's pink filter over seeded white noise
+  const r = rng(3), out = new Float32Array(44100 * 30)
+  let b0 = 0, b1 = 0, b2 = 0
+  for (let i = 0; i < out.length; i++) {
+    const w = r() * 2 - 1
+    b0 = 0.99765 * b0 + w * 0.099046; b1 = 0.963 * b1 + w * 0.2965164; b2 = 0.57 * b2 + w * 1.0526913
+    out[i] = (b0 + b1 + b2 + w * 0.1848) * 0.05
+  }
+  assert.deepEqual(runAudio(out), { changes: 0, sections: ['verse'] })
+})
