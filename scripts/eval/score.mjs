@@ -8,6 +8,9 @@
  *
  * Hold-out ids come from DP_EVAL_HOLDOUT (comma separated), default 03,09,14,16.
  *
+ * The section marks in the labels are placed roughly, not on the beat, so drops, sections and
+ * bars are each reported loose (one bar of slack, the headline) and strict (the first definition).
+ *
  * Prints a summary and writes results/latest.json in the eval folder.
  */
 import fs from 'node:fs'
@@ -37,40 +40,62 @@ export function scoreTrack(label, analysis) {
     rightOctave: [0.5, 1, 2].some((r) => Math.abs(liveBpm - label.bpm * r) <= BPM_TOL),
     onTargetOctave: settled.filter((b) => [0.5, 1, 2].some((r) => Math.abs(b - label.bpm * r) <= BPM_TOL)).length / settled.length,
   } : null
+  // The section marks are placed by ear, roughly: not beat-accurate. So every figure that
+  // depends on them comes twice: strict (as first defined) and loose, which forgives one
+  // bar of the labelled tempo either side of a mark. The loose one is the headline.
+  const beat = 60 / (label.bpm || 120)
+  const bar = 4 * beat
   // drops: one-to-one matching inside the window
   const wanted = label.markers.filter((m) => m.section === 'drop').map((m) => m.t)
-  const free = live.drops.slice()
-  const latency = []
-  for (const w of wanted) {
-    const k = free.findIndex((d) => d >= w - DROP_EARLY && d <= w + DROP_LATE)
-    if (k >= 0) latency.push(free.splice(k, 1)[0] - w)
+  const match = (early, late) => {
+    const free = live.drops.slice()
+    const latency = []
+    for (const w of wanted) {
+      const k = free.findIndex((d) => d >= w - early && d <= w + late)
+      if (k >= 0) latency.push(free.splice(k, 1)[0] - w)
+    }
+    return { hit: latency.length, extra: free.length, latency }
   }
-  // sections: seconds of each labelled section, and how many of them the detector called the same
-  const confusion = Object.fromEntries(SECTIONS.map((a) => [a, Object.fromEntries(SECTIONS.map((b) => [b, 0]))]))
-  for (let t = 0; t < duration; t += 0.1) confusion[sectionAt(label.markers, t)][sectionAt(live.sections, t)] += 0.1
+  // sections: seconds of each labelled section, and how many of them the detector called the same;
+  // the loose table leaves out the bar either side of every labelled boundary
+  const table = () => Object.fromEntries(SECTIONS.map((a) => [a, Object.fromEntries(SECTIONS.map((b) => [b, 0]))]))
+  const confusion = table(), confusionLoose = table()
+  const boundaries = label.markers.map((m) => m.t).filter((t) => t > 0)
+  for (let t = 0; t < duration; t += 0.1) {
+    const said = sectionAt(live.sections, t), is = sectionAt(label.markers, t)
+    confusion[is][said] += 0.1
+    if (!boundaries.some((x) => Math.abs(x - t) <= bar)) confusionLoose[is][said] += 0.1
+  }
   // bars: section starts are downbeats and phrase boundaries. Marks in the first 15 s are
   // left out (no tempo yet). A random bar grid scores about 50 %, a random 8-bar grid 25 %.
-  const beat = 60 / (label.bpm || 120)
   const starts = label.markers.map((m) => m.t).filter((t) => t >= SETTLE)
   const near = (list, tol) => starts.filter((t) => (list ?? []).some((x) => Math.abs(x - t) <= tol)).length
   const bars = { starts: starts.length, onBar: near(live.bars, beat), onPhrase: near(live.phrases, 4 * beat) }
-  return { tempo, drops: { wanted: wanted.length, hit: latency.length, extra: free.length, latency }, bars, confusion }
+  return { tempo, drops: { wanted: wanted.length, ...match(DROP_EARLY, DROP_LATE), loose: match(bar, bar) }, bars, confusion, confusionLoose }
 }
 
 export function summarize(rows) {
   const sum = (f) => rows.reduce((s, r) => s + f(r), 0)
   const withTempo = rows.filter((r) => r.tempo)
   const share = (f) => (withTempo.length ? withTempo.reduce((s, r) => s + f(r.tempo), 0) / withTempo.length : null)
-  const hit = sum((r) => r.drops.hit), wanted = sum((r) => r.drops.wanted), extra = sum((r) => r.drops.extra)
-  const sections = {}
-  let right = 0, total = 0
-  for (const s of SECTIONS) {
-    const labelled = sum((r) => SECTIONS.reduce((x, d) => x + r.confusion[s][d], 0))
-    const called = sum((r) => SECTIONS.reduce((x, l) => x + r.confusion[l][s], 0))
-    const both = sum((r) => r.confusion[s][s])
-    right += both; total += labelled
-    sections[s] = { seconds: Math.round(labelled), recall: labelled ? both / labelled : null, precision: called ? both / called : null }
+  const dropStats = (pick) => {
+    const hit = sum((r) => pick(r).hit), extra = sum((r) => pick(r).extra)
+    return { wanted, hit, extra, recall: wanted ? hit / wanted : null, precision: hit + extra ? hit / (hit + extra) : null, medianLatency: median(rows.flatMap((r) => pick(r).latency)) }
   }
+  const wanted = sum((r) => r.drops.wanted)
+  const sectionStats = (key) => {
+    const sections = {}
+    let right = 0, total = 0
+    for (const s of SECTIONS) {
+      const labelled = sum((r) => SECTIONS.reduce((x, d) => x + r[key][s][d], 0))
+      const called = sum((r) => SECTIONS.reduce((x, l) => x + r[key][l][s], 0))
+      const both = sum((r) => r[key][s][s])
+      right += both; total += labelled
+      sections[s] = { seconds: Math.round(labelled), recall: labelled ? both / labelled : null, precision: called ? both / called : null }
+    }
+    return { sections, accuracy: total ? right / total : null }
+  }
+  const strict = sectionStats('confusion'), loose = sectionStats('confusionLoose')
   return {
     tracks: rows.length,
     tempo: {
@@ -79,16 +104,19 @@ export function summarize(rows) {
       octaveErrors: withTempo.filter((r) => r.tempo.octave).length,
       meanOnTarget: share((t) => t.onTarget), meanOnTargetOctave: share((t) => t.onTargetOctave),
     },
-    drops: { wanted, hit, extra, recall: wanted ? hit / wanted : null, precision: hit + extra ? hit / (hit + extra) : null, medianLatency: median(rows.flatMap((r) => r.drops.latency)) },
+    drops: { ...dropStats((r) => r.drops), loose: dropStats((r) => r.drops.loose) },
     bars: { starts: sum((r) => r.bars.starts), onBar: sum((r) => r.bars.onBar), onPhrase: sum((r) => r.bars.onPhrase) },
-    sections, sectionAccuracy: total ? right / total : null,
+    sections: strict.sections, sectionAccuracy: strict.accuracy,
+    sectionsLoose: loose.sections, sectionAccuracyLoose: loose.accuracy,
   }
 }
 
 const pct = (v) => (v == null ? '  n/a' : `${(v * 100).toFixed(0).padStart(4)}%`)
 const tempoLine = (t) => `right on ${t.tracksRight}/${t.of} tracks (${t.tracksRightOctave}/${t.of} allowing half/double), ${t.octaveErrors} half/double/triplet errors, on target ${pct(t.meanOnTarget)} of the time (${pct(t.meanOnTargetOctave)} allowing half/double)`
-const barsLine = (b) => `of ${b.starts} section starts, ${pct(b.starts ? b.onBar / b.starts : null).trim()} within a beat of a detected bar start, ${pct(b.starts ? b.onPhrase / b.starts : null).trim()} within a bar of a detected phrase boundary`
-const dropsLine = (d) => `${d.hit}/${d.wanted} found (recall ${pct(d.recall)}), ${d.extra} false, precision ${pct(d.precision)}, median latency ${d.medianLatency?.toFixed(2) ?? 'n/a'} s`
+const barsLine = (b) => `of ${b.starts} section starts, ${pct(b.starts ? b.onPhrase / b.starts : null).trim()} within a bar of a detected phrase boundary; strict: ${pct(b.starts ? b.onBar / b.starts : null).trim()} within a beat of a detected bar start`
+const dropsPart = (d) => `${d.hit}/${d.wanted} found (recall ${pct(d.recall)}), ${d.extra} false, precision ${pct(d.precision)}`
+const dropsLine = (d) => `within a bar: ${dropsPart(d.loose)}; strict: ${dropsPart(d)}, median latency ${d.medianLatency?.toFixed(2) ?? 'n/a'} s`
+const sectionsLine = (s) => `${pct(s.sectionAccuracyLoose)} of the time correct away from the labelled boundaries; strict: ${pct(s.sectionAccuracy).trim()}`
 
 export function main(argv = process.argv.slice(2)) {
   const all = argv.includes('--all'), tune = argv.includes('--tune'), holdoutOnly = argv.includes('--holdout')
@@ -99,13 +127,15 @@ export function main(argv = process.argv.slice(2)) {
   if (!ids.length) { console.log('No reviewed tracks yet. Review some on the label page, or pass --all for provisional numbers.'); return }
   const rows = ids.map((id) => ({ id, genre: labels[id].genre ?? 'unlabelled', ...scoreTrack(labels[id], JSON.parse(fs.readFileSync(path.join(DIR, 'analysis', `${id}.json`), 'utf8'))) }))
   const summary = { ...summarize(rows), set: holdoutOnly ? 'holdout' : tune ? 'tune' : 'all', provisional: all && ids.some((id) => !labels[id].reviewed) }
-  const { sections } = summary
   console.log(`${summary.tracks} tracks${summary.set === 'all' ? '' : ` (${summary.set})`}${summary.provisional ? ' (PROVISIONAL: includes unreviewed labels)' : ''}`)
   console.log(`Tempo     ${tempoLine(summary.tempo)}`)
   console.log(`Drops     ${dropsLine(summary.drops)}`)
   console.log(`Bars      ${barsLine(summary.bars)}`)
-  console.log(`Sections  ${pct(summary.sectionAccuracy)} of the time correct`)
-  for (const s of SECTIONS) console.log(`  ${s.padEnd(10)} ${String(sections[s].seconds).padStart(5)} s  recall ${pct(sections[s].recall)}  precision ${pct(sections[s].precision)}`)
+  console.log(`Sections  ${sectionsLine(summary)}`)
+  for (const s of SECTIONS) {
+    const l = summary.sectionsLoose[s], x = summary.sections[s]
+    console.log(`  ${s.padEnd(10)} ${String(l.seconds).padStart(5)} s  recall ${pct(l.recall)}  precision ${pct(l.precision)}   strict: ${String(x.seconds).padStart(5)} s  recall ${pct(x.recall)}  precision ${pct(x.precision)}`)
+  }
   fs.mkdirSync(path.join(DIR, 'results'), { recursive: true })
   // The hold-out stays a single figure: no per-genre or per-track rows, on screen or on disk.
   if (holdoutOnly) { fs.writeFileSync(path.join(DIR, 'results', 'holdout.json'), JSON.stringify({ summary }, null, 1)); return }
@@ -116,9 +146,9 @@ export function main(argv = process.argv.slice(2)) {
     console.log(`  tempo     ${tempoLine(s.tempo)}`)
     console.log(`  drops     ${dropsLine(s.drops)}`)
     console.log(`  bars      ${barsLine(s.bars)}`)
-    console.log(`  sections  ${pct(s.sectionAccuracy)} correct; recall ${SECTIONS.map((x) => `${x} ${pct(s.sections[x].recall).trim()}`).join(', ')}`)
+    console.log(`  sections  ${sectionsLine(s)}; recall away from boundaries ${SECTIONS.map((x) => `${x} ${pct(s.sectionsLoose[x].recall).trim()}`).join(', ')}`)
   }
-  for (const r of rows) console.log(`  ${r.id}  tempo ${r.tempo ? `${r.tempo.live} vs ${r.tempo.label}` : 'n/a'}  drops ${r.drops.hit}/${r.drops.wanted} +${r.drops.extra} false`)
+  for (const r of rows) console.log(`  ${r.id}  tempo ${r.tempo ? `${r.tempo.live} vs ${r.tempo.label}` : 'n/a'}  drops within a bar ${r.drops.loose.hit}/${r.drops.wanted} +${r.drops.loose.extra} false, strict ${r.drops.hit}/${r.drops.wanted} +${r.drops.extra} false`)
   fs.writeFileSync(path.join(DIR, 'results', 'latest.json'), JSON.stringify({ summary, genres, rows }, null, 1))
 }
 

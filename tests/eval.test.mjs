@@ -21,6 +21,12 @@ test('scoreTrack: exact tempo, a drop inside the window, section seconds', () =>
   assert.equal(r.tempo.onTarget, 1)
   assert.equal(r.tempo.rightOctave, true)
   assert.deepEqual([r.drops.wanted, r.drops.hit, r.drops.extra], [1, 1, 0])
+  // the labels are rough: a drop a bar off (1.875 s at 128) still counts loosely, and the bar
+  // either side of the boundaries at 20 s and 30 s is left out of the loose section table
+  const late = scoreTrack(label(128, 'edm'), { ...analysis(128), live: { ...analysis(128).live, drops: [31.8] } })
+  assert.deepEqual([late.drops.hit, late.drops.loose.hit, late.drops.loose.extra], [0, 1, 0])
+  assert.ok(Math.abs(r.confusionLoose.build.verse - (10 - 2 * 1.875)) < 0.3)
+  assert.ok(r.confusionLoose.drop.verse < 0.01 && r.confusion.drop.verse > 0.3)
   assert.ok(Math.abs(r.confusion.build.verse - 10) < 0.2) // the build is never called
   assert.ok(Math.abs(r.confusion.drop.drop - 29.6) < 0.2)
   // of the two section starts after 15 s, the drop at 30 s is within a beat of the bar start at 30.1
