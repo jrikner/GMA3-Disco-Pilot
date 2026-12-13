@@ -12,7 +12,7 @@ const BAR_S = 240 / BPM
 const rng = (seed) => () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32)
 
 /**
- * An 8 s intro without bass, 22 s verse, then a 16 s breakdown whose last 8 s rise (a build), then
+ * An 8 s intro without bass, 22 s verse, then a 16 s breakdown whose level and flux rise over the last 8 s (a build), then
  * the drop at 46 s and 30 s of drop. withDrop false: the bass never comes back and the level falls away.
  */
 function planted({ withDrop = true } = {}) {
@@ -22,7 +22,7 @@ function planted({ withDrop = true } = {}) {
     if (t < 8) { low = 0.08; rms = 0.12 }
     if (t >= 30 && (t < 46 || !withDrop)) { low = 0.08; rms = t < 38 ? 0.12 : Math.min(0.3, 0.12 * 1.12 ** (t - 38)) }
     if (!withDrop && t >= 46) rms = 0.1
-    frames.push({ nowMs: t * 1000, bpm: BPM, lowBandEnergy: low * (0.9 + 0.2 * r()), midBandEnergy: 0.2, rms: rms * (0.95 + 0.1 * r()) })
+    frames.push({ nowMs: t * 1000, bpm: BPM, lowBandEnergy: low * (0.9 + 0.2 * r()), midBandEnergy: 0.2, rms, spectralFlux: rms * 10 * (0.9 + 0.2 * r()) })
   }
   return frames
 }

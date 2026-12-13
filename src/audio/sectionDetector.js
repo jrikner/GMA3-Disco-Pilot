@@ -6,7 +6,7 @@
  * low band against a high percentile of itself over the last minutes (the reference).
  *   breakdown  the bass has been away for a while (low against the reference, or thin against
  *              the mids). A track starts here: no groove has been heard yet.
- *   build      a breakdown whose level is rising (riser, snare roll)
+ *   build      a breakdown whose spectral flux is rising (riser, snare roll)
  *   drop       the bass steps back after a real breakdown or build, or steps up from a thin
  *              verse to full; reported when the return is confirmed, held for 16 bars
  *   verse      bass present otherwise
@@ -34,8 +34,9 @@ const HEARD_BARS = 4      // bass present this long before the first drop of a t
 const STEP_FROM = 0.5     // fitted: in a verse, bass under this share for the last seconds...
 const STEP_TO = 0.9       // fitted: ...then over this share is a drop too
 const DROP_BARS = 16      // a drop holds this long, then verse
-const RISE_S = 4          // level trend window
-const BUILD_RISE = 1.15   // level up this much over RISE_S turns a breakdown into a build
+const EMA_TREND = 0.05    // per frame: spectral flux for the build trend, ~2 s
+const RISE_S = 8          // flux trend window
+const BUILD_RISE = 1.15   // fitted: flux up this much over RISE_S turns a breakdown into a build
 const BUILD_FALL = 0.95   // and down to this turns it back
 const BUILD_BARS = 8      // expected build length, for buildProgress
 
@@ -45,22 +46,22 @@ const barMs = (bpm) => { let b = bpm > 0 ? bpm : 120; while (b < 90) b *= 2; whi
 const sortedIndex = (a, v) => { let lo = 0, hi = a.length; while (lo < hi) { const m = (lo + hi) >> 1; if (a[m] < v) lo = m + 1; else hi = m } return lo }
 
 export function createSectionDetector() {
-  let fast = 0, slow = 0, mid = 0, level = null, hwLow = 0 // bass EMAs start at zero: a click at the start does not set the high-water mark
+  let fast = 0, slow = 0, mid = 0, flux = null, hwLow = 0 // bass EMAs start at zero: a click at the start does not set the high-water mark
   let section = 'breakdown', heard = false, start = null, quietSince = null, since = null, awaySince = null, qMin = Infinity, presentSince = null, backSince = null, stepSince = null
-  const levels = [] // [ms, level, slow bass], the last RISE_S seconds
+  const levels = [] // [ms, flux, slow bass], the last RISE_S seconds
   const recent = [], sorted = [] // slow bass, in arrival order and sorted
 
   function update(frame = {}) {
     const now = frame.nowMs ?? 0
     const low = frame.lowBandEnergy ?? 0
-    const rms = frame.rms ?? 0
     const bar = barMs(frame.bpm)
     const quiet = section === 'breakdown' || section === 'build'
     fast += EMA_FAST * (low - fast)
     slow += EMA_SLOW * (low - slow)
     mid += EMA_SLOW * ((frame.midBandEnergy ?? 0) - mid)
     const thin = slow < THIN * mid // spectrally thin: little bass for the mids, whatever the loudness
-    level = level == null ? rms : level + EMA_SLOW * (rms - level)
+    const fl = frame.spectralFlux ?? 0
+    flux = flux ? flux + EMA_TREND * (fl - flux) : fl // starts at the first real value (the first frame's flux is 0)
     start ??= now
     // reference bass: a high percentile of the slow bass over the last few minutes
     if (now - start >= WARM_S * 1000) {
@@ -70,7 +71,7 @@ export function createSectionDetector() {
     }
     hwLow = sorted.length ? sorted[Math.floor(REF_PCT * (sorted.length - 1))] : slow
     since ??= now
-    levels.push([now, level, slow])
+    levels.push([now, flux, slow])
     while (levels.length > 1 && now - levels[1][0] >= RISE_S * 1000) levels.shift()
 
     // away, with a grace period so one loud frame does not restart the clock
@@ -83,14 +84,14 @@ export function createSectionDetector() {
 
     // a step up in the bass from a verse: the beat or the full bass coming in
     let pre = 0, n = 0
-    for (const [t, , b] of levels) if (now - t >= 1000) { pre += b; n++ }
+    for (const [t, , b] of levels) if (now - t >= 1000 && now - t < 4000) { pre += b; n++ }
     stepSince = n && fast > STEP_TO * hwLow && pre / n < STEP_FROM * hwLow ? (stepSince ?? now) : null
 
     let next = section
     if (quiet) {
-      const full = now - levels[0][0] >= (RISE_S - 0.5) * 1000
-      const rising = full && level > BUILD_RISE * levels[0][1]
-      const falling = full && level < BUILD_FALL * levels[0][1]
+      const full = now - levels[0][0] >= (RISE_S - 0.5) * 1000 && levels[0][1] > 0
+      const rising = full && flux > BUILD_RISE * levels[0][1]
+      const falling = full && flux < BUILD_FALL * levels[0][1]
       if (backSince != null && now - backSince >= BACK_S * 1000) next = heard && now - quietSince >= QUIET_BARS * bar ? 'drop' : 'verse'
       else if (section === 'breakdown' && rising) next = 'build'
       else if (section === 'build' && falling) next = 'breakdown'
