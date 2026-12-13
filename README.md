@@ -341,6 +341,7 @@ npm run dev            # run the app (Vite + Electron)
 npm run build          # package (DMG on macOS)
 npm test               # unit tests + tempo and drop detection benchmarks
 npm run test:e2e       # full app run in Chromium with a fake microphone (needs `npx vite build` first)
+npm run test:e2e:genre # load the real genre model in Chromium and classify the test track (needs the model files)
 npm run setup:models   # fetch Essentia runtime + labels
 npm run check:models
 npm run convert:maest -- /path/to/model.pb

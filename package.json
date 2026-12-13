@@ -10,6 +10,7 @@
     "preview": "vite preview",
     "test": "node --test tests/*.test.mjs && node scripts/test-live-bpm.mjs && node scripts/test-bpm-detection.mjs && node scripts/test-drop-detection.mjs",
     "test:e2e": "node tests/e2e/app.e2e.mjs",
+    "test:e2e:genre": "node tests/e2e/genre.e2e.mjs",
     "test:bpm": "node scripts/test-bpm-detection.mjs",
     "test:live-bpm": "node scripts/test-live-bpm.mjs",
     "test:drop": "node scripts/test-drop-detection.mjs",
