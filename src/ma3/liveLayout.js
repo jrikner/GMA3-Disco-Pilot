@@ -284,10 +284,10 @@ local function run(command)
   if result ~= 'OK' then error(command .. ': ' .. tostring(result)) end
 end
 
-local function ours(pool, keyword)
+local function ours(pool, keyword, names)
   local numbers = {}
   for _, o in ipairs(pool:Children()) do
-    if o.Name:sub(1, PREFIX:len()) == PREFIX then numbers[rawlen(numbers) + 1] = o.No end
+    if names[o.Name] then numbers[rawlen(numbers) + 1] = o.No end
   end
   for _, no in ipairs(numbers) do Cmd(keyword .. ' ' .. no .. ' /NoConfirmation') end
   return rawlen(numbers)
@@ -295,10 +295,15 @@ end
 
 local function remove()
   cache = nil
+  local macroNames, appNames = {}, {}
+  for i, t in ipairs(TILES) do
+    appNames[PREFIX .. 'tile ' .. i] = true
+    if t[3] ~= '' then macroNames[PREFIX .. t[1]] = true end
+  end
   local layout = byName(DataPool().Layouts, LAYOUT_NAME)
   if layout then Cmd('Delete Layout ' .. layout.No .. ' /NoConfirmation') end
-  local macros = ours(DataPool().Macros, 'Delete Macro')
-  local apps = ours(ShowData().Appearances, 'Delete Appearance')
+  local macros = ours(DataPool().Macros, 'Delete Macro', macroNames)
+  local apps = ours(ShowData().Appearances, 'Delete Appearance', appNames)
   return layout ~= nil, macros, apps
 end
 

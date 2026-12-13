@@ -79,3 +79,9 @@ test('the build answer is read back', () => {
   assert.deepEqual(parseBuilt('7 930 948 950 972'), { layout: 7, macros: [930, 948], appearances: [950, 972] })
   assert.equal(parseBuilt('nope'), null)
 })
+
+test('removal only touches objects with the exact names the plugin created', () => {
+  const source = pluginSource()
+  assert.ok(source.includes('if names[o.Name] then'), 'matches whole names')
+  assert.ok(!/o\.Name:sub\(/.test(source), 'never matches by name prefix')
+})
