@@ -72,6 +72,14 @@ test('preset plan covers colour-wheel groups and survives a text round trip', ()
   })
   const cmds = plan.script.filter((l) => l.type === 'cmd').map((l) => l.text)
   assert.ok(cmds.includes('At Preset 2.3'))
+  // one position: looks keep colour only
+  assert.equal(cmds.filter((c) => c === 'At Preset 2.3').length, 1)
+
+  const moving = buildShowPlan({ ...rig, show: { positionPreset: '2.3, 2.4 2.5' } })
+    .script.filter((l) => l.type === 'cmd').map((l) => l.text)
+  const looks = moving.filter((c) => /^At Preset 2\./.test(c)).slice(1) // first is Base
+  assert.equal(looks.length, 24)
+  assert.deepEqual(looks.slice(0, 4), ['At Preset 2.3', 'At Preset 2.4', 'At Preset 2.5', 'At Preset 2.3'])
   assert.ok(cmds.some((c) => /^At Preset 4\.(1|2|9)$/.test(c)))
   assert.ok(!cmds.some((c) => c.includes('ColorRGB')))
   assert.equal(plan.sequences.looks, 500)

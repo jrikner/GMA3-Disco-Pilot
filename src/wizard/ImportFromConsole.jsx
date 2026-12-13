@@ -143,6 +143,7 @@ export default function ImportFromConsole() {
             <label className={styles.checkboxLabel}>
               <input type="checkbox" checked={picks.usePosition} onChange={(e) => setPicks({ usePosition: e.target.checked })} />
               Point moving lights at position preset {rec.position.preset} “{rec.position.name}”
+              {rec.position.more?.length > 0 && ` and change position with the looks (${rec.position.more.map((p) => p.name).join(', ')})`}
               {!rec.position.strong && <span className={styles.hint}> · a guess from the name</span>}
             </label>
           )}

@@ -108,6 +108,8 @@ test('apply builds session rows only for what was ticked', () => {
   assert.equal(patch.show.colorPresets.red, '4.3')
   assert.equal(patch.show.positionPreset, '')
   assert.equal(patch.show.beatSpeedMaster, 4)
+  const moving = buildPatch(rec, { groupNos: [1], useColors: false, usePosition: true, useNumbers: false })
+  assert.equal(moving.show.positionPreset, '2.1001, 2.1003, 2.1005, 2.1006, 2.1009, 2.1010') // straight down, fans, ambient, creatives
   const untouched = buildPatch(rec, { groupNos: [], useColors: false, usePosition: false, useNumbers: false })
   assert.equal(untouched.show.colorMode, 'rgb')
   assert.equal(untouched.show.seqStart, 901)
