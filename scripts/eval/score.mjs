@@ -25,6 +25,36 @@ const DROP_LATE = 1.5 //  to 1.5 s after the labelled one
 
 const sectionAt = (marks, t) => { let s = marks[0]?.section ?? 'verse'; for (const m of marks) { if (m.t <= t) s = m.section; else break } return s }
 const median = (a) => (a.length ? a.slice().sort((x, y) => x - y)[Math.floor(a.length / 2)] : null)
+const p90 = (a) => (a.length ? a.slice().sort((x, y) => x - y)[Math.floor(a.length * 0.9)] : null)
+const RETURN_STEP = 0.25 // a bass return is a step of at least this share of the track-level reference
+
+/**
+ * When the bass really came back near each labelled drop, from the audio, non-causally (the marks
+ * are only placed within about a bar, so they only say where to look). Within a bar of the mark,
+ * the step in the low band is the mean of the half second after a frame minus the half second
+ * before (3-frame smoothed); the return is the first step within 80 % of the biggest one, at the
+ * first raw frame there that reaches halfway up it. Frame j is stamped (j + 1) dt and holds the
+ * audio of the dt before, so a detector that fires on that very frame scores 0.
+ * Assumption: the first strong step is the return (a pre-hit before the drop counts as the drop).
+ * null: no step of RETURN_STEP x the reference (the 90th percentile).
+ */
+export function bassReturns(low, dt, marks, bar) {
+  const sm = low.map((_, i) => (low[Math.max(0, i - 1)] + low[i] + low[Math.min(low.length - 1, i + 1)]) / 3)
+  const ref = sm.slice().sort((x, y) => x - y)[Math.floor(sm.length * 0.9)]
+  const n = Math.round(0.5 / dt)
+  const avg = (from, to) => { let s = 0; for (let i = from; i < to; i++) s += sm[i]; return s / (to - from) }
+  return marks.map((w) => {
+    const steps = []
+    for (let i = Math.max(n, Math.round((w - bar) / dt)); i <= Math.min(sm.length - n, Math.round((w + bar) / dt)); i++) steps.push([i, avg(i, i + n) - avg(i - n, i)])
+    const top = Math.max(...steps.map(([, d]) => d))
+    if (!(top >= RETURN_STEP * ref)) return null
+    const [i, d] = steps.find(([, x]) => x >= 0.8 * top)
+    const half = avg(i, i + n) - d / 2
+    let j = i - n
+    while (j < i + n && low[j] < half) j++
+    return (j + 1) * dt
+  })
+}
 
 export function scoreTrack(label, analysis) {
   const { live, dt, duration } = analysis
@@ -47,14 +77,18 @@ export function scoreTrack(label, analysis) {
   const bar = 4 * beat
   // drops: one-to-one matching inside the window
   const wanted = label.markers.filter((m) => m.section === 'drop').map((m) => m.t)
+  const returns = analysis.low ? bassReturns(analysis.low, dt, wanted, bar) : wanted.map(() => null)
   const match = (early, late) => {
     const free = live.drops.slice()
-    const latency = []
-    for (const w of wanted) {
+    const latency = [], audio = [] // audio: detection minus the bass return, for hits whose return was found
+    wanted.forEach((w, i) => {
       const k = free.findIndex((d) => d >= w - early && d <= w + late)
-      if (k >= 0) latency.push(free.splice(k, 1)[0] - w)
-    }
-    return { hit: latency.length, extra: free.length, latency }
+      if (k < 0) return
+      const d = free.splice(k, 1)[0]
+      latency.push(d - w)
+      if (returns[i] != null) audio.push(d - returns[i])
+    })
+    return { hit: latency.length, extra: free.length, latency, audio }
   }
   // sections: seconds of each labelled section, and how many of them the detector called the same;
   // the loose table leaves out the bar either side of every labelled boundary
@@ -71,7 +105,10 @@ export function scoreTrack(label, analysis) {
   const starts = label.markers.map((m) => m.t).filter((t) => t >= SETTLE)
   const near = (list, tol) => starts.filter((t) => (list ?? []).some((x) => Math.abs(x - t) <= tol)).length
   const bars = { starts: starts.length, onBar: near(live.bars, beat), onPhrase: near(live.phrases, 4 * beat) }
-  return { tempo, drops: { wanted: wanted.length, ...match(DROP_EARLY, DROP_LATE), loose: match(bar, bar) }, bars, confusion, confusionLoose }
+  // stability: section changes the detector reported, and how many of them were a build/breakdown swap
+  const swaps = live.sections.filter((m, k) => k > 0 && [m.section, live.sections[k - 1].section].sort().join() === 'breakdown,build').length
+  const changes = { n: live.sections.length - 1, swaps, minutes: duration / 60 }
+  return { changes, tempo, drops: { wanted: wanted.length, ...match(DROP_EARLY, DROP_LATE), loose: match(bar, bar) }, bars, confusion, confusionLoose }
 }
 
 export function summarize(rows) {
@@ -80,7 +117,10 @@ export function summarize(rows) {
   const share = (f) => (withTempo.length ? withTempo.reduce((s, r) => s + f(r.tempo), 0) / withTempo.length : null)
   const dropStats = (pick) => {
     const hit = sum((r) => pick(r).hit), extra = sum((r) => pick(r).extra)
-    return { wanted, hit, extra, recall: wanted ? hit / wanted : null, precision: hit + extra ? hit / (hit + extra) : null, medianLatency: median(rows.flatMap((r) => pick(r).latency)) }
+    // a drop fired more than a frame before the bass returned is early: counted apart, not in the latency
+    const all = rows.flatMap((r) => pick(r).audio), audio = all.filter((x) => x >= -0.1)
+    return { wanted, hit, extra, recall: wanted ? hit / wanted : null, precision: hit + extra ? hit / (hit + extra) : null, medianLatency: median(rows.flatMap((r) => pick(r).latency)),
+      audioLatency: { n: audio.length, early: all.length - audio.length, median: median(audio), p90: p90(audio) } }
   }
   const wanted = sum((r) => r.drops.wanted)
   const sectionStats = (key) => {
@@ -98,6 +138,7 @@ export function summarize(rows) {
   const strict = sectionStats('confusion'), loose = sectionStats('confusionLoose')
   return {
     tracks: rows.length,
+    changesPerMin: sum((r) => r.changes.n) / sum((r) => r.changes.minutes), swapsPerMin: sum((r) => r.changes.swaps) / sum((r) => r.changes.minutes),
     tempo: {
       tracksRight: withTempo.filter((r) => Math.abs(r.tempo.live - r.tempo.label) <= BPM_TOL).length, of: withTempo.length,
       tracksRightOctave: withTempo.filter((r) => r.tempo.rightOctave).length,
@@ -115,8 +156,10 @@ const pct = (v) => (v == null ? '  n/a' : `${(v * 100).toFixed(0).padStart(4)}%`
 const tempoLine = (t) => `right on ${t.tracksRight}/${t.of} tracks (${t.tracksRightOctave}/${t.of} allowing half/double), ${t.octaveErrors} half/double/triplet errors, on target ${pct(t.meanOnTarget)} of the time (${pct(t.meanOnTargetOctave)} allowing half/double)`
 const barsLine = (b) => `of ${b.starts} section starts, ${pct(b.starts ? b.onPhrase / b.starts : null).trim()} within a bar of a detected phrase boundary; strict: ${pct(b.starts ? b.onBar / b.starts : null).trim()} within a beat of a detected bar start`
 const dropsPart = (d) => `${d.hit}/${d.wanted} found (recall ${pct(d.recall)}), ${d.extra} false, precision ${pct(d.precision)}`
-const dropsLine = (d) => `within a bar: ${dropsPart(d.loose)}; strict: ${dropsPart(d)}, median latency ${d.medianLatency?.toFixed(2) ?? 'n/a'} s`
-const sectionsLine = (s) => `${pct(s.sectionAccuracyLoose)} of the time correct away from the labelled boundaries; strict: ${pct(s.sectionAccuracy).trim()}`
+const ms = (v) => (v == null ? 'n/a' : `${Math.round(v * 1000)} ms`)
+const audioPart = (a) => `after the bass returned (${a.n} hits, ${a.early} early): median ${ms(a.median)}, 90th pct ${ms(a.p90)}`
+const dropsLine = (d) => `within a bar: ${dropsPart(d.loose)}, ${audioPart(d.loose.audioLatency)}; strict: ${dropsPart(d)}, median latency ${d.medianLatency?.toFixed(2) ?? 'n/a'} s`
+const sectionsLine = (s) => `${pct(s.sectionAccuracyLoose)} of the time correct away from the labelled boundaries; strict: ${pct(s.sectionAccuracy).trim()}; ${s.changesPerMin.toFixed(1)} changes a minute (${s.swapsPerMin.toFixed(1)} build/breakdown swaps)`
 
 export function main(argv = process.argv.slice(2)) {
   const all = argv.includes('--all'), tune = argv.includes('--tune'), holdoutOnly = argv.includes('--holdout')
@@ -132,6 +175,9 @@ export function main(argv = process.argv.slice(2)) {
   console.log(`Drops     ${dropsLine(summary.drops)}`)
   console.log(`Bars      ${barsLine(summary.bars)}`)
   console.log(`Sections  ${sectionsLine(summary)}`)
+  console.log(`  seconds, labelled (rows) > detected (columns), away from the labelled boundaries:`)
+  console.log(`  ${''.padEnd(10)} ${SECTIONS.map((s) => s.padStart(9)).join(' ')}`)
+  for (const l of SECTIONS) console.log(`  ${l.padEnd(10)} ${SECTIONS.map((d) => String(Math.round(rows.reduce((x, r) => x + r.confusionLoose[l][d], 0))).padStart(9)).join(' ')}`)
   for (const s of SECTIONS) {
     const l = summary.sectionsLoose[s], x = summary.sections[s]
     console.log(`  ${s.padEnd(10)} ${String(l.seconds).padStart(5)} s  recall ${pct(l.recall)}  precision ${pct(l.precision)}   strict: ${String(x.seconds).padStart(5)} s  recall ${pct(x.recall)}  precision ${pct(x.precision)}`)
