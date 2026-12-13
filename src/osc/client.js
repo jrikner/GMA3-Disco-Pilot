@@ -14,6 +14,7 @@ let ready = false
 let sentCount = 0
 let lastError = null
 let localAddresses = []
+let connectionId = 0 // changes on every connect, so checks made on an older connection don't count
 const log = []
 const listeners = new Set()
 
@@ -41,6 +42,7 @@ export function cmdAddress(prefix = settings.prefix) {
 export async function connect({ host, port, prefix = 'gma3' }) {
   settings = { host: String(host || '').trim(), port: Number(port) || 8000, prefix }
   ready = false
+  connectionId += 1
   if (!api()?.oscConnect) {
     lastError = 'Console link needs the desktop app.'
     notify()
@@ -120,7 +122,7 @@ export function getLog() {
 }
 
 export function getStatus() {
-  return { ready, sentCount, lastError, localAddresses, ...settings }
+  return { ready, sentCount, lastError, localAddresses, connectionId, ...settings }
 }
 
 export function subscribe(listener) {

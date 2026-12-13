@@ -26,6 +26,9 @@ import { GENRES, groupRef, quote } from './commands.js'
 
 export const LOOK_VARIANTS = 3
 
+/** Labels Build gives the speed masters it claims, so a rebuild can tell they are its own. */
+export const SPEED_MASTER_LABELS = { beat: 'DP Beat', move: 'DP Move' }
+
 export const SEQUENCE_SLOTS = [
   { key: 'looks', offset: 0, label: 'DP Looks' },
   { key: 'base', offset: 1, label: 'DP Base' },
@@ -181,6 +184,12 @@ export function buildShowPlan(session = {}) {
   const script = []
   const comment = (text) => script.push({ type: 'comment', text })
   const cmd = (text) => script.push({ type: 'cmd', text })
+  // Values for the next store, without touching the operator's programmer: the
+  // build runs in Preview, which has its own programmer. Deactivated values are
+  // not stored, so ClearActive is enough between stores.
+  // ponytail: assumes the operator was not already in Preview (Preview Off at the
+  // end leaves them in live); checked against the manual, not yet on a console.
+  const fresh = () => { cmd('ClearSelection'); cmd('ClearActive') }
   const select = (list) => list.forEach((g) => cmd(groupRef(g.maGroupName)))
   const store = (key, cue = 1) => cmd(`Store Sequence ${sequences[key]} Cue ${cue} /Overwrite`)
   const label = (key) => {
@@ -199,15 +208,20 @@ export function buildShowPlan(session = {}) {
     }
   }
 
-  // One-way OSC: the app cannot see what is already stored there.
-  warnings.push(`Building overwrites sequences ${seqStart}–${seqStart + SEQUENCE_SLOTS.length - 1}. Check they are empty in your show, or change the first sequence number.`)
+  warnings.push(`Building overwrites sequences ${seqStart}–${seqStart + SEQUENCE_SLOTS.length - 1} and speed masters ${config.beatSpeedMaster} and ${config.moveSpeedMaster}. It runs only after the console check shows they are free.`)
   comment(`Disco Pilot show — sequences ${seqStart}–${seqStart + SEQUENCE_SLOTS.length - 1}`)
   comment('One command per line. Edit anything before sending.')
+  comment('Built in Preview, so your programmer and the stage are left as they are.')
+  cmd('Preview On')
+  cmd(`Label Master 3.${config.beatSpeedMaster} ${quote(SPEED_MASTER_LABELS.beat)}`)
+  if (Number(config.moveSpeedMaster) !== Number(config.beatSpeedMaster)) { // the engine drives it live either way
+    cmd(`Label Master 3.${config.moveSpeedMaster} ${quote(SPEED_MASTER_LABELS.move)}`)
+  }
 
   // ── Base: intensity (+ position) ──────────────────────────────────────────
   comment('')
   comment(`${sequences.base} DP Base — intensity`)
-  cmd('ClearAll')
+  fresh()
   select(groups)
   cmd('Attribute "Dimmer" At 100')
   if (positions.length) {
@@ -239,7 +253,7 @@ export function buildShowPlan(session = {}) {
     for (let variant = 0; variant < LOOK_VARIANTS; variant++) {
       const cue = lookCue(genre, variant)
       const parts = []
-      cmd('ClearAll')
+      fresh()
       colorGroups.forEach((group, groupIndex) => {
         const color = palette[(groupIndex + variant) % palette.length]
         const result = colorCommands(group, color, config)
@@ -271,7 +285,7 @@ export function buildShowPlan(session = {}) {
   // ── Hit: drop flash ───────────────────────────────────────────────────────
   comment('')
   comment(`${sequences.hit} DP Hit — flashed on a drop`)
-  cmd('ClearAll')
+  fresh()
   select(groups)
   cmd('Attribute "Dimmer" At 100')
   cmd('ClearSelection')
@@ -294,7 +308,7 @@ export function buildShowPlan(session = {}) {
     comment(`Beat effects follow Speed ${config.beatSpeedMaster}, movement follows Speed ${config.moveSpeedMaster}.`)
 
     comment(`${sequences.pulse} DP Dim Pulse`)
-    cmd('ClearAll')
+    fresh()
     select(groups)
     cmd('Attribute "Dimmer" At 100')
     cmd('Step 2')
@@ -310,7 +324,7 @@ export function buildShowPlan(session = {}) {
     if (movers.length) {
       const phaser = (key, title, lines) => {
         comment(`${sequences[key]} ${title}`)
-        cmd('ClearAll')
+        fresh()
         select(movers)
         lines.forEach(cmd)
         cmd('Step 1')
@@ -347,7 +361,8 @@ export function buildShowPlan(session = {}) {
   }
 
   comment('')
-  cmd('ClearAll')
+  fresh()
+  cmd('Preview Off')
 
   return {
     sequences,
@@ -373,11 +388,14 @@ export function parseScriptText(text = '') {
     .filter((line) => line && !line.startsWith('#'))
 }
 
-/** Commands that take the Disco Pilot block off the console again. */
-export function removalCommands(plan) {
-  const numbers = Object.values(plan.sequences).filter((n) => n != null)
-  if (!numbers.length) return []
-  const first = Math.min(...numbers)
-  const last = Math.max(...numbers)
-  return [`Off Sequence ${first} Thru ${last}`, `Delete Sequence ${first} Thru ${last} /NoConfirmation`]
+/**
+ * Commands that take the Disco Pilot sequences off the console again: only the
+ * ones the console names with the app's own label (`dump` from the show reader),
+ * one number at a time.
+ */
+export function removalCommands(plan, dump) {
+  const names = new Map((dump?.seq || []).map((s) => [s.no, s.name]))
+  return SEQUENCE_SLOTS
+    .filter((slot) => plan.sequences[slot.key] != null && names.get(plan.sequences[slot.key]) === slot.label)
+    .flatMap((slot) => [`Off Sequence ${plan.sequences[slot.key]}`, `Delete Sequence ${plan.sequences[slot.key]} /NoConfirmation`])
 }
