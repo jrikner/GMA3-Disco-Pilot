@@ -58,6 +58,7 @@ let processorNode = null
 let processorMessagePort = null
 let loadPromise = null
 let predictWindow = (samples) => predictMaest(samples)
+let logitsTap = null
 let failureCount = 0
 let windowsToSkip = 0
 const loadedWorkletContexts = new WeakSet()
@@ -749,6 +750,7 @@ async function runAnalysis() {
       ? loopToLength(getRecentAudioSamples(audioRingLength), audioRingCapacity)
       : getRecentAudioSamples(audioRingCapacity)
     const logits = await predictWindow(windowSamples)
+    logitsTap?.(logits)
     const aggregatedScores = aggregateDiscogsScores(logits)
     const selection = selectGenre(aggregatedScores)
     recoverFromFailure()
@@ -886,4 +888,9 @@ export function useGenreModelForTest({ predict, labels }) {
   predictWindow = predict
   modelLabels = labels
   detectorStatus = { mode: 'maest', reason: 'ready', detail: 'Test model.' }
+}
+
+// ponytail: test seam so the accuracy harness can cache the model's raw label scores per window.
+export function tapGenreLogitsForTest(fn) {
+  logitsTap = fn
 }

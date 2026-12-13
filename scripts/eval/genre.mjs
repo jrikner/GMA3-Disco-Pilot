@@ -12,6 +12,9 @@
  * The tempo fed to the tempo rules is the labelled tempo of each track.
  * Audio is decoded with ffmpeg and fed to the detector faster than real time:
  * one analysis tick per 5 s of audio, exactly the app's cadence. Nothing plays.
+ * The model's raw label scores per window are cached under DIR/cache on the
+ * first whole-track run; later runs replay them through the current
+ * aggregation, smoothing and pipeline in seconds. GENRE_REFRESH=1 reruns the model.
  * Hold-out tracks are only ever printed as one summed line.
  */
 import fs from 'node:fs'
@@ -28,6 +31,7 @@ const DIR = process.env.DP_EVAL_DIR || path.join(os.homedir(), 'DiscoPilotEval')
 const MODELS = process.env.DP_MODELS_DIR || path.join(root, 'public/models')
 const MAX_SECONDS = Number(process.env.GENRE_MAX_SECONDS || Infinity)
 const SR = 44100
+const CACHE = path.join(DIR, 'cache', 'genre-logits') // the model's raw label scores per window, per track
 const HOLD_OUT = new Set(['03', '09', '14', '16'])
 const GENRES = ['techno', 'edm', 'hiphop', 'pop', 'eighties', 'latin', 'rock', 'corporate']
 
@@ -61,16 +65,13 @@ const evalAssets = {
   },
 }
 
-/** Runs in the page: real detector, stubbed audio graph, simulated clock. */
-async function runTrack({ id, bpm }) {
-  const g = await import('/src/audio/genreDetector.js')
-  const h = await import('/src/audio/genreHeuristics.js')
-  const status = await g.initGenreDetector([])
-  if (status.reason !== 'ready') return { error: status.detail }
-  const samples = new Float32Array(await (await fetch(`/__eval/${id}`)).arrayBuffer())
-
-  // The detector's interval and worklet are replaced so audio can be fed
-  // faster than real time; everything after the worklet is the app's code.
+/**
+ * The app's genre path over one track: real detector (interval and worklet
+ * stubbed so audio is fed faster than real time), real pipeline. Runs in the
+ * page with the real model, or in node replaying cached model scores.
+ * Self-contained: the page receives its source.
+ */
+async function simulate(g, h, { length, chunkAt, bpm, log, onTick }) {
   let tick = null
   const realSetInterval = window.setInterval
   window.setInterval = (fn) => { tick = fn; return 1 }
@@ -95,21 +96,47 @@ async function runTrack({ id, bpm }) {
   const CHUNK = 4096
   const TICK_S = 5
   let nextTick = TICK_S
-  const started = performance.now()
-  for (let i = 0; i + CHUNK <= samples.length; i += CHUNK) {
-    port.onmessage({ data: samples.slice(i, i + CHUNK).buffer })
+  for (let i = 0; i + CHUNK <= length; i += CHUNK) {
+    port.onmessage({ data: chunkAt(i, CHUNK).buffer })
     t = (i + CHUNK) / 44100
     for (const [name, pipeline] of Object.entries(variants)) if (pipeline) note(name, pipeline.onFrame(bpm))
     if (t >= nextTick) {
       nextTick += TICK_S
+      onTick?.()
       const t0 = performance.now()
       await tick()
-      if (window.__genreLog) console.log(`tick at ${t.toFixed(0)}s took ${(performance.now() - t0).toFixed(0)}ms`)
+      if (log) console.log(`tick at ${t.toFixed(0)}s took ${(performance.now() - t0).toFixed(0)}ms`)
     }
   }
   g.stopGenreDetector()
-  const duration = samples.length / 44100
-  return { duration, wallMs: Math.round(performance.now() - started), variants: Object.fromEntries(Object.entries(state).map(([name, v]) => [name, { duration, events: v.events }])) }
+  const duration = length / 44100
+  return Object.fromEntries(Object.entries(state).map(([name, v]) => [name, { duration, events: v.events }]))
+}
+
+/** Runs in the page: real model; returns the variants and the model's raw scores per window. */
+async function runTrack({ id, bpm, log, src }) {
+  const g = await import('/src/audio/genreDetector.js')
+  const h = await import('/src/audio/genreHeuristics.js')
+  const status = await g.initGenreDetector([])
+  if (status.reason !== 'ready') return { error: status.detail }
+  const samples = new Float32Array(await (await fetch(`/__eval/${id}`)).arrayBuffer())
+  const logits = []
+  g.tapGenreLogitsForTest((l) => logits.push(Array.from(l)))
+  const started = performance.now()
+  const variants = await (0, eval)(`(${src})`)(g, h, { length: samples.length, chunkAt: (i, n) => samples.slice(i, i + n), bpm, log })
+  g.tapGenreLogitsForTest(null)
+  return { wallMs: Math.round(performance.now() - started), length: samples.length, logits, variants }
+}
+
+/**
+ * Node: the same path with the model replaced by the cached scores. The
+ * model runs on every tick from the second (10 s of audio), so the window at
+ * tick k is cached at k - 2; a detector that skips ticks still gets its own.
+ */
+async function replayTrack(g, h, labels, cached, bpm) {
+  let ticks = 0
+  g.useGenreModelForTest({ labels, predict: async () => cached.logits[ticks - 2] })
+  return simulate(g, h, { length: Math.min(cached.length, MAX_SECONDS * SR), chunkAt: (i, n) => new Float32Array(n), bpm, onTick: () => { ticks += 1 } })
 }
 
 /** Seconds of the track that the app spent on each genre. */
@@ -146,30 +173,46 @@ async function main() {
   const labels = JSON.parse(fs.readFileSync(path.join(DIR, 'labels.json'), 'utf8')).tracks
   const only = process.env.GENRE_TRACKS?.split(',')
   const ids = Object.keys(labels).filter((id) => labels[id].reviewed && labels[id].genre && (!only || only.includes(id))).sort()
-  for (const id of ids) audio.set(id, decode(path.join(DIR, 'audio', `${id}.m4a`)))
 
-  const server = await createServer({ root: appRoot, configFile: false, plugins: [evalAssets], optimizeDeps: { include: ['@tensorflow/tfjs'] }, cacheDir: path.join(os.tmpdir(), 'dp-genre-vite'), server: { port: 4181, strictPort: true, hmr: false, watch: null }, logLevel: 'error' })
-  await server.listen()
-  const browser = await chromium.launch({ executablePath: process.env.E2E_CHROMIUM || undefined, args: ['--mute-audio', '--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist'] }) // GPU WebGL; the CPU backend is far too slow
+  const cached = (id) => path.join(CACHE, `${id}.json`)
+  const fromCache = !process.env.GENRE_REFRESH && ids.every((id) => fs.existsSync(cached(id)))
   const results = []
-  try {
-    // One page for every track: the model loads and warms up once.
-    const page = await browser.newPage()
-    page.on('pageerror', (e) => console.error('page error:', e.message))
-    if (process.env.GENRE_VERBOSE) page.on('console', (m) => console.error('page:', m.text().slice(0, 200)))
-    await page.goto('http://localhost:4181/__blank')
-    const status = await page.evaluate(async () => (await import('/src/audio/genreDetector.js')).initGenreDetector([]))
-    console.error(status.detail)
+  if (fromCache) {
+    // Replays the cached model scores through the app's current aggregation, smoothing and pipeline.
+    Object.assign(globalThis, { window: globalThis, location: { href: 'http://localhost/' } }) // simulate stubs window.* like the page
+    const g = await import(path.join(appRoot, 'src/audio/genreDetector.js'))
+    const h = await import(path.join(appRoot, 'src/audio/genreHeuristics.js'))
+    const modelLabels = fs.readFileSync(path.join(MODELS, 'discogs_519labels.txt'), 'utf8').split('\n').map((l) => l.trim()).filter(Boolean)
     for (const id of ids) {
-      await page.evaluate((log) => { window.__genreLog = log }, Boolean(process.env.GENRE_VERBOSE) && !HOLD_OUT.has(id))
-      const run = await page.evaluate(runTrack, { id, bpm: labels[id].bpm })
-      if (run.error) throw new Error(run.error)
-      for (const [name, v] of Object.entries(run.variants)) results.push({ variant: name, ...score(id, labels[id].genre, v) })
-      if (!HOLD_OUT.has(id)) process.stderr.write(`track ${id} done (${(run.wallMs / 1000).toFixed(0)}s)\n`)
+      const variants = await replayTrack(g, h, modelLabels, JSON.parse(fs.readFileSync(cached(id), 'utf8')), labels[id].bpm)
+      for (const [name, v] of Object.entries(variants)) results.push({ variant: name, ...score(id, labels[id].genre, v) })
     }
-  } finally {
-    await browser.close()
-    await server.close()
+  } else {
+    for (const id of ids) audio.set(id, decode(path.join(DIR, 'audio', `${id}.m4a`)))
+    fs.mkdirSync(CACHE, { recursive: true })
+    const server = await createServer({ root: appRoot, configFile: false, plugins: [evalAssets], optimizeDeps: { include: ['@tensorflow/tfjs'] }, cacheDir: path.join(os.tmpdir(), 'dp-genre-vite'), server: { port: 4181, strictPort: true, hmr: false, watch: null }, logLevel: 'error' })
+    await server.listen()
+    const browser = await chromium.launch({ executablePath: process.env.E2E_CHROMIUM || undefined, args: ['--mute-audio', '--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist'] }) // GPU WebGL; the CPU backend is far too slow
+    try {
+      // One page for every track: the model loads and warms up once.
+      const page = await browser.newPage()
+      page.on('pageerror', (e) => console.error('page error:', e.message))
+      if (process.env.GENRE_VERBOSE) page.on('console', (m) => console.error('page:', m.text().slice(0, 200)))
+      await page.goto('http://localhost:4181/__blank')
+      const status = await page.evaluate(async () => (await import('/src/audio/genreDetector.js')).initGenreDetector([]))
+      console.error(status.detail)
+      for (const id of ids) {
+        const run = await page.evaluate(runTrack, { id, bpm: labels[id].bpm, log: Boolean(process.env.GENRE_VERBOSE) && !HOLD_OUT.has(id), src: simulate.toString() })
+        if (run.error) throw new Error(run.error)
+        // ponytail: cached only from whole-track runs, so a replay can cut any length from it.
+        if (!Number.isFinite(MAX_SECONDS)) fs.writeFileSync(cached(id), JSON.stringify({ length: run.length, logits: run.logits }))
+        for (const [name, v] of Object.entries(run.variants)) results.push({ variant: name, ...score(id, labels[id].genre, v) })
+        if (!HOLD_OUT.has(id)) process.stderr.write(`track ${id} done (${(run.wallMs / 1000).toFixed(0)}s)\n`)
+      }
+    } finally {
+      await browser.close()
+      await server.close()
+    }
   }
 
   const summary = (rs) => `${rs.filter((r) => r.held === r.truth).length}/${rs.length} held, ${pct(mean(rs.map((r) => r.correctTime)) ?? 0)} of time correct, first verdict ${sec(mean(rs.map((r) => r.firstVerdict).filter((v) => v != null)))}, first correct ${sec(mean(rs.map((r) => r.firstCorrect).filter((v) => v != null)))}`
