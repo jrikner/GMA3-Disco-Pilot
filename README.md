@@ -39,6 +39,10 @@ Speed master 1 follows the beat; speed master 2 runs at a quarter of it for move
 - Layering: Base → pulse → drop flash each take the dimmer, the flash releases back to the pulse, and `Off` on everything leaves nothing on stage. This needs *Off when Overridden* = No on the app's sequences, which the build script now sets (some shows default it to Yes, and then the first drop ends in a blackout).
 - Not checked: light on a real rig (onPC without output hardware), colour-wheel groups in preset mode, a position preset.
 
+### Import from the console
+
+In setup, **Lights → Import from console** reads the open show (groups, fixture types, colour and position presets, used sequences and speed masters) and suggests a setup to review before applying. It is read-only on the console and needs no OSC output line: the console answers by UDP to this computer on port 9124. Flame, CO2 and fog devices are never pre-ticked. Verified on onPC 2.5.1.1 on the same Mac (`npm run test:e2e:import`); a console on the network is untested.
+
 ### During the show
 
 | Key | Action |

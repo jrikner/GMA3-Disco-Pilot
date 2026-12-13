@@ -1,0 +1,222 @@
+/**
+ * Recommended setup from an imported show (see reader.js for the dump shape).
+ * Pure: takes the dump and the current show settings, returns suggestions the
+ * operator reviews before anything is applied.
+ */
+
+import { DEFAULT_SHOW_CONFIG, NAMED_COLORS, SEQUENCE_SLOTS, hslToRgbPercent } from './showPlan.js'
+
+// Groups that are a slice of another group make poor default picks.
+const SUBSET_NAME = /\b(odd|even|left|right|inner|outer|every|half|sl|sr|mirror)\b|\d\s*\/\s*\d/i
+// Flames, CO2, fog and the like must never be driven by a beat detector.
+const HAZARD_NAME = /flame|fire|pyro|co2|jet|spark|confetti|haze|fog|smoke|blower/i
+const HAZARD_ATTRS = /^(Safety|Fog|Haze|Blower|Effects)/
+const COLOR_ALIASES = {
+  red: ['red', 'röd'],
+  orange: ['orange', 'amber'],
+  yellow: ['yellow', 'gul'],
+  green: ['green', 'grön'],
+  cyan: ['cyan', 'turquoise', 'aqua'],
+  blue: ['blue', 'blå'],
+  purple: ['purple', 'violet', 'lila', 'lavender'],
+  magenta: ['magenta', 'pink', 'rosa'],
+  white: ['white', 'vit', 'open'],
+}
+const POSITION_WORDS = ['home', 'center', 'centre', 'straight down', 'mid', 'down', 'front', 'default']
+const MAX_COLOR_DISTANCE = 60 // of ~173 possible; beyond this a preset is a different colour
+const MAX_NAMED_DISTANCE = 100 // a preset the operator named exactly after the colour gets more room
+const NAME_ONLY_DISTANCE = 30 // a preset with no readable values but an exact colour name
+
+/** What a fixture type can do, in the app's terms, from its real attribute names. */
+export function classifyType(type) {
+  const attrs = type.attrs || []
+  const has = (prefix) => attrs.some((a) => a.startsWith(prefix))
+  const rgb = ['ColorRGB_R', 'ColorRGB_G', 'ColorRGB_B'].every((a) => attrs.includes(a))
+  const cmy = ['ColorRGB_C', 'ColorRGB_M', 'ColorRGB_Y'].every((a) => attrs.includes(a))
+  const attributes = {
+    pt: attrs.includes('Pan') && attrs.includes('Tilt'),
+    rgb,
+    // "Colour wheel" is the app's flag for "has colour, but not by RGB mixing".
+    colorWheel: has('Color1') || has('Color2') || (cmy && !rgb),
+    strobe: has('Shutter'),
+    dimmer: attrs.includes('Dimmer'),
+    zoom: attrs.includes('Zoom') || attrs.includes('Iris'),
+    gobo: has('Gobo'),
+  }
+  const name = `${type.name} ${type.mode}`
+  let fixtureType = 'Other'
+  if (attributes.pt) {
+    if (attributes.gobo) fixtureType = attributes.zoom ? 'Moving Head (Spot)' : 'Moving Head (Beam)'
+    else fixtureType = 'Moving Head (Wash)'
+  } else if (/strob|strike/i.test(name)) fixtureType = 'Strobe'
+  else if (/blind|mole/i.test(name)) fixtureType = 'Blinder'
+  else if (rgb) fixtureType = /bar|batten|line|pixel/i.test(name) ? 'LED Bar / Batten' : 'LED PAR'
+  return { fixtureType, attributes }
+}
+
+function recommendGroups(dump) {
+  const nameCount = new Map()
+  for (const g of dump.groups) nameCount.set(g.name, (nameCount.get(g.name) || 0) + 1)
+
+  const rows = dump.groups.map((g) => {
+    const [typeIndex, typeCount] = [...(g.t || [])].sort((a, b) => b[1] - a[1])[0] || []
+    const type = dump.types[typeIndex - 1]
+    const { fixtureType, attributes } = type ? classifyType(type) : { fixtureType: 'Other', attributes: {} }
+    const name = String(g.name ?? '')
+    return {
+      no: g.no,
+      name,
+      count: g.n,
+      typeIndex,
+      typeName: type?.name || 'Unknown',
+      pure: Boolean(type) && typeCount / g.n >= 0.9,
+      hazard: HAZARD_NAME.test(`${name} ${type?.name || ''}`) || (type?.attrs || []).some((a) => HAZARD_ATTRS.test(a)),
+      fixtureType,
+      attributes,
+      // By name when the name is safe on the command line, else by number.
+      maGroupName: name && nameCount.get(name) === 1 && !name.includes('"') && !/^\d/.test(name) ? name : String(g.no),
+      recommended: false,
+    }
+  })
+
+  // One group per fixture type: the largest that holds only that type.
+  // Unrecognised types ("Other": plain dimmers, media servers, house lights) are left for the operator.
+  const best = new Map()
+  for (const row of rows) {
+    const usable = row.pure && !row.hazard && row.fixtureType !== 'Other'
+    if (!usable || SUBSET_NAME.test(row.name)) continue
+    const current = best.get(row.typeIndex)
+    if (!current || row.count > current.count) best.set(row.typeIndex, row)
+  }
+  for (const row of best.values()) row.recommended = true
+  return rows
+}
+
+/** Stage colour of a preset from its first fixture's values, or null. */
+export function presetRgb(preset) {
+  const v = Object.fromEntries(preset.c || [])
+  let rgb = null
+  if ('ColorRGB_R' in v && 'ColorRGB_G' in v && 'ColorRGB_B' in v) rgb = [v.ColorRGB_R, v.ColorRGB_G, v.ColorRGB_B]
+  else if ('ColorRGB_C' in v && 'ColorRGB_M' in v && 'ColorRGB_Y' in v) rgb = [100 - v.ColorRGB_C, 100 - v.ColorRGB_M, 100 - v.ColorRGB_Y]
+  if (!rgb) return null
+  const white = v.ColorRGB_W || 0
+  const lifted = rgb.map((x) => Math.min(100, x + white))
+  const peak = Math.max(...lifted)
+  return peak < 1 ? null : lifted.map((x) => Math.round((x / peak) * 100))
+}
+
+function recommendColors(dump) {
+  const presets = dump.color.map((p) => ({ ...p, rgb: presetRgb(p), words: String(p.name ?? '').toLowerCase().trim() }))
+  const out = {}
+  for (const color of NAMED_COLORS) {
+    const target = hslToRgbPercent(color)
+    const aliases = COLOR_ALIASES[color.key] || [color.key]
+    let best = null
+    for (const p of presets) {
+      const exactName = aliases.includes(p.words)
+      let distance
+      if (p.rgb) distance = Math.hypot(...p.rgb.map((x, i) => x - target[i]))
+      else if (exactName) distance = NAME_ONLY_DISTANCE
+      else continue
+      if (distance > (exactName ? MAX_NAMED_DISTANCE : MAX_COLOR_DISTANCE)) continue
+      // An exact name ("PINK") beats a closer shade with another name ("LIGHT PINK").
+      const better = !best || (exactName !== best.exactName ? exactName : distance < best.distance)
+      if (better) {
+        best = { preset: `4.${p.no}`, name: p.name, rgb: p.rgb, distance, exactName, universal: /universal/i.test(p.m || ''), types: p.ty || [] }
+      }
+    }
+    if (best) out[color.key] = best
+  }
+  return out
+}
+
+function recommendPosition(dump) {
+  for (const [rank, word] of POSITION_WORDS.entries()) {
+    const hit = dump.pos.find((p) => String(p.name ?? '').toLowerCase().includes(word))
+    if (hit) return { preset: `2.${hit.no}`, name: hit.name, strong: rank < 3 }
+  }
+  return null
+}
+
+function recommendNumbers(dump, show) {
+  const used = new Set(dump.seqUsed || [])
+  const size = SEQUENCE_SLOTS.length
+  const free = (start) => Array.from({ length: size }, (_, i) => start + i).every((n) => !used.has(n))
+  // Past the block the reader checked (901–1200) nothing is known, so stay inside it.
+  let seqStart = null
+  for (const start of [show.seqStart, ...Array.from({ length: 300 - size }, (_, i) => 901 + i)]) {
+    if (start >= 901 && start + size - 1 <= 1200 && free(start)) { seqStart = start; break }
+  }
+
+  const speedFree = (dump.speed || []).filter((m) => m.refs === 0 && /^speed\s*\d+$/i.test(m.name)).map((m) => m.no)
+  const keep = (no) => speedFree.includes(no)
+  const spare = speedFree.filter((no) => no !== show.beatSpeedMaster && no !== show.moveSpeedMaster)
+  const beatSpeedMaster = keep(show.beatSpeedMaster) ? show.beatSpeedMaster : spare.shift() ?? null
+  const moveSpeedMaster = keep(show.moveSpeedMaster) ? show.moveSpeedMaster : spare.shift() ?? null
+
+  const describe = (no) => {
+    const m = (dump.speed || []).find((x) => x.no === no)
+    return m ? `${m.name}, used ${m.refs} times` : 'unknown'
+  }
+  return {
+    seqStart,
+    seqConflict: !free(show.seqStart),
+    beatSpeedMaster,
+    moveSpeedMaster,
+    beatConflict: keep(show.beatSpeedMaster) ? null : describe(show.beatSpeedMaster),
+    moveConflict: keep(show.moveSpeedMaster) ? null : describe(show.moveSpeedMaster),
+  }
+}
+
+/**
+ * Ticked groups the matched colour presets hold no values for. A global
+ * preset only reaches the fixture types it was stored with, so building
+ * looks from presets would leave these groups without colour.
+ */
+export function uncoveredGroups(rec, groupNos) {
+  const presets = Object.values(rec.colors)
+  return rec.groups.filter((g) => {
+    if (!groupNos.includes(g.no) || !(g.attributes.rgb || g.attributes.colorWheel)) return false
+    const reaching = presets.filter((c) => c.universal || c.types.includes(g.typeIndex)).length
+    return reaching < presets.length / 2
+  })
+}
+
+export function recommend(dump, show = DEFAULT_SHOW_CONFIG) {
+  const colors = recommendColors(dump)
+  const groups = recommendGroups(dump)
+  const ticked = groups.filter((g) => g.recommended).map((g) => g.no)
+  return {
+    groups,
+    colors,
+    usePresets: Object.keys(colors).length >= 6 && uncoveredGroups({ groups, colors }, ticked).length === 0,
+    position: recommendPosition(dump),
+    numbers: recommendNumbers(dump, { ...DEFAULT_SHOW_CONFIG, ...show }),
+  }
+}
+
+/** The session changes for what the operator ticked in the review. */
+export function buildPatch(rec, { groupNos, useColors, usePosition, useNumbers }, show = DEFAULT_SHOW_CONFIG) {
+  const picked = rec.groups.filter((g) => groupNos.includes(g.no))
+  const next = { ...show }
+  if (useColors) {
+    next.colorMode = 'presets'
+    next.colorPresets = Object.fromEntries(Object.entries(rec.colors).map(([key, c]) => [key, c.preset]))
+  }
+  if (usePosition && rec.position) next.positionPreset = rec.position.preset
+  if (useNumbers) {
+    for (const key of ['seqStart', 'beatSpeedMaster', 'moveSpeedMaster']) {
+      if (rec.numbers[key] != null) next[key] = rec.numbers[key]
+    }
+  }
+  return {
+    fixtureGroups: picked.map((g) => ({
+      id: `ma-${g.no}`,
+      fixtureType: g.fixtureType,
+      maGroupName: g.maGroupName,
+      attributes: { ...g.attributes },
+      attributesCustomized: true,
+    })),
+    show: next,
+  }
+}

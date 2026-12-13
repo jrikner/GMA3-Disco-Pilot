@@ -13,6 +13,7 @@ let settings = { host: '', port: 8000, prefix: 'gma3' }
 let ready = false
 let sentCount = 0
 let lastError = null
+let localAddresses = []
 const log = []
 const listeners = new Set()
 
@@ -47,6 +48,7 @@ export async function connect({ host, port, prefix = 'gma3' }) {
   }
   const result = await api().oscConnect({ host: settings.host, port: settings.port })
   ready = Boolean(result?.success)
+  localAddresses = result?.localAddresses || []
   lastError = ready ? null : (result?.error || 'Could not open the OSC socket.')
   notify()
   return result
@@ -110,7 +112,7 @@ export function getLog() {
 }
 
 export function getStatus() {
-  return { ready, sentCount, lastError, ...settings }
+  return { ready, sentCount, lastError, localAddresses, ...settings }
 }
 
 export function subscribe(listener) {

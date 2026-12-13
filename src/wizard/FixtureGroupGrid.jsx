@@ -1,6 +1,7 @@
 import React, { useState } from 'react'
 import useStore from '../store/appState.js'
 import styles from './Wizard.module.css'
+import ImportFromConsole from './ImportFromConsole.jsx'
 import {
   getDefaultCapabilities,
   getFixtureProfile,
@@ -196,6 +197,8 @@ export default function FixtureGroupGrid() {
         />
         <p className={styles.hint}>Used when you save this setup to reuse it another night.</p>
       </div>
+
+      <ImportFromConsole />
 
       {groups.map((group, idx) => {
         const rowState = profileUiState[group.id] || {}
