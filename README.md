@@ -21,14 +21,22 @@ Speed master 1 follows the beat; speed master 2 runs at a quarter of it for move
 
 ## Gig-day quick start
 
-1. **Console** — *Menu → In & Out → OSC*: add a line with *Receive* and *Receive Command* = Yes, port `8000`, prefix `gma3`, and enable *Enable Input*. Make sure the laptop and console are on the same network.
+1. **Console** — *Menu → In & Out → OSC*: add a line with *Receive* and *Receive Command* = Yes, port `8000`, prefix `gma3`, and enable *Enable Input*. Set *Send* = No on that line if its destination is this same machine (otherwise the console echoes its own playback messages back in). If the line has no prefix, clear the prefix in the app too. Make sure the laptop and console are on the same network.
 2. `npm install`, then `npm run dev`.
 3. **New setup** → enter the console IP → **Connect + send test** (a line appears in the console's Command Line History / System Monitor).
 4. Enter your fixture groups (group number or name, and whether they are movers / colour / dimmer-only), colour preferences and tonight's genres.
-5. **Build the show** → check the script → **Send to console**. Watch the Command Line History for errors.
+5. **Build the show** → check the script → **Send to console**. **First check that the 7 sequence numbers (default 901–907) are empty in your show** — the build overwrites them and the app cannot see what is there. Change *first sequence number* if they are taken.
 6. Open the **Dashboard**, pick the audio input, and let it listen.
 
-**Do a dry run before the gig.** The command syntax was written against the MA3 manual, not tested on a console. The look/tempo/on/off commands are standard; the lines most likely to need a tweak on your software version are the phaser-building ones (`Step 2`, `At Relative`, `At SpeedMaster`) and the option spellings `/Overwrite` and `/NoConfirm`. Run the build against grandMA3 onPC (host `127.0.0.1`), read the Command Line History, and fix any failing line in the script box — or untick the phasers and map your own effect sequences under *Console → Commands*.
+**Do a dry run before the gig.** The build script and all runtime commands were run against grandMA3 onPC 2.5.1.1 over OSC (see *Verified on a console* below); other software versions and your own fixture types are not covered. Everything is editable in the build script, or skip building and map your own sequences in *Console → Commands*.
+
+#### Verified on a console (onPC 2.5.1.1, plain OSC)
+
+- Build script: every line accepted, sent at 80 ms per line (391 lines, 32 s), on a rig of 16 + 34 moving lights. Stored data read back from the console: 24 look cues, two-step relative pan/tilt phasers with phase spread across the fixtures, dimmer pulse, both speed-master links.
+- `Goto Sequence S Cue N Fade T` changes the look from off and from running. The cue-first form (`Goto Cue N Sequence S Fade T`) is accepted but does nothing when `Fade` is given.
+- `On` / `Off Sequence`, `Master 3.x At BPM n`, the removal commands and the connection test message.
+- Layering: Base → pulse → drop flash each take the dimmer, the flash releases back to the pulse, and `Off` on everything leaves nothing on stage. This needs *Off when Overridden* = No on the app's sequences, which the build script now sets (some shows default it to Yes, and then the first drop ends in a blackout).
+- Not checked: light on a real rig (onPC without output hardware), colour-wheel groups in preset mode, a position preset.
 
 ### During the show
 

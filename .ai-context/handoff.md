@@ -24,6 +24,10 @@ GMA3 Disco Pilot must run a real gig on 2026-12-14. The app was rebuilt in a clo
 - `src/osc/client.js`, `electron/main.cjs` — transport. Verified: real Electron sends a correct OSC packet over UDP.
 - `tests/ma3.test.mjs` asserts exact command strings; update it with any syntax change.
 
+## Console verification — done on onPC 2.5.1.1 (see README "Verified on a console")
+Fixes made: Goto is now `Goto Sequence S Cue N Fade T`; build sets `OffWhenOverridden` No and Hit priority High; `/NoConfirmation` spelled out; build warns that it overwrites the sequence block.
+The list below is the original checklist, kept for reference.
+
 ## What to verify, in order of risk
 Set up onPC: Menu → In & Out → OSC, add a line, Receive = Yes, Receive Command = Yes, port 8000, prefix `gma3`, Enable Input on. In the app use host `127.0.0.1`. Watch Command Line History / System Monitor.
 

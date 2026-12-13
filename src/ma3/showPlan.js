@@ -174,6 +174,9 @@ export function buildShowPlan(session = {}) {
   const label = (key) => {
     const slot = SEQUENCE_SLOTS.find((s) => s.key === key)
     cmd(`Label Sequence ${sequences[key]} ${quote(slot.label)}`)
+    // The pool default differs per show. With "Yes", the pulse switches Base off
+    // and the drop flash switches Looks and pulse off for good (seen on onPC 2.5.1).
+    cmd(`Set Sequence ${sequences[key]} Property "OffWhenOverridden" "No"`)
   }
 
   if (!groups.length) {
@@ -184,6 +187,8 @@ export function buildShowPlan(session = {}) {
     }
   }
 
+  // One-way OSC: the app cannot see what is already stored there.
+  warnings.push(`Building overwrites sequences ${seqStart}–${seqStart + SEQUENCE_SLOTS.length - 1}. Check they are empty in your show, or change the first sequence number.`)
   comment(`Disco Pilot show — sequences ${seqStart}–${seqStart + SEQUENCE_SLOTS.length - 1}`)
   comment('One command per line. Edit anything before sending.')
 
@@ -259,11 +264,13 @@ export function buildShowPlan(session = {}) {
   }
   store('hit')
   label('hit')
+  // The flash must win over a pulse that (re)starts while it is on, then release.
+  cmd(`Set Sequence ${sequences.hit} Property "Priority" "High"`)
 
   // ── Phasers ───────────────────────────────────────────────────────────────
   if (config.buildPhasers) {
     comment('')
-    comment('Phasers — check these on the console; phaser syntax varies between MA3 versions.')
+    comment('Phasers — syntax checked on grandMA3 onPC 2.5.1.')
     comment(`Beat effects follow Speed ${config.beatSpeedMaster}, movement follows Speed ${config.moveSpeedMaster}.`)
 
     comment(`${sequences.pulse} DP Dim Pulse`)
