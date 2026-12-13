@@ -191,7 +191,7 @@ export function buildShowPlan(session = {}) {
   // so DP Move Pan stored the circle's Tilt (seen on onPC 2.5.1.1). Knocking our
   // groups out removes their values; ClearActive keeps anything else out of the store.
   // ponytail: Pan still brings Tilt along at relative 0 (and Tilt brings Pan), which
-  // KnockOut does not remove (ClearAll builds presumably did the same); not checked whether
+  // KnockOut does not remove (an earlier ClearAll build read back the same); not checked whether
   // it cancels the other axis when DP Move Pan and Tilt run together ("both" mode).
   const fresh = () => {
     cmd('ClearSelection')

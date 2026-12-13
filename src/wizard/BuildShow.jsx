@@ -63,9 +63,10 @@ export default function BuildShow() {
       onProgress: (sent) => setProgress({ sent: offset + sent, total: list.length, done: false }),
       shouldStop: () => stopRef.current,
     })
-    const result = await runBuild(list, { run, inPreview: async () => (await pingConsole({ action: 'build' })).preview })
+    const inPreview = async () => { const ping = await pingConsole({ action: 'build' }); return ping.success ? ping.preview : null }
+    const result = await runBuild(list, { run, inPreview })
     // A build cut short must not leave the console in Preview.
-    if (!result.success && list[0] === 'Preview On') await oscClient.sendCmd('Preview Off', { action: 'build' })
+    if (!result.success && list[0] === 'Preview On' && result.sent > 0) await oscClient.sendCmd('Preview Off', { action: 'build' })
     setProgress({ sent: result.sent, total: list.length, done: true, error: result.error || (stopRef.current ? 'Stopped' : null) })
     if (result.success) updateSession({ builtAt: Date.now() })
   }

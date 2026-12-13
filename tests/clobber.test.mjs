@@ -107,15 +107,25 @@ test('clobber check against a real show dump', () => {
 
 test('the build stops after Preview On unless the console confirms Preview', async () => {
   const commands = commandsOf({ fixtureGroups: [movers, pars] })
-  for (const [answer, expected] of [[false, 1], [null, 1], [true, commands.length]]) {
+  const send = async (answers, list = commands) => {
     const sent = []
     const run = async (part) => { sent.push(...part); return { success: true, sent: part.length } }
-    const result = await runBuild(commands, { run, inPreview: async () => answer })
-    assert.equal(sent.length, expected, String(answer))
-    assert.equal(result.sent, expected)
-    assert.equal(result.success, answer === true)
+    const result = await runBuild(list, { run, inPreview: async () => answers.shift() })
+    assert.equal(result.sent, sent.length)
+    return { sent, result }
+  }
+  // Before Preview On: not in Preview. After it: in Preview.
+  for (const [after, expected] of [[false, 1], [null, 1], [true, commands.length]]) {
+    const { sent, result } = await send([false, after])
+    assert.equal(sent.length, expected, String(after))
+    assert.equal(result.success, after === true)
     assert.equal(sent[0], 'Preview On')
   }
+  // Already in Preview (or no answer) when sending: nothing goes out.
+  for (const before of [true, null]) assert.equal((await send([before, true])).sent.length, 0)
+  // Removal lists have no Preview framing and go out as they are.
+  const removal = ['Off Sequence 903', 'Delete Sequence 903 /NoConfirmation']
+  assert.deepEqual((await send([], removal)).sent, removal)
 })
 
 test('build gate: only a passed check for exactly these numbers and this console', () => {
@@ -202,6 +212,6 @@ test('the Lua plugin runs the same check and refuses on a clash', { skip: !hasLu
   const inPreview = run([], defaults, { startInPreview: true })
   assert.match(inPreview, /SENT 0/)
   assert.match(inPreview, /Preview/)
-  // Preview On did not take: only that one command went out.
-  assert.match(run([], defaults, { previewWorks: false }), /Preview did not start[\s\S]*SENT 1\b/)
+  // Preview On did not take: only Preview On and Preview Off went out.
+  assert.match(run([], defaults, { previewWorks: false }), /Preview did not start[\s\S]*SENT 2\b/)
 })

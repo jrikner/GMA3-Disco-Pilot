@@ -133,11 +133,17 @@ export function buildGate({ commands = [], check = null, host = '' }) {
 }
 
 /**
- * Send a build: Preview On, then the rest only once the console says it is in
- * Preview, so a lost or refused Preview On never lets the stores reach the live
- * programmer. `run(list, offset)` sends commands; `inPreview()` asks the console.
+ * Send a build: refuse if the operator is in Preview now (the check may be old),
+ * then Preview On, then the rest only once the console says it is in Preview, so
+ * a lost or refused Preview On never lets the stores reach the live programmer.
+ * Lists that do not start with Preview On (removal) are sent as they are.
+ * `run(list, offset)` sends commands; `inPreview()` asks the console.
  */
 export async function runBuild(commands, { run, inPreview }) {
+  if (commands[0] !== 'Preview On') return run(commands, 0)
+  if (await inPreview() !== false) {
+    return { success: false, sent: 0, error: 'The console is in Preview or did not answer, so nothing was sent. Leave Preview on the console and send again.' }
+  }
   const first = await run(commands.slice(0, 1), 0)
   if (!first.success) return first
   if (await inPreview() !== true) {

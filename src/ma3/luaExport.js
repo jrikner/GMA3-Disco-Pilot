@@ -61,6 +61,7 @@ export function generateLuaPlugin(commands = []) {
     '  end',
     `  Cmd(${luaString(commands[0])})`,
     '  if not inPreview() then',
+    "    Cmd('Preview Off')",
     "    Printf('Disco Pilot: nothing built. Preview did not start.')",
     '    return',
     '  end',
