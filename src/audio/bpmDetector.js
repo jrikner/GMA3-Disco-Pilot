@@ -417,7 +417,6 @@ function handleFrame(features, frameSamples = null) {
     zcr: zcr || 0,
     lowBandEnergy: bands.low,
     midBandEnergy: bands.mid,
-    highBandEnergy: bands.high,
     spectralFlux: flux,
     isOnset,
     onsetStrength,

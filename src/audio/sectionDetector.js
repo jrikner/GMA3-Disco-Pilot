@@ -46,7 +46,7 @@ const barMs = (bpm) => { let b = bpm > 0 ? bpm : 120; while (b < 90) b *= 2; whi
 const sortedIndex = (a, v) => { let lo = 0, hi = a.length; while (lo < hi) { const m = (lo + hi) >> 1; if (a[m] < v) lo = m + 1; else hi = m } return lo }
 
 export function createSectionDetector() {
-  let fast = 0, slow = 0, mid = 0, flux = null, hwLow = 0 // bass EMAs start at zero: a click at the start does not set the high-water mark
+  let fast = 0, slow = 0, mid = 0, flux = null, ref = 0 // bass EMAs start at zero, so a click at the start is no level
   let section = 'breakdown', heard = false, start = null, quietSince = null, since = null, awaySince = null, qMin = Infinity, presentSince = null, backSince = null, stepSince = null
   const levels = [] // [ms, flux, slow bass], the last RISE_S seconds
   const recent = [], sorted = [] // slow bass, in arrival order and sorted
@@ -63,29 +63,30 @@ export function createSectionDetector() {
     const fl = frame.spectralFlux ?? 0
     flux = flux ? flux + EMA_TREND * (fl - flux) : fl // starts at the first real value (the first frame's flux is 0)
     start ??= now
-    // reference bass: a high percentile of the slow bass over the last few minutes
+    // the reference: a high percentile of the slow bass over the last few minutes
+    // ponytail: sorted-array insert per frame, O(REF_FRAMES); a histogram if frames get faster
     if (now - start >= WARM_S * 1000) {
       sorted.splice(sortedIndex(sorted, slow), 0, slow)
       recent.push(slow)
       if (recent.length > REF_FRAMES) sorted.splice(sortedIndex(sorted, recent.shift()), 1)
     }
-    hwLow = sorted.length ? sorted[Math.floor(REF_PCT * (sorted.length - 1))] : slow
+    ref = sorted.length ? sorted[Math.floor(REF_PCT * (sorted.length - 1))] : slow
     since ??= now
     levels.push([now, flux, slow])
     while (levels.length > 1 && now - levels[1][0] >= RISE_S * 1000) levels.shift()
 
     // away, with a grace period so one loud frame does not restart the clock
-    if ((hwLow > 0 && slow < BASS_AWAY * hwLow) || thin) { awaySince ??= now; presentSince = null }
+    if ((ref > 0 && slow < BASS_AWAY * ref) || thin) { awaySince ??= now; presentSince = null }
     else { presentSince ??= now; if (now - presentSince >= AWAY_GRACE_S * 1000) awaySince = null }
     // the lowest bass of this stretch away (the EMA's first rise from zero is not a low)
     qMin = awaySince != null || quiet ? (now - start < WARM_S * 1000 ? qMin : Math.min(qMin, slow)) : Infinity
-    // back: near its high-water mark, and a step up from the stretch's low (not a slow fade-in)
-    backSince = hwLow > 0 && fast >= THIN * mid && fast > BASS_BACK * hwLow && fast > RETURN_JUMP * qMin ? (backSince ?? now) : null
+    // back: near the reference, and a step up from the stretch's low (not a slow fade-in)
+    backSince = ref > 0 && fast >= THIN * mid && fast > BASS_BACK * ref && fast > RETURN_JUMP * qMin ? (backSince ?? now) : null
 
     // a step up in the bass from a verse: the beat or the full bass coming in
     let pre = 0, n = 0
     for (const [t, , b] of levels) if (now - t >= 1000 && now - t < 4000) { pre += b; n++ }
-    stepSince = n && fast > STEP_TO * hwLow && pre / n < STEP_FROM * hwLow ? (stepSince ?? now) : null
+    stepSince = n && fast > STEP_TO * ref && pre / n < STEP_FROM * ref ? (stepSince ?? now) : null
 
     let next = section
     if (quiet) {
@@ -112,7 +113,7 @@ export function createSectionDetector() {
       section = next
     }
     const buildProgress = section === 'build' ? Math.min(1, (now - since) / (BUILD_BARS * bar)) : 0
-    const confidence = hwLow > 0 ? Math.min(1, Math.abs(slow / hwLow - (BASS_AWAY + BASS_BACK) / 2) * 4) : 0
+    const confidence = ref > 0 ? Math.min(1, Math.abs(slow / ref - (BASS_AWAY + BASS_BACK) / 2) * 4) : 0
     return { section, changed, confidence, sinceMs: now - since, buildProgress }
   }
 
