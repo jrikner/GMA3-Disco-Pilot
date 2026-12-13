@@ -53,6 +53,9 @@ test('rgb plan: 24 look cues, RGB only on RGB groups, no blank groups', () => {
   // sequences must not switch each other off, and the flash outranks the pulse
   for (let n = 901; n <= 907; n++) assert.ok(cmds.includes(`Set Sequence ${n} Property "OffWhenOverridden" "No"`), String(n))
   assert.ok(cmds.includes('Set Sequence 907 Property "Priority" "High"'))
+  // one pulse per beat: measure set after both steps exist, before the speed master link
+  assert.ok(cmds.indexOf('Attribute "Dimmer" At Measure 1') > cmds.indexOf('Step 2'))
+  assert.equal(cmds.indexOf('Attribute "Dimmer" At SpeedMaster 1'), cmds.indexOf('Attribute "Dimmer" At Measure 1') + 1)
   assert.ok(plan.warnings.some((w) => w.includes('overwrites sequences 901–907')))
   assert.ok(plan.warnings.some((w) => w.includes('Colour-wheel')))
   // every line is a single-line command with balanced quotes

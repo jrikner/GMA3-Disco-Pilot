@@ -279,6 +279,9 @@ export function buildShowPlan(session = {}) {
     cmd('Attribute "Dimmer" At 100')
     cmd('Step 2')
     cmd('Attribute "Dimmer" At 25')
+    // A phaser cycle lasts one beat per step by default; Measure 1 makes the
+    // whole bright/dim cycle one beat (measured on onPC: 0.5 → 1.0 cycles per beat).
+    cmd('Attribute "Dimmer" At Measure 1')
     cmd(`Attribute "Dimmer" At SpeedMaster ${config.beatSpeedMaster}`)
     cmd('Step 1')
     store('pulse')

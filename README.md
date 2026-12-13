@@ -25,15 +25,16 @@ Speed master 1 follows the beat; speed master 2 runs at a quarter of it for move
 2. `npm install`, then `npm run dev`.
 3. **New setup** → enter the console IP → **Connect + send test** (a line appears in the console's Command Line History / System Monitor).
 4. Enter your fixture groups (group number or name, and whether they are movers / colour / dimmer-only), colour preferences and tonight's genres.
-5. **Build the show** → check the script → **Send to console**. **First check that the 7 sequence numbers (default 901–907) are empty in your show** — the build overwrites them and the app cannot see what is there. Change *first sequence number* if they are taken.
+5. **Build the show** → check the script → **Send to console**. **First check that the 7 sequence numbers (default 901–907) are empty in your show** — the build overwrites them and the app cannot see what is there. Change *first sequence number* if they are taken. The same goes for the two **speed masters** (default 1 and 2): the app sets their BPM continuously, so pick two that nothing else in your show uses.
 6. Open the **Dashboard**, pick the audio input, and let it listen.
 
 **Do a dry run before the gig.** The build script and all runtime commands were run against grandMA3 onPC 2.5.1.1 over OSC (see *Verified on a console* below); other software versions and your own fixture types are not covered. Everything is editable in the build script, or skip building and map your own sequences in *Console → Commands*.
 
 #### Verified on a console (onPC 2.5.1.1, plain OSC)
 
-- Build script: every line accepted, sent at 80 ms per line (391 lines, 32 s), on a rig of 16 + 34 moving lights. Stored data read back from the console: 24 look cues, two-step relative pan/tilt phasers with phase spread across the fixtures, dimmer pulse, both speed-master links.
+- Build script: every line accepted, sent at 80 ms per line (392 lines, 32 s), on a rig of 16 + 34 moving lights. Stored data read back from the console: 24 look cues, two-step relative pan/tilt phasers with phase spread across the fixtures, dimmer pulse, both speed-master links.
 - `Goto Sequence S Cue N Fade T` changes the look from off and from running. The cue-first form (`Goto Cue N Sequence S Fade T`) is accepted but does nothing when `Fade` is given.
+- Dimmer pulse rate measured on the console: exactly one bright/dim cycle per beat at 90, 120 and 174 BPM (the build sets `At Measure 1`; without it MA runs one step per beat, so half as fast). Mover phasers are left at one step per movement beat: a full sweep or circle takes 8 beats of the music.
 - `On` / `Off Sequence`, `Master 3.x At BPM n`, the removal commands and the connection test message.
 - Layering: Base → pulse → drop flash each take the dimmer, the flash releases back to the pulse, and `Off` on everything leaves nothing on stage. This needs *Off when Overridden* = No on the app's sequences, which the build script now sets (some shows default it to Yes, and then the first drop ends in a blackout).
 - Not checked: light on a real rig (onPC without output hardware), colour-wheel groups in preset mode, a position preset.
