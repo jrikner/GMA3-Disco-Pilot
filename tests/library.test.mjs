@@ -7,7 +7,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import crypto from 'node:crypto'
 import {
-  BEAM_POOL, COLOUR_POOL, DIMMER_POOL, MATRICKS_POOL, MOVEMENT_POOL, effectCue, poolCue,
+  BEAM_POOL, COLOUR_POOL, DIMMER_POOL, MATRICKS_POOL, MOVEMENT_POOL, chooseSongIdentity, effectCue, moveSize, poolCue,
 } from '../src/engine/looks.js'
 import {
   buildShowPlan, colourEntryColors, colourIndex, hslToRgbPercent, nearestNamedColor, parseScriptText, scriptToText,
@@ -17,9 +17,10 @@ import { GENRES } from '../src/ma3/commands.js'
 
 const baseline = JSON.parse(fs.readFileSync(new URL('./fixtures/looks-baseline.json', import.meta.url)))
 const BANDS = ['calm', 'medium', 'wild']
+const seeded = (seed) => () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32)
 const LAYERS = { colour: COLOUR_POOL, movement: MOVEMENT_POOL, dimmer: DIMMER_POOL, beam: BEAM_POOL }
 // The layers grown so far (issues 112–116 one at a time).
-const GROWN = ['colour']
+const GROWN = ['colour', 'movement']
 
 const movers = { maGroupName: 'Movers', attributes: { pt: true, rgb: true, zoom: true } }
 const pars = { maGroupName: 'Pars', attributes: { rgb: true } }
@@ -107,4 +108,33 @@ test('layered builds pass the clobber check and have no ClearAll', () => {
 test('the full build stays under about 6,000 commands on the reference rig', () => {
   const n = commandsOf({ fixtureGroups: REFERENCE_RIG, show: { positionPreset: '2.1, 2.2, 2.3' } }).length
   assert.ok(n <= 6000, `${n} commands`)
+})
+
+test('movement: at least 12 forms, each on every MAtricks arrangement, inside the safe range', () => {
+  assert.ok(MOVEMENT_POOL.length >= 12)
+  assert.ok(MOVEMENT_POOL.length * MATRICKS_POOL.length >= 70)
+  for (const id of ['spread', 'wings2', 'wings4', 'blocks2', 'groups2', 'half']) assert.ok(MATRICKS_POOL.some((m) => m.id === id), id)
+  for (const e of MOVEMENT_POOL) {
+    assert.ok(moveSize(e) <= 1, `${e.id} stays inside SAFE_MOVE`)
+    if (moveSize(e) > 0.75) assert.deepEqual(e.energy, ['wild'], `${e.id} is wide, so wild only`)
+  }
+  // new forms set both axes in every step, so nothing tracks in from the form before
+  for (const e of MOVEMENT_POOL.slice(5)) for (const step of e.steps) assert.deepEqual(Object.keys(step).sort(), ['Pan', 'Tilt'], e.id)
+})
+
+test('movement: a genre with a small effect size gets small forms', () => {
+  const rng = seeded(4)
+  for (let i = 0; i < 30; i++) {
+    const id = chooseSongIdentity('corporate', 0.05, null, rng, { size: 0.15 })
+    assert.ok(moveSize(MOVEMENT_POOL.find((e) => e.id === id.movement)) <= 0.3, id.movement)
+  }
+})
+
+test('movement: a 4-step form is stored with all four steps and its measure on both axes', () => {
+  const cmds = commandsOf({ fixtureGroups: REFERENCE_RIG })
+  const at = cmds.indexOf(`Store Sequence 904 Cue ${effectCue(MOVEMENT_POOL, 'figure8', 'wings4')} /Overwrite`)
+  const chunk = cmds.slice(cmds.lastIndexOf('ClearActive', at), at)
+  assert.ok(chunk.includes(`MAtricks ${901 + MATRICKS_POOL.findIndex((m) => m.id === 'wings4')}`))
+  for (const line of ['Step 2', 'Step 3', 'Step 4', 'Attribute "Pan" At Measure 2', 'Attribute "Tilt" At Measure 2', 'Attribute "Tilt" At Relative 10']) assert.ok(chunk.includes(line), line)
+  assert.equal(chunk.at(-1), 'Step 1')
 })

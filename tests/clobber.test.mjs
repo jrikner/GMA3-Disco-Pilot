@@ -13,6 +13,7 @@ import { buildShowPlan, CUE_SLOTS, parseScriptText, removalCommands, scriptToTex
 import { readerSource } from '../src/ma3/reader.js'
 import { buildGate, checkTargets, isOwnName, runBuild, scriptProblems, scriptTargets, targetsKey } from '../src/ma3/clobber.js'
 import { generateLuaPlugin } from '../src/ma3/luaExport.js'
+import { MATRICKS_POOL } from '../src/engine/looks.js'
 
 const shown = JSON.parse(fs.readFileSync(new URL('./fixtures/show-dump.json', import.meta.url)))
 // The fixture predates the MAtricks read: this show has none in the block, in a pool of 1000 (onPC 2.5.1.1).
@@ -76,7 +77,7 @@ test('targets are read from the commands themselves', () => {
   const layered = scriptTargets(commandsOf({ fixtureGroups: [{ ...movers, attributes: { ...movers.attributes, zoom: true } }, pars], show: { positionPreset: '2.1' } }))
   assert.deepEqual(layered.sequences.map((s) => s.no), [901, 902, 903, 904, 905, 906, 907, 908])
   assert.deepEqual(layered.sequences.map((s) => s.label), SEQUENCE_SLOTS.map((s) => s.label))
-  assert.deepEqual(layered.matricks.map((m) => m.no), [901, 902, 903, 904, 905, 906, 907, 908])
+  assert.deepEqual(layered.matricks.map((m) => m.no), MATRICKS_POOL.map((_, i) => 901 + i))
   assert.ok(layered.matricks.every((m) => m.label.startsWith('DP MAtricks ')))
   const targets = scriptTargets(commandsOf({ fixtureGroups: [movers, pars], show: { looks: 'cues' } }))
   assert.deepEqual(targets.sequences.map((s) => s.no), [901, 902, 903, 904, 905, 906, 907])

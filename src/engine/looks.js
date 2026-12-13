@@ -76,14 +76,27 @@ export const COLOUR_POOL = [
 /**
  * Movement forms: relative pan/tilt phasers, so any position still applies.
  * `steps`: values per phaser step (relative degrees); `phase`: a fixed phase
- * offset per attribute (added to the MAtricks variant's spread).
+ * offset per attribute (added to the MAtricks variant's spread); `measure`:
+ * master beats per cycle (a 2-step form without one takes 2).
+ * New forms set Pan and Tilt in every step: a cue in the sequence tracks into
+ * the next, so an axis a form leaves out would keep the previous form's phaser.
+ * Amplitudes stay inside SAFE_MOVE; wide forms are tagged 'wild' only.
  */
+export const SAFE_MOVE = { Pan: 45, Tilt: 25 }
 export const MOVEMENT_POOL = [
   { id: 'circle', label: 'Circle', genres: ANY, energy: ['medium', 'wild'], steps: [{ Pan: -20, Tilt: -12 }, { Pan: 20, Tilt: 12 }], phase: { Tilt: 90 } },
   { id: 'pan', label: 'Pan sweep', genres: ANY, energy: ['medium', 'wild'], steps: [{ Pan: -30 }, { Pan: 30 }] },
   { id: 'tilt', label: 'Tilt sweep', genres: ANY, energy: ['calm', 'medium'], steps: [{ Tilt: -18 }, { Tilt: 18 }] },
   { id: 'ballyhoo', label: 'Ballyhoo', genres: ['techno', 'edm', 'rock', 'latin'], energy: ['wild'], steps: [{ Pan: -35, Tilt: -20 }, { Pan: 35, Tilt: 20 }], phase: { Tilt: 90 } },
   { id: 'drift', label: 'Slow drift', genres: ANY, energy: ['calm'], steps: [{ Pan: -8, Tilt: -5 }, { Pan: 8, Tilt: 5 }], phase: { Tilt: 90 } },
+  { id: 'figure8', label: 'Figure of eight', genres: ANY, energy: ['medium', 'wild'], steps: [{ Pan: -20, Tilt: -10 }, { Pan: 0, Tilt: 10 }, { Pan: 20, Tilt: -10 }, { Pan: 0, Tilt: 10 }], measure: 2 },
+  { id: 'figure8-up', label: 'Upright figure of eight', genres: ANY, energy: ['calm', 'medium'], steps: [{ Pan: -12, Tilt: -12 }, { Pan: 12, Tilt: 0 }, { Pan: -12, Tilt: 12 }, { Pan: 12, Tilt: 0 }], measure: 2 },
+  { id: 'cross', label: 'Diagonal cross', genres: ANY, energy: ['medium', 'wild'], steps: [{ Pan: -20, Tilt: -12 }, { Pan: 20, Tilt: 12 }] },
+  { id: 'nod', label: 'Tilt nod', genres: ANY, energy: ['calm', 'medium'], steps: [{ Pan: 0, Tilt: -6 }, { Pan: 0, Tilt: 6 }] },
+  { id: 'snap', label: 'Pan snap', genres: ['techno', 'edm', 'rock', 'latin', 'pop', 'eighties'], energy: ['medium', 'wild'], steps: [{ Pan: -20, Tilt: 0 }, { Pan: -20, Tilt: 0 }, { Pan: 20, Tilt: 0 }, { Pan: 20, Tilt: 0 }], measure: 2 },
+  { id: 'square', label: 'Square', genres: ['techno', 'edm', 'eighties', 'pop', 'rock'], energy: ['medium', 'wild'], steps: [{ Pan: -15, Tilt: -10 }, { Pan: 15, Tilt: -10 }, { Pan: 15, Tilt: 10 }, { Pan: -15, Tilt: 10 }], measure: 2 },
+  { id: 'swing', label: 'Pendulum swing', genres: ANY, energy: ['calm', 'medium'], steps: [{ Pan: -25, Tilt: 0 }, { Pan: 0, Tilt: 8 }, { Pan: 25, Tilt: 0 }, { Pan: 0, Tilt: 8 }], measure: 2 },
+  { id: 'sway', label: 'Slow sway', genres: ANY, energy: ['calm'], steps: [{ Pan: -12, Tilt: -3 }, { Pan: 12, Tilt: 3 }], phase: { Tilt: 90 }, measure: 4 },
 ]
 
 /**
@@ -124,6 +137,7 @@ export const MATRICKS_POOL = [
   { id: 'blocks2', label: 'Blocks 2', matricks: { XBlock: 2 }, phase: [0, 360] },
   { id: 'groups2', label: 'Groups 2', matricks: { XGroup: 2 }, phase: [0, 180] },
   { id: 'shuffle', label: 'Shuffle', matricks: { XShuffle: 7 }, phase: [0, 360] },
+  { id: 'wings4', label: 'Wings 4', matricks: { XWings: 4 }, phase: [0, 360] },
 ]
 
 /**
@@ -203,10 +217,17 @@ export function energyBand(energy) {
   return energy >= 0.67 ? 'wild' : 'medium'
 }
 
-/** One entry from the pool: genre and energy first, never `avoid` while anything else is left. */
-function pick(pool, { genre, band, avoid }, rng) {
+/** 0–1: how big a movement form is against SAFE_MOVE. */
+export function moveSize(entry) {
+  return Math.max(...entry.steps.flatMap((step) => Object.entries(step).map(([attr, v]) => Math.abs(v) / SAFE_MOVE[attr])))
+}
+const MIN_MOVE_SIZE = 0.3 // a genre with a tiny effect size still gets a few gentle forms
+
+/** One entry from the pool: genre, energy (and `fits`) first, never `avoid` while anything else is left. */
+function pick(pool, { genre, band, avoid, fits = () => true }, rng) {
   const fresh = pool.filter((e) => e.id !== avoid)
   const tiers = [
+    fresh.filter((e) => suits(e, genre) && e.energy.includes(band) && fits(e)),
     fresh.filter((e) => suits(e, genre) && e.energy.includes(band)),
     fresh.filter((e) => suits(e, genre)),
     fresh,
@@ -226,14 +247,15 @@ function pickIndex(count, avoid, rng) {
  * A new song's identity: palette, form (position index + movement) and its dimmer effect.
  * Palette, movement and position each differ from `previous` whenever the pool allows.
  * `positions` is how many position cues the console has (0 = no position layer).
+ * `size` (the genre's effectSize, 0–1) prefers movement forms no bigger than it.
  */
-export function chooseSongIdentity(genre, energy, previous = null, rng = Math.random, { positions = 0 } = {}) {
+export function chooseSongIdentity(genre, energy, previous = null, rng = Math.random, { positions = 0, size = 1 } = {}) {
   const band = energyBand(energy)
   return {
     genre,
     colour: pick(COLOUR_POOL, { genre, band, avoid: previous?.colour }, rng),
     position: pickIndex(positions, previous?.position, rng),
-    movement: pick(MOVEMENT_POOL, { genre, band, avoid: previous?.movement }, rng),
+    movement: pick(MOVEMENT_POOL, { genre, band, avoid: previous?.movement, fits: (e) => moveSize(e) <= Math.max(size, MIN_MOVE_SIZE) }, rng),
     dimmer: pick(DIMMER_POOL.filter((e) => e.id !== 'breathe' || band === 'calm'), { genre, band, avoid: previous?.dimmer }, rng),
   }
 }

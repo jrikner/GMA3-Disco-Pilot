@@ -283,7 +283,7 @@ export function createLightingEngine({
     }
     // ponytail: the genre's movement speed stands in for live energy until energy is calibrated.
     const energy = getProfile(genre).movementSpeed ?? 0.5
-    state.identity = chooseSongIdentity(genre, energy, previous, random, { positions: plan?.positions ?? 0 })
+    state.identity = chooseSongIdentity(genre, energy, previous, random, { positions: plan?.positions ?? 0, size: getProfile(genre).effectSize ?? 1 })
     state.matricks = nextMatricks(state.matricks, random, Object.values(state.shownMatricks))
     onEvent({ type: 'song', reason, identity: state.identity })
   }
