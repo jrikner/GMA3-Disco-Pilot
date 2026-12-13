@@ -1,0 +1,85 @@
+/**
+ * Scores what the live detectors said (analysis/*.json) against the labels.
+ *
+ *   node scripts/eval/score.mjs          reviewed tracks only
+ *   node scripts/eval/score.mjs --all    also tracks whose labels nobody has checked (provisional)
+ *
+ * Prints a summary and writes results/latest.json in the eval folder.
+ */
+import fs from 'node:fs'
+import path from 'node:path'
+import { DIR } from './analyze.mjs'
+
+export const SECTIONS = ['verse', 'build', 'drop', 'breakdown']
+const BPM_TOL = 1.5
+const DROP_EARLY = 0.5 // a detected drop counts if it lands from 0.5 s before
+const DROP_LATE = 1.5 //  to 1.5 s after the labelled one
+
+const sectionAt = (marks, t) => { let s = marks[0]?.section ?? 'verse'; for (const m of marks) { if (m.t <= t) s = m.section; else break } return s }
+const median = (a) => (a.length ? a.slice().sort((x, y) => x - y)[Math.floor(a.length / 2)] : null)
+
+export function scoreTrack(label, analysis) {
+  const { live, dt, duration } = analysis
+  // tempo: share of frames after 15 s that read the labelled tempo
+  const settled = live.bpm.slice(Math.round(15 / dt))
+  const liveBpm = median(settled)
+  const ratio = label.bpm ? liveBpm / label.bpm : null
+  const tempo = label.bpm ? {
+    label: label.bpm, live: liveBpm,
+    onTarget: settled.filter((b) => Math.abs(b - label.bpm) <= BPM_TOL).length / settled.length,
+    octave: [0.5, 2, 2 / 3, 1.5].some((r) => Math.abs(ratio - r) < 0.03),
+  } : null
+  // drops: one-to-one matching inside the window
+  const wanted = label.markers.filter((m) => m.section === 'drop').map((m) => m.t)
+  const free = live.drops.slice()
+  const latency = []
+  for (const w of wanted) {
+    const k = free.findIndex((d) => d >= w - DROP_EARLY && d <= w + DROP_LATE)
+    if (k >= 0) latency.push(free.splice(k, 1)[0] - w)
+  }
+  // sections: seconds of each labelled section, and how many of them the detector called the same
+  const confusion = Object.fromEntries(SECTIONS.map((a) => [a, Object.fromEntries(SECTIONS.map((b) => [b, 0]))]))
+  for (let t = 0; t < duration; t += 0.1) confusion[sectionAt(label.markers, t)][sectionAt(live.sections, t)] += 0.1
+  return { tempo, drops: { wanted: wanted.length, hit: latency.length, extra: free.length, latency }, confusion }
+}
+
+function main() {
+  const all = process.argv.includes('--all')
+  const labels = JSON.parse(fs.readFileSync(path.join(DIR, 'labels.json'), 'utf8')).tracks
+  const ids = Object.keys(labels).filter((id) => all || labels[id].reviewed).sort()
+  if (!ids.length) { console.log('No reviewed tracks yet. Review some on the label page, or pass --all for provisional numbers.'); return }
+  const rows = ids.map((id) => ({ id, ...scoreTrack(labels[id], JSON.parse(fs.readFileSync(path.join(DIR, 'analysis', `${id}.json`), 'utf8'))) }))
+  const sum = (f) => rows.reduce((s, r) => s + f(r), 0)
+  const withTempo = rows.filter((r) => r.tempo)
+  const hit = sum((r) => r.drops.hit), wanted = sum((r) => r.drops.wanted), extra = sum((r) => r.drops.extra)
+  const sections = {}
+  let right = 0, total = 0
+  for (const s of SECTIONS) {
+    const labelled = sum((r) => SECTIONS.reduce((x, d) => x + r.confusion[s][d], 0))
+    const called = sum((r) => SECTIONS.reduce((x, l) => x + r.confusion[l][s], 0))
+    const both = sum((r) => r.confusion[s][s])
+    right += both; total += labelled
+    sections[s] = { seconds: Math.round(labelled), recall: labelled ? both / labelled : null, precision: called ? both / called : null }
+  }
+  const pct = (v) => (v == null ? '  n/a' : `${(v * 100).toFixed(0).padStart(4)}%`)
+  const summary = {
+    tracks: ids.length, provisional: all && ids.some((id) => !labels[id].reviewed),
+    tempo: {
+      tracksRight: withTempo.filter((r) => Math.abs(r.tempo.live - r.tempo.label) <= BPM_TOL).length, of: withTempo.length,
+      octaveErrors: withTempo.filter((r) => r.tempo.octave).length,
+      meanOnTarget: withTempo.length ? sum((r) => r.tempo?.onTarget ?? 0) / withTempo.length : null,
+    },
+    drops: { wanted, hit, extra, recall: wanted ? hit / wanted : null, precision: hit + extra ? hit / (hit + extra) : null, medianLatency: median(rows.flatMap((r) => r.drops.latency)) },
+    sections, sectionAccuracy: total ? right / total : null,
+  }
+  console.log(`${summary.tracks} tracks${summary.provisional ? ' (PROVISIONAL: includes unreviewed labels)' : ''}`)
+  console.log(`Tempo     right on ${summary.tempo.tracksRight}/${summary.tempo.of} tracks, ${summary.tempo.octaveErrors} half/double/triplet errors, on target ${pct(summary.tempo.meanOnTarget)} of the time`)
+  console.log(`Drops     ${hit}/${wanted} found (recall ${pct(summary.drops.recall)}), ${extra} false, precision ${pct(summary.drops.precision)}, median latency ${summary.drops.medianLatency?.toFixed(2) ?? 'n/a'} s`)
+  console.log(`Sections  ${pct(summary.sectionAccuracy)} of the time correct`)
+  for (const s of SECTIONS) console.log(`  ${s.padEnd(10)} ${String(sections[s].seconds).padStart(5)} s  recall ${pct(sections[s].recall)}  precision ${pct(sections[s].precision)}`)
+  for (const r of rows) console.log(`  ${r.id}  tempo ${r.tempo ? `${r.tempo.live} vs ${r.tempo.label}` : 'n/a'}  drops ${r.drops.hit}/${r.drops.wanted} +${r.drops.extra} false`)
+  fs.mkdirSync(path.join(DIR, 'results'), { recursive: true })
+  fs.writeFileSync(path.join(DIR, 'results', 'latest.json'), JSON.stringify({ summary, rows }, null, 1))
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) main()
