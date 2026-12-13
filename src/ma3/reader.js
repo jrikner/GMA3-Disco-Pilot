@@ -151,7 +151,22 @@ local function read()
   end
   for i, p in ipairs(DataPool().PresetPools[2]:Children()) do
     if i > 400 then break end
-    push(pos, { no = p.No, name = p.Name })
+    local covered, mode = {}, ''
+    pcall(function() mode = p:Get('PresetMode', Enums.Roles.Display) end)
+    pcall(function()
+      local typeSeen = {}
+      for _, e in pairs(GetPresetData(p, false, false)) do
+        if type(e) == 'table' and e.ui_channel_index then
+          local ch = GetUIChannel(e.ui_channel_index)
+          local ti = ch and typeOf(ch.sf_index)
+          if ti and not typeSeen[ti] then
+            typeSeen[ti] = true
+            push(covered, ti)
+          end
+        end
+      end
+    end)
+    push(pos, { no = p.No, name = p.Name, m = mode, ty = covered })
   end
   local seqUsed, seq = {}, {}
   for i = seqLo, seqHi do

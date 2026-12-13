@@ -164,3 +164,23 @@ test('lua export is valid-looking MA3 Lua and XML', () => {
   assert.ok(xml.includes('<ComponentLua FileName="DiscoPilot.lua"'))
   assert.ok(xml.startsWith('<?xml'))
 })
+
+test('positions per group: each mover group cycles through its own presets; none means no position layer', () => {
+  const groups = [
+    { maGroupName: 'Spots', attributes: { pt: true, rgb: true } },
+    { maGroupName: 'Washes', attributes: { pt: true, rgb: true } },
+    { maGroupName: 'Pars', attributes: { rgb: true } },
+  ]
+  const plan = buildShowPlan({ fixtureGroups: groups, show: { groupPositions: { Spots: '2.1, 2.2, 2.3', Washes: '2.11' } } })
+  const cmds = plan.script.filter((l) => l.type === 'cmd').map((l) => l.text)
+  assert.equal(plan.positions, 3)
+  const cue = (n) => {
+    const at = cmds.indexOf(`Store Sequence 903 Cue ${n} /Overwrite`)
+    return cmds.slice(cmds.lastIndexOf('ClearActive', at) + 1, at)
+  }
+  assert.deepEqual(cue(2), ['Group "Spots"', 'At Preset 2.2', 'ClearSelection', 'Group "Washes"', 'At Preset 2.11', 'ClearSelection'])
+  assert.deepEqual(cue(3), ['Group "Spots"', 'At Preset 2.3', 'ClearSelection', 'Group "Washes"', 'At Preset 2.11', 'ClearSelection'], 'a shorter list repeats; pars never take a position')
+  const none = buildShowPlan({ fixtureGroups: groups })
+  assert.equal(none.sequences.position, null)
+  assert.ok(none.sequences.movement != null, 'movement still works without positions')
+})

@@ -100,6 +100,7 @@ export const DEFAULT_SHOW_CONFIG = {
   colorMode: 'rgb', // 'rgb' | 'presets'
   colorPresets: {}, // { red: '4.1', ... }
   positionPreset: '', // e.g. '2.1' or '2.1, 2.4, 2.7': Base takes the first, looks cycle through all
+  groupPositions: {}, // { [maGroupName]: '2.1, 2.4' }: a mover group's own presets, in place of positionPreset
   buildPhasers: true,
   // Live layout on the console (liveLayout.js)
   liveLayout: false, // keep the console layout up to date from the dashboard
@@ -258,6 +259,10 @@ export function buildShowPlan(session = {}) {
   const colorGroups = groups.filter(hasColor)
   const seqStart = Math.max(1, Math.floor(Number(config.seqStart) || DEFAULT_SHOW_CONFIG.seqStart))
   const positions = movers.length ? positionList(config.positionPreset) : []
+  // Each mover group's own position presets (the operator's, never invented), else the shared list.
+  const ownPositions = Object.keys(config.groupPositions || {}).length > 0
+  const groupPositions = (g) => positionList(config.groupPositions?.[g.maGroupName] ?? config.positionPreset)
+  const positionCount = ownPositions ? Math.max(0, ...movers.map((g) => groupPositions(g).length)) : positions.length
   const beat = Number(config.beatSpeedMaster) || 1
   const move = Number(config.moveSpeedMaster) || 2
   const warnings = []
@@ -275,7 +280,7 @@ export function buildShowPlan(session = {}) {
   } else {
     const white = { h: 0, s: 0, l: 100 }
     if (!colorGroups.some((g) => colorCommands(g, white, config))) sequences.colour = null
-    if (!positions.length) sequences.position = null
+    if (!positionCount) sequences.position = null
     if (!movers.length || !config.buildPhasers) sequences.movement = null
     if (!config.buildPhasers) { sequences.dimmer = null; sequences.strobe = null }
     if (!groups.some(hasBeam)) sequences.beam = null
@@ -319,7 +324,7 @@ export function buildShowPlan(session = {}) {
     slots,
     sequences,
     matricks,
-    positions: sequences.position == null ? 0 : positions.length,
+    positions: sequences.position == null ? 0 : positionCount,
     speedMasters: { beat, move },
     variants: LOOK_VARIANTS,
     groups: groups.map((g) => g.maGroupName),
@@ -348,13 +353,30 @@ export function buildShowPlan(session = {}) {
     cmd(`Label Master 3.${config.moveSpeedMaster} ${quote(SPEED_MASTER_LABELS.move)}`)
   }
 
+  /** Position i of every mover group's own list (a group cycles through its own presets). */
+  const positionParts = (i) => {
+    const parts = []
+    for (const g of movers) {
+      const list = groupPositions(g)
+      if (!list.length) continue
+      cmd(groupRef(g.maGroupName))
+      cmd(`At Preset ${list[i % list.length]}`)
+      cmd('ClearSelection')
+      parts.push(`${g.maGroupName} ${list[i % list.length]}`)
+    }
+    return parts
+  }
+
   // ── Base: intensity (+ position) ──────────────────────────────────────────
   comment('')
   comment(`${sequences.base} DP Base — intensity`)
   fresh()
   select(groups)
   cmd('Attribute "Dimmer" At 100')
-  if (positions.length) {
+  if (ownPositions && positionCount) {
+    cmd('ClearSelection')
+    positionParts(0)
+  } else if (positions.length) {
     cmd('ClearSelection')
     select(movers)
     cmd(`At Preset ${positions[0]}`)
@@ -435,13 +457,22 @@ export function buildShowPlan(session = {}) {
     if (sequences.position != null) {
       comment('')
       comment(`${sequences.position} DP Position — one cue per position preset`)
-      positions.forEach((preset, i) => {
-        fresh()
-        select(movers)
-        cmd(`At Preset ${preset}`)
-        store('position', i + 1)
-        labelCue('position', i + 1, `Position ${preset}`)
-      })
+      if (ownPositions) {
+        for (let i = 0; i < positionCount; i++) {
+          fresh()
+          const parts = positionParts(i)
+          store('position', i + 1)
+          labelCue('position', i + 1, `Position ${parts.join(', ')}`)
+        }
+      } else {
+        positions.forEach((preset, i) => {
+          fresh()
+          select(movers)
+          cmd(`At Preset ${preset}`)
+          store('position', i + 1)
+          labelCue('position', i + 1, `Position ${preset}`)
+        })
+      }
       label('position')
     }
   }

@@ -141,3 +141,26 @@ test('a block whose MAtricks numbers are taken is not recommended', () => {
   assert.equal(taken.seqConflict, true)
   assert.ok(taken.seqStart > 905, `suggests ${taken.seqStart}`)
 })
+
+test('positions: per group, only presets that reach the group, never aimed at the crowd or the ceiling', () => {
+  // Group A presets were stored for the spots (type 1), Group B for the washes (type 2).
+  const typed = { ...dump, pos: dump.pos.map((p) => ({ ...p, ty: /^Group A/.test(p.name) ? [1] : /^Group B/.test(p.name) ? [2] : [] })) }
+  const rec = recommend(typed)
+  const names = (no) => rec.groupPositions[no].map((p) => p.name)
+  assert.ok(names(1).length >= 2 && names(1).every((n) => n.startsWith('Group A')), names(1).join(', '))
+  assert.ok(names(2).every((n) => n.startsWith('Group B')), names(2).join(', '))
+  assert.equal(names(1)[0], 'Group A Straight Down', 'position words first')
+  for (const no of Object.keys(rec.groupPositions)) {
+    for (const n of names(no)) assert.ok(!/blind|audience|\bup\b|release|remove/i.test(n), n)
+  }
+  assert.ok(!rec.groupPositions[3], 'a group without pan and tilt gets no positions')
+  assert.ok(!rec.groupPositions[8], 'no preset holds values for the beams: nothing is offered')
+  const patch = buildPatch(rec, { groupNos: [1, 2, 8], useColors: false, usePosition: true, useNumbers: false })
+  assert.deepEqual(Object.keys(patch.show.groupPositions), ['SPOT -klar', 'WASH -klar'])
+  assert.ok(patch.show.groupPositions['SPOT -klar'].startsWith('2.1001'))
+  // the unsafe-name rule on its own, including a word at the start of a name
+  const named = recommend({ ...dump, pos: ['Down', 'Up', 'Audience Down', 'Blind', 'Release', 'Remove pos', 'Front'].map((name, i) => ({ no: i + 1, name, ty: [1] })) })
+  assert.deepEqual(named.groupPositions[1].map((p) => p.name), ['Down', 'Front'])
+  assert.deepEqual([named.position.name, ...named.position.more.map((p) => p.name)], ['Down', 'Front'])
+  assert.deepEqual(recommend(dump).groupPositions, {}, 'an older reader: no per-group lists')
+})
