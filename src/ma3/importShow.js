@@ -97,15 +97,17 @@ export function pingConsole({ timeoutMs = 2000, replyHost } = {}) {
   })
 }
 
-export function importShow({ timeoutMs = 8000, replyHost } = {}) {
+/** Read the show. `seqFrom`–`seqTo`: a block to check besides 901–1200 (the one Build will write). */
+export function importShow({ timeoutMs = 8000, replyHost, seqFrom, seqTo } = {}) {
   let assembler
+  const block = Number.isInteger(seqFrom) && seqFrom >= 1 && Number.isInteger(seqTo) && seqTo >= seqFrom ? { seqFrom, seqTo } : {}
   return ask({
     address: IMPORT_ADDRESS,
     timeoutMs,
     replyHost,
     send: (host, token) => {
       assembler = createAssembler(token)
-      return oscClient.runScript(buildReaderCommands({ host, token }), { intervalMs: 60 })
+      return oscClient.runScript(buildReaderCommands({ host, token, ...block }), { intervalMs: 60 })
     },
     onMessage: (args) => {
       const state = assembler.add(args)

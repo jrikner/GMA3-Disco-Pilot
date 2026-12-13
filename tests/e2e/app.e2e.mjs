@@ -43,7 +43,7 @@ await page.addInitScript(() => {
       // Stand in for the console: answer the "are you there" ping, record everything else.
       const ping = String(msg.args?.[0]).match(/p\('\/dp\/ping'\)\.\.p\(',ss'\)\.\.p\('(\w+)'\)/)
       // ...and the show reader, with an empty show, so the clobber check passes.
-      const read = String(msg.args?.[0]).match(/f\('[^']+',\d+,'(\w+)'\)/)
+      const read = String(msg.args?.[0]).match(/f\('[^']+',\d+,'(\w+)'/)
       const emptyShow = JSON.stringify({
         v: 1, show: 'e2e', types: [], groups: [], color: [], pos: [], seqUsed: [], seq: [],
         speed: Array.from({ length: 16 }, (_, i) => ({ no: i + 1, name: `Speed${i + 1}`, refs: 0 })),

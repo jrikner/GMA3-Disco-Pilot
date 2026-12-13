@@ -22,7 +22,8 @@ export const PING_ADDRESS = '/dp/ping'
 const SOURCE_PIECE = 900
 
 const READER_LUA = String.raw`
-local host, port, token = ...
+local host, port, token, seqFrom, seqTo = ...
+local seqLo, seqHi = math.min(901, seqFrom or 901), math.max(1200, seqTo or 1200)
 local socket = require('socket')
 local udp = socket.udp()
 local NUL, BS, QT = string.char(0), string.char(92), string.char(34)
@@ -153,7 +154,7 @@ local function read()
     push(pos, { no = p.No, name = p.Name })
   end
   local seqUsed, seq = {}, {}
-  for i = 901, 1200 do
+  for i = seqLo, seqHi do
     local s = DataPool().Sequences[i]
     if s then
       push(seqUsed, i)
@@ -169,7 +170,7 @@ local function read()
   end
   local show = ''
   pcall(function() show = Root().ManetSocket.Showfile end)
-  return { v = 1, show = show, version = Version(), types = types, groups = groups, color = color, pos = pos, seqUsed = seqUsed, seq = seq, speed = speed }
+  return { v = 1, show = show, version = Version(), types = types, groups = groups, color = color, pos = pos, seqUsed = seqUsed, seq = seq, seqRange = { seqLo, seqHi }, speed = speed }
 end
 local ok, result = pcall(read)
 if not ok then
@@ -192,17 +193,19 @@ export function readerSource() {
  * Command-line commands that carry the reader to the console and run it.
  * `host`/`port` are where the console should send the answer (this computer).
  */
-export function buildReaderCommands({ host, port = IMPORT_PORT, token }) {
+export function buildReaderCommands({ host, port = IMPORT_PORT, token, seqFrom = 901, seqTo = 1200 }) {
   if (!/^[\w.:-]+$/.test(String(host)) || !/^\w+$/.test(String(token))) {
     throw new Error('Reply address and token must be plain text.')
   }
+  // The reader always covers 901–1200, plus the exact block Build will write.
+  if (![seqFrom, seqTo].every((n) => Number.isInteger(n) && n >= 1)) throw new Error('Sequence numbers must be whole numbers.')
   const source = readerSource()
   const commands = ['Lua "DP_SRC={}"']
   for (let i = 0; i < source.length; i += SOURCE_PIECE) {
     commands.push(`Lua "DP_SRC[rawlen(DP_SRC)+1]=[==[${source.slice(i, i + SOURCE_PIECE)}]==]"`)
   }
   commands.push(
-    `Lua "local s=table.concat(DP_SRC) DP_SRC=nil local f=assert(load(s)) f('${host}',${Number(port)},'${token}')"`,
+    `Lua "local s=table.concat(DP_SRC) DP_SRC=nil local f=assert(load(s)) f('${host}',${Number(port)},'${token}',${seqFrom},${seqTo})"`,
   )
   return commands
 }

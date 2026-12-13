@@ -5,6 +5,7 @@
  */
 
 import { DEFAULT_SHOW_CONFIG, NAMED_COLORS, SEQUENCE_SLOTS, hslToRgbPercent } from './showPlan.js'
+import { DEFAULT_CHECKED_RANGE } from './clobber.js'
 
 // Groups that are a slice of another group make poor default picks.
 const SUBSET_NAME = /\b(odd|even|left|right|inner|outer|every|half|sl|sr|mirror)\b|\d\s*\/\s*\d/i
@@ -151,11 +152,13 @@ function recommendPosition(dump) {
 function recommendNumbers(dump, show) {
   const used = new Set(dump.seqUsed || [])
   const size = SEQUENCE_SLOTS.length
-  const free = (start) => Array.from({ length: size }, (_, i) => start + i).every((n) => !used.has(n))
-  // Past the block the reader checked (901–1200) nothing is known, so stay inside it.
+  // Past the block the reader checked nothing is known, so a start there is not free.
+  const [first, last] = dump.seqRange || DEFAULT_CHECKED_RANGE
+  const checked = (start) => start >= first && start + size - 1 <= last
+  const free = (start) => checked(start) && Array.from({ length: size }, (_, i) => start + i).every((n) => !used.has(n))
   let seqStart = null
   for (const start of [show.seqStart, ...Array.from({ length: 300 - size }, (_, i) => 901 + i)]) {
-    if (start >= 901 && start + size - 1 <= 1200 && free(start)) { seqStart = start; break }
+    if (free(start)) { seqStart = start; break }
   }
 
   const speedFree = (dump.speed || []).filter((m) => m.refs === 0 && /^speed\s*\d+$/i.test(m.name)).map((m) => m.no)
@@ -170,7 +173,7 @@ function recommendNumbers(dump, show) {
   }
   return {
     seqStart,
-    seqConflict: !free(show.seqStart),
+    seqConflict: !checked(show.seqStart) ? 'not-checked' : !free(show.seqStart),
     beatSpeedMaster,
     moveSpeedMaster,
     beatConflict: keep(show.beatSpeedMaster) ? null : describe(show.beatSpeedMaster),

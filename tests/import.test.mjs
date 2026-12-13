@@ -15,7 +15,7 @@ test('reader survives the MA3 command line', () => {
     assert.ok(command.length <= 1500, 'onPC drops long commands')
     assert.match(command, /^Lua "[^"]*"$/)
   }
-  assert.match(commands.at(-1), /f\('192\.168\.1\.20',9124,'abc'\)/)
+  assert.match(commands.at(-1), /f\('192\.168\.1\.20',9124,'abc',901,1200\)/)
   assert.throws(() => buildReaderCommands({ host: `x') os.exit() ('`, token: 'abc' }))
   // Read-only: no command keyword that changes the show.
   assert.doesNotMatch(readerSource(), /\bCmd|Store|Delete|Assign|SelFix|\.Set\b|:Set\(/)
@@ -113,4 +113,17 @@ test('apply builds session rows only for what was ticked', () => {
   const untouched = buildPatch(rec, { groupNos: [], useColors: false, usePosition: false, useNumbers: false })
   assert.equal(untouched.show.colorMode, 'rgb')
   assert.equal(untouched.show.seqStart, 901)
+})
+
+test('a sequence start outside the checked block is "not checked", never free', () => {
+  const far = recommend(dump, { seqStart: 1301 }).numbers
+  assert.equal(far.seqConflict, 'not-checked')
+  assert.ok(far.seqStart >= 901 && far.seqStart + 6 <= 1200, 'suggests a block that was checked')
+  // The reader can be told to look at the exact block as well.
+  const reader = buildReaderCommands({ host: '192.168.1.20', token: 'abc', seqFrom: 1301, seqTo: 1307 })
+  assert.match(reader.at(-1), /f\('192\.168\.1\.20',9124,'abc',1301,1307\)/)
+  assert.throws(() => buildReaderCommands({ host: '1.2.3.4', token: 'abc', seqFrom: '1); os.exit(' }))
+  const checked = { ...dump, seqRange: [901, 1307] }
+  assert.equal(recommend(checked, { seqStart: 1301 }).numbers.seqConflict, false)
+  assert.equal(recommend({ ...checked, seqUsed: [...dump.seqUsed, 1303] }, { seqStart: 1301 }).numbers.seqConflict, true)
 })

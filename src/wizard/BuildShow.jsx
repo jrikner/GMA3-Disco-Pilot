@@ -47,10 +47,11 @@ export default function BuildShow() {
   const checkConsole = async () => {
     setChecking(true)
     setCheckError('')
-    const result = await importShow()
+    const targets = scriptTargets(commands)
+    const numbers = targets.sequences.map((t) => t.no)
+    const result = await importShow(numbers.length ? { seqFrom: Math.min(...numbers), seqTo: Math.max(...numbers) } : {})
     setChecking(false)
     if (!result.success) { setCheckError(result.error); return }
-    const targets = scriptTargets(commands)
     lastCheck = { host: consoleId, key: targetsKey(targets), result: checkTargets(result.dump, targets), dump: result.dump }
     setCheckState(lastCheck)
   }
