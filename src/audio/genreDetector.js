@@ -10,6 +10,10 @@ const MODEL_FRAME_SIZE = 512
 const MODEL_HOP_SIZE = 256
 const MAEST_PATCH_FRAMES = 1876
 const MAEST_BANDS = 96
+// MAEST was trained on mel bands standardised as (x - mean) / (2 * std) with these
+// dataset statistics; the graph does not include the step, so it is done here.
+const MAEST_INPUT_MEAN = 2.06755686098554
+const MAEST_INPUT_STD = 1.268292820667291
 const ANALYSIS_CHUNK_SIZE = 4096
 const PATCH_COOPERATIVE_YIELD_MS = 12
 const HYSTERESIS_WINDOWS = 2
@@ -647,7 +651,7 @@ async function extractMaestPatch(samples) {
 async function predictMaest(samples) {
   const resampled = await resampleAudio(samples, currentSampleRate, MODEL_SAMPLE_RATE)
   const normalized = normalizeMonoSamples(resampled.slice(-MODEL_WINDOW_SAMPLES))
-  const flattenedPatch = await extractMaestPatch(normalized)
+  const flattenedPatch = (await extractMaestPatch(normalized)).map((v) => (v - MAEST_INPUT_MEAN) / (2 * MAEST_INPUT_STD))
 
   // Give the UI a chance to paint before model execution.
   await yieldToMainThread()
