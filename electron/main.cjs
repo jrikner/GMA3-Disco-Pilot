@@ -4,6 +4,7 @@ const { Client, Server } = require('node-osc')
 const http = require('http')
 const https = require('https')
 const fs = require('fs')
+const os = require('os')
 const { execFile } = require('child_process')
 
 const isDev = process.env.NODE_ENV === 'development' || !app.isPackaged
@@ -11,8 +12,6 @@ const isDev = process.env.NODE_ENV === 'development' || !app.isPackaged
 let mainWindow
 let oscClient = null
 let oscServer = null
-let httpServer = null
-let wsServer = null
 let microphonePermissionState = {
   granted: process.platform !== 'darwin',
   error: null,
@@ -233,7 +232,7 @@ function probeOscHost(host) {
 
       resolve({
         reachable: false,
-        warning: 'OSC socket opened, but the configured host did not respond to a reachability check.',
+        warning: 'No ping reply from that address. Check the IP and that both machines are on the same network.',
       })
     })
   })
@@ -246,9 +245,9 @@ function createWindow() {
     minWidth: 1024,
     minHeight: 700,
     titleBarStyle: 'hiddenInset',
-    backgroundColor: '#0a0a0f',
+    backgroundColor: '#1c1c1e',
     webPreferences: {
-      preload: path.join(__dirname, 'preload.js'),
+      preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
       nodeIntegration: false,
     },
@@ -260,7 +259,7 @@ function createWindow() {
 
   if (isDev) {
     mainWindow.loadURL('http://localhost:5173')
-    mainWindow.webContents.openDevTools()
+    if (process.env.DISCO_DEVTOOLS) mainWindow.webContents.openDevTools()
   } else {
     mainWindow.loadFile(path.join(__dirname, '../dist/index.html'))
   }
@@ -268,35 +267,56 @@ function createWindow() {
 
 // ── OSC Client ──────────────────────────────────────────────────────────────
 
-ipcMain.handle('osc:connect', async (_, { host, port }) => {
+function localAddresses() {
+  const out = []
+  for (const list of Object.values(os.networkInterfaces())) {
+    for (const item of list || []) {
+      if (item.family === 'IPv4' && !item.internal) out.push(item.address)
+    }
+  }
+  return out
+}
+
+ipcMain.handle('osc:connect', async (_, { host, port } = {}) => {
   try {
+    const target = String(host || '').trim()
+    const targetPort = Number(port)
+    if (!target) return { success: false, error: 'Enter the console IP address.' }
+    if (!Number.isInteger(targetPort) || targetPort < 1 || targetPort > 65535) {
+      return { success: false, error: 'Port must be 1–65535.' }
+    }
     if (oscClient) {
       oscClient.close()
       oscClient = null
     }
-    oscClient = new Client(host, port)
+    oscClient = new Client(target, targetPort)
 
-    const probe = await probeOscHost(host)
+    const probe = await probeOscHost(target)
     return {
       success: true,
-      socketReady: true,
-      verified: probe.reachable === true,
+      reachable: probe.reachable,
       warning: probe.warning || null,
-      error: probe.reachable === false ? probe.warning : null,
+      localAddresses: localAddresses(),
     }
-  } catch (err) {
-    return { success: false, socketReady: false, verified: false, error: err.message }
-  }
-})
-
-ipcMain.handle('osc:send', (_, { address, args }) => {
-  if (!oscClient) return { success: false, error: 'Not connected' }
-  try {
-    oscClient.send(address, ...args)
-    return { success: true }
   } catch (err) {
     return { success: false, error: err.message }
   }
+})
+
+ipcMain.handle('osc:send', (_, { address, args = [] } = {}) => {
+  if (!oscClient) return { success: false, error: 'Not connected' }
+  if (typeof address !== 'string' || !address.startsWith('/')) {
+    return { success: false, error: 'Invalid OSC address' }
+  }
+  return new Promise((resolve) => {
+    try {
+      oscClient.send(address, ...args, (err) => {
+        resolve(err ? { success: false, error: err.message } : { success: true })
+      })
+    } catch (err) {
+      resolve({ success: false, error: err.message })
+    }
+  })
 })
 
 ipcMain.handle('osc:disconnect', () => {
@@ -329,110 +349,6 @@ ipcMain.handle('osc:startReceive', (_, { port }) => {
   }
 })
 
-// ── iPad HTTP Server ─────────────────────────────────────────────────────────
-// Serves the built React app to iPads on the same network
-
-ipcMain.handle('http:start', (_, { port }) => {
-  try {
-    if (httpServer) {
-      httpServer.close()
-      httpServer = null
-    }
-    const distPath = isDev
-      ? path.join(__dirname, '../dist')
-      : path.join(__dirname, '../dist')
-
-    httpServer = http.createServer((req, res) => {
-      const safePath = req.url === '/' ? '/index.html' : req.url
-      const filePath = path.join(distPath, safePath)
-      fs.readFile(filePath, (err, data) => {
-        if (err) {
-          res.writeHead(404)
-          res.end('Not found')
-          return
-        }
-        const ext = path.extname(filePath)
-        const mimeTypes = {
-          '.html': 'text/html',
-          '.js': 'application/javascript',
-          '.css': 'text/css',
-          '.json': 'application/json',
-          '.wasm': 'application/wasm',
-        }
-        res.writeHead(200, { 'Content-Type': mimeTypes[ext] || 'application/octet-stream' })
-        res.end(data)
-      })
-    })
-    httpServer.listen(port)
-    return { success: true }
-  } catch (err) {
-    return { success: false, error: err.message }
-  }
-})
-
-// ── WebSocket Bridge (for iPad control) ──────────────────────────────────────
-// iPad connects to this WebSocket server and sends JSON control commands.
-// Electron forwards them to the renderer, which executes the actions.
-
-ipcMain.handle('ws:start', (_, { port }) => {
-  try {
-    if (wsServer) {
-      wsServer.close()
-      wsServer = null
-    }
-    // Use ws package if available, otherwise skip gracefully
-    let WebSocketServer
-    try {
-      WebSocketServer = require('ws').Server
-    } catch {
-      return { success: false, error: 'ws package not installed. Run: npm install ws' }
-    }
-
-    wsServer = new WebSocketServer({ port })
-    wsServer.on('connection', (socket, req) => {
-      console.log('[WS] iPad connected from', req.socket.remoteAddress)
-      socket.on('message', (data) => {
-        try {
-          const msg = JSON.parse(data.toString())
-          if (mainWindow && !mainWindow.isDestroyed()) {
-            mainWindow.webContents.send('ws:control', msg)
-          }
-        } catch (e) {
-          console.warn('[WS] Invalid message:', e.message)
-        }
-      })
-      // Send current state snapshot on connect
-      if (mainWindow && !mainWindow.isDestroyed()) {
-        mainWindow.webContents.send('ws:ipadConnected', { remoteAddress: req.socket.remoteAddress })
-      }
-    })
-    wsServer.on('error', (err) => {
-      console.error('[WS] Server error:', err.message)
-    })
-    return { success: true, port }
-  } catch (err) {
-    return { success: false, error: err.message }
-  }
-})
-
-ipcMain.handle('ws:stop', () => {
-  if (wsServer) {
-    wsServer.close()
-    wsServer = null
-  }
-  return { success: true }
-})
-
-// Send a state update broadcast to all connected iPad clients
-ipcMain.handle('ws:broadcast', (_, payload) => {
-  if (!wsServer) return { success: false }
-  const msg = JSON.stringify(payload)
-  wsServer.clients.forEach(client => {
-    if (client.readyState === 1) client.send(msg)
-  })
-  return { success: true }
-})
-
 // ── File Save (LUA plugin download) ─────────────────────────────────────────
 
 ipcMain.handle('file:save', async (_, { defaultName, content, fileType }) => {
@@ -441,7 +357,9 @@ ipcMain.handle('file:save', async (_, { defaultName, content, fileType }) => {
     ? [{ name: 'CSV', extensions: ['csv'] }]
     : fileType === 'xml'
       ? [{ name: 'XML File', extensions: ['xml'] }]
-      : [{ name: 'LUA Script', extensions: ['lua'] }]
+      : fileType === 'txt'
+        ? [{ name: 'Text', extensions: ['txt'] }]
+        : [{ name: 'LUA Script', extensions: ['lua'] }]
   const result = await dialog.showSaveDialog(mainWindow, {
     defaultPath: defaultName,
     filters,
@@ -455,15 +373,20 @@ ipcMain.handle('file:save', async (_, { defaultName, content, fileType }) => {
 
 const profilesDir = path.join(app.getPath('userData'), 'profiles')
 
+function profilePath(name) {
+  const safe = String(name || '').replace(/[^\w .-]/g, '_').slice(0, 80) || 'session'
+  return path.join(profilesDir, `${safe}.json`)
+}
+
 ipcMain.handle('profile:save', (_, { name, data }) => {
   if (!fs.existsSync(profilesDir)) fs.mkdirSync(profilesDir, { recursive: true })
-  const filePath = path.join(profilesDir, `${name}.json`)
+  const filePath = profilePath(name)
   fs.writeFileSync(filePath, JSON.stringify(data, null, 2), 'utf8')
   return { success: true }
 })
 
 ipcMain.handle('profile:load', (_, { name }) => {
-  const filePath = path.join(profilesDir, `${name}.json`)
+  const filePath = profilePath(name)
   if (!fs.existsSync(filePath)) return { success: false, error: 'Not found' }
   const data = JSON.parse(fs.readFileSync(filePath, 'utf8'))
   return { success: true, data }
@@ -491,15 +414,15 @@ ipcMain.handle('net:fetchJson', async (_, { url, timeoutMs = 10000 } = {}) => {
 app.whenReady().then(async () => {
   registerContentSecurityPolicy()
   registerPermissionHandlers()
-  await requestMicrophoneAccess()
+  // Window first, so the macOS microphone prompt appears over the app, not over nothing.
   createWindow()
+  await requestMicrophoneAccess()
+  sendMicrophonePermissionState()
 })
 
 app.on('window-all-closed', () => {
   if (oscClient) oscClient.close()
   if (oscServer) oscServer.close()
-  if (httpServer) httpServer.close()
-  if (wsServer) wsServer.close()
   if (process.platform !== 'darwin') app.quit()
 })
 

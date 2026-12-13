@@ -1,0 +1,218 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react'
+import useStore from '../store/appState.js'
+import * as oscClient from '../osc/client.js'
+import {
+  buildShowPlan, NAMED_COLORS, SEQUENCE_SLOTS, parseScriptText, removalCommands, scriptToText,
+} from '../ma3/showPlan.js'
+import { generateLuaPlugin, generatePluginXml } from '../ma3/luaExport.js'
+import styles from './Wizard.module.css'
+
+export default function BuildShow() {
+  const { session, updateShow, updateSession, osc } = useStore()
+  const show = session.show
+  const plan = useMemo(() => buildShowPlan(session), [session])
+  const generated = useMemo(() => scriptToText(plan.script), [plan])
+  const [text, setText] = useState(generated)
+  const [edited, setEdited] = useState(false)
+  const [progress, setProgress] = useState(null) // { sent, total, done, error }
+  const stopRef = useRef(false)
+
+  useEffect(() => {
+    if (!edited) setText(generated)
+  }, [generated, edited])
+
+  const commands = parseScriptText(text)
+  const last = plan.sequences.looks + SEQUENCE_SLOTS.length - 1
+  const running = progress && !progress.done
+
+  const push = async (list) => {
+    stopRef.current = false
+    setProgress({ sent: 0, total: list.length, done: false })
+    const result = await oscClient.runScript(list, {
+      onProgress: (sent, total) => setProgress({ sent, total, done: false }),
+      shouldStop: () => stopRef.current,
+    })
+    setProgress({ sent: result.sent, total: list.length, done: true, error: result.error || (stopRef.current ? 'Stopped' : null) })
+    if (result.success) updateSession({ builtAt: Date.now() })
+  }
+
+  const saveFile = async (defaultName, content, fileType) => {
+    const result = await window.electronAPI?.fileSave({ defaultName, content, fileType })
+    if (result) return
+    const url = URL.createObjectURL(new Blob([content], { type: 'text/plain' }))
+    const a = document.createElement('a')
+    a.href = url
+    a.download = defaultName
+    a.click()
+    URL.revokeObjectURL(url)
+  }
+
+  const exportPlugin = async () => {
+    await saveFile('DiscoPilot.lua', generateLuaPlugin(commands), 'lua')
+    await saveFile('DiscoPilot.xml', generatePluginXml({ luaFileName: 'DiscoPilot.lua' }), 'xml')
+  }
+
+  const field = { flex: 1, minWidth: 140 }
+
+  const pct = progress ? Math.round((progress.sent / Math.max(progress.total, 1)) * 100) : 0
+
+  return (
+    <div>
+      <h2 className={styles.stepTitle}>Build the show</h2>
+      <p className={styles.stepDesc}>
+        Disco Pilot stores its looks on your console in sequences {plan.sequences.looks}–{last}.
+        It does not touch your executors, pages or other sequences.
+      </p>
+
+      <div className={styles.card}>
+        <div className={styles.label}>How should colours be set?</div>
+        <div style={{ display: 'grid', gap: 6 }}>
+          <label className={styles.checkboxLabel}>
+            <input type="radio" checked={show.colorMode === 'rgb'} onChange={() => updateShow({ colorMode: 'rgb' })} />
+            Mix RGB directly (LED fixtures)
+          </label>
+          <label className={styles.checkboxLabel}>
+            <input type="radio" checked={show.colorMode === 'presets'} onChange={() => updateShow({ colorMode: 'presets' })} />
+            Use my colour presets (any fixture, including colour wheels)
+          </label>
+        </div>
+        {show.colorMode === 'presets' && (
+          <>
+            <p className={styles.hint} style={{ margin: '12px 0 8px' }}>
+              Enter the preset for each colour you have (pool.number, for example 4.3). Leave the rest
+              empty: the nearest colour you filled in is used.
+            </p>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))', gap: 8 }}>
+              {NAMED_COLORS.map((color) => (
+                <label key={color.key} style={{ fontSize: 12, display: 'grid', gap: 4 }}>
+                  <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <span className={styles.swatch} style={{ background: `hsl(${color.h} ${color.s}% ${color.l}%)` }} />
+                    {color.label}
+                  </span>
+                  <input
+                    className={styles.input}
+                    placeholder="4.x"
+                    value={show.colorPresets?.[color.key] ?? ''}
+                    onChange={(e) => updateShow({ colorPresets: { ...show.colorPresets, [color.key]: e.target.value } })}
+                  />
+                </label>
+              ))}
+            </div>
+          </>
+        )}
+        <label className={styles.checkboxLabel} style={{ marginTop: 14 }}>
+          <input type="checkbox" checked={show.buildPhasers} onChange={(e) => updateShow({ buildPhasers: e.target.checked })} />
+          Add movement and a dimmer pulse that follow the beat
+        </label>
+      </div>
+
+      <details className={styles.advanced}>
+        <summary>Advanced: sequence numbers, speed masters, build script</summary>
+        <div className={styles.card}>
+          <div className={styles.row} style={{ flexWrap: 'wrap' }}>
+            <div style={field}>
+              <div className={styles.label}>First sequence</div>
+              <input
+                type="number" min={1} className={styles.input} value={show.seqStart}
+                onChange={(e) => updateShow({ seqStart: Number(e.target.value) })}
+              />
+            </div>
+            <div style={field}>
+              <div className={styles.label}>Speed master: beat</div>
+              <input
+                type="number" min={1} max={16} className={styles.input} value={show.beatSpeedMaster}
+                onChange={(e) => updateShow({ beatSpeedMaster: Number(e.target.value) })}
+              />
+            </div>
+            <div style={field}>
+              <div className={styles.label}>Speed master: movement</div>
+              <input
+                type="number" min={1} max={16} className={styles.input} value={show.moveSpeedMaster}
+                onChange={(e) => updateShow({ moveSpeedMaster: Number(e.target.value) })}
+              />
+            </div>
+            <div style={field}>
+              <div className={styles.label}>Position preset for movers</div>
+              <input
+                className={styles.input} placeholder="e.g. 2.1" value={show.positionPreset}
+                onChange={(e) => updateShow({ positionPreset: e.target.value })}
+              />
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12, margin: '14px 0 6px' }}>
+            <span className={styles.label} style={{ margin: 0 }}>Build script: {commands.length} commands</span>
+            <div style={{ flex: 1 }} />
+            {edited && (
+              <button className={styles.addBtn} onClick={() => { setEdited(false); setText(generated) }}>
+                Discard My Edits
+              </button>
+            )}
+          </div>
+          <textarea
+            className={styles.script}
+            value={text}
+            onChange={(e) => { setText(e.target.value); setEdited(true) }}
+            spellCheck={false}
+            aria-label="Build script"
+          />
+
+          <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
+            <button className={styles.btnSecondary} disabled={!commands.length} onClick={exportPlugin}>
+              Export as Lua Plugin…
+            </button>
+            <button
+              className={`${styles.btnSecondary} ${styles.btnDestructive}`}
+              disabled={running || !oscClient.isReady()}
+              onClick={() => {
+                if (window.confirm(`Delete sequences ${plan.sequences.looks}–${last} on the console?`)) push(removalCommands(plan))
+              }}
+            >
+              Remove from Console…
+            </button>
+          </div>
+          <p className={styles.hint}>
+            Already have your own looks? Skip sending: in the dashboard, open <strong>Console → Commands</strong>
+            {' '}and enter the command for each genre and effect.
+          </p>
+        </div>
+      </details>
+
+      {plan.warnings.length > 0 && (
+        <div className={`${styles.notice} ${styles.warn}`} style={{ marginBottom: 12 }}>
+          {plan.warnings.map((warning) => <p key={warning}>{warning}</p>)}
+        </div>
+      )}
+
+      <div className={styles.card}>
+        <p style={{ marginBottom: 12 }}>
+          Sending <strong>uses the programmer and lights the rig</strong> while each cue is stored.
+          Do it during setup, not during the show.
+        </p>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+          <button
+            className={`${styles.btnPrimary} ${styles.btnLarge}`}
+            disabled={running || !commands.length || !oscClient.isReady()}
+            onClick={() => push(commands)}
+          >
+            {running ? `Sending ${progress.sent} of ${progress.total}…` : `Send to Console (${osc.host})`}
+          </button>
+          {running && (
+            <button className={styles.btnSecondary} onClick={() => { stopRef.current = true }}>Stop</button>
+          )}
+          {!oscClient.isReady() && (
+            <span style={{ color: 'var(--orange)' }}>Connect to the console in step 1 first.</span>
+          )}
+        </div>
+        {running && <div className={styles.progress}><div style={{ width: `${pct}%` }} /></div>}
+        {progress?.done && (
+          <div className={`${styles.notice} ${progress.error ? styles.bad : styles.ok}`} style={{ marginTop: 12 }} role="status">
+            {progress.error
+              ? `Stopped after ${progress.sent} of ${progress.total}: ${progress.error}`
+              : `Sent ${progress.sent} commands. Check the console's Command Line History for red lines, then open the dashboard.`}
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}

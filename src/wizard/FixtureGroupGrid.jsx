@@ -1,6 +1,7 @@
 import React, { useState } from 'react'
 import useStore from '../store/appState.js'
 import styles from './Wizard.module.css'
+import ImportFromConsole from './ImportFromConsole.jsx'
 import {
   getDefaultCapabilities,
   getFixtureProfile,
@@ -34,13 +35,13 @@ const FIXTURE_TYPE_DEFAULTS = {
 }
 
 const ATTRIBUTES = [
-  { key: 'pt',         label: 'Pan / Tilt' },
+  { key: 'pt',         label: 'Pan / tilt' },
   { key: 'rgb',        label: 'RGB' },
-  { key: 'colorWheel', label: 'Color Wheel' },
-  { key: 'strobe',     label: 'Strobe Channel' },
+  { key: 'colorWheel', label: 'Colour wheel' },
+  { key: 'strobe',     label: 'Strobe' },
   { key: 'dimmer',     label: 'Dimmer' },
-  { key: 'zoom',       label: 'Zoom / Iris' },
-  { key: 'gobo',       label: 'Gobo Wheel' },
+  { key: 'zoom',       label: 'Zoom / iris' },
+  { key: 'gobo',       label: 'Gobos' },
 ]
 
 const getDefaultAttributes = (fixtureType) => ({
@@ -179,16 +180,14 @@ export default function FixtureGroupGrid() {
 
   return (
     <div>
-      <h2 className={styles.stepTitle}>Fixture Groups</h2>
+      <h2 className={styles.stepTitle}>Your lights</h2>
       <p className={styles.stepDesc}>
-        Add a row for each fixture group in your GrandMA3 show.
-        Enter the group name exactly as it appears in MA3, choose the fixture type,
-        and check which attributes the fixtures in that group have.
+        Add each fixture group Disco Pilot should control. Use the group's name or number
+        exactly as it appears in grandMA3.
       </p>
 
-      {/* Session name — ask first so the profile can be saved at the end */}
-      <div className={styles.card} style={{ marginBottom: 24 }}>
-        <div className={styles.label}>Session Name</div>
+      <div className={styles.card}>
+        <div className={styles.label}>Show name</div>
         <input
           className={styles.input}
           placeholder="e.g. Friday Club Night"
@@ -196,26 +195,26 @@ export default function FixtureGroupGrid() {
           onChange={e => updateSession({ name: e.target.value })}
           style={{ maxWidth: 380 }}
         />
-        <p style={{ fontSize: 12, color: '#555', marginTop: 8 }}>
-          Used when saving this profile — you can reuse it next time to skip the wizard.
-        </p>
+        <p className={styles.hint}>Used when you save this setup to reuse it another night.</p>
       </div>
+
+      <ImportFromConsole />
 
       {groups.map((group, idx) => {
         const rowState = profileUiState[group.id] || {}
 
         return (
           <div key={group.id} className={styles.card}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
-              <span style={{ fontWeight: 600, color: '#a5b4fc' }}>Group {idx + 1}</span>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+              <span style={{ fontWeight: 600 }}>Group {idx + 1}</span>
               {groups.length > 1 && (
-                <button className={styles.deleteBtn} onClick={() => removeGroup(group.id)}>✕</button>
+                <button className={styles.deleteBtn} aria-label={`Remove group ${idx + 1}`} onClick={() => removeGroup(group.id)}>✕</button>
               )}
             </div>
 
             <div className={styles.row}>
-              <div style={{ flex: 2 }}>
-                <div className={styles.label}>MA3 Group Name / Number</div>
+              <div style={{ flex: 1 }}>
+                <div className={styles.label}>grandMA3 group name or number</div>
                 <input
                   className={styles.input}
                   placeholder="e.g. Moving Heads or Group 3"
@@ -223,42 +222,55 @@ export default function FixtureGroupGrid() {
                   onChange={e => update(group.id, 'maGroupName', e.target.value)}
                 />
               </div>
-              <div style={{ flex: 2 }}>
-                <div className={styles.label}>Fixture Type</div>
+              <div style={{ flex: 1 }}>
+                <div className={styles.label}>Fixture type</div>
                 <select
                   className={styles.input}
                   value={group.fixtureType}
                   onChange={e => updateFixtureType(group.id, e.target.value)}
-                  style={{ cursor: 'pointer' }}
                 >
                   {FIXTURE_TYPES.map(t => <option key={t}>{t}</option>)}
                 </select>
               </div>
             </div>
 
-            <div style={{ marginTop: 16 }}>
-              <div className={styles.label}>Select fixture profile (optional)</div>
+            <div className={styles.label} style={{ marginTop: 14 }}>These fixtures have</div>
+            <div className={styles.checkboxRow}>
+              {ATTRIBUTES.map(attr => (
+                <label key={attr.key} className={styles.checkboxLabel}>
+                  <input
+                    type="checkbox"
+                    checked={!!group.attributes[attr.key]}
+                    onChange={e => updateAttr(group.id, attr.key, e.target.checked)}
+                  />
+                  {attr.label}
+                </label>
+              ))}
+            </div>
+
+            <details className={styles.advanced} style={{ margin: '10px 0 0' }}>
+              <summary>Look up the fixture online (optional)</summary>
               <div className={styles.row}>
-                <div style={{ flex: 3 }}>
+                <div style={{ flex: 1 }}>
                   <input
                     className={styles.input}
-                    placeholder="Search manufacturer / model / mode"
+                    aria-label="Search fixture profiles"
+                    placeholder="Manufacturer or model"
                     value={rowState.query || ''}
                     onChange={(e) => updateProfileState(group.id, { query: e.target.value })}
                   />
                 </div>
-                <div>
-                  <button className={styles.addBtn} style={{ marginTop: 0 }} onClick={() => searchProfiles(group)}>
-                    {rowState.loading ? 'Searching…' : 'Search Profiles'}
-                  </button>
-                </div>
+                <button className={styles.btnSecondary} onClick={() => searchProfiles(group)}>
+                  {rowState.loading ? 'Searching…' : 'Search'}
+                </button>
               </div>
 
               {rowState.results?.length > 0 && (
-                <div className={styles.row} style={{ marginTop: 8 }}>
+                <div className={styles.row}>
                   <div style={{ flex: 3 }}>
                     <select
                       className={styles.input}
+                      aria-label="Fixture profile"
                       value={rowState.selectedProfileId || ''}
                       onChange={(e) => {
                         const selected = rowState.results.find(r => r.id === e.target.value)
@@ -283,46 +295,21 @@ export default function FixtureGroupGrid() {
                       onChange={(e) => updateProfileState(group.id, { selectedModeName: e.target.value })}
                     />
                   </div>
-                  <div>
-                    <button className={styles.addBtn} style={{ marginTop: 0 }} onClick={() => importSelectedProfile(group)}>
-                      {rowState.importing ? 'Importing…' : 'Import'}
-                    </button>
-                  </div>
+                  <button className={styles.btnSecondary} onClick={() => importSelectedProfile(group)}>
+                    {rowState.importing ? 'Importing…' : 'Import'}
+                  </button>
                 </div>
               )}
 
-              {rowState.importedLabel && (
-                <p style={{ marginTop: 8, fontSize: 12, color: '#9ca3af' }}>
-                  Imported profile: {rowState.importedLabel}
-                </p>
-              )}
-
-              {rowState.error && (
-                <p style={{ marginTop: 8, fontSize: 12, color: '#fca5a5' }}>
-                  {rowState.error}
-                </p>
-              )}
-            </div>
-
-            <div className={styles.label} style={{ marginTop: 16 }}>Available Attributes</div>
-            <div className={styles.checkboxRow}>
-              {ATTRIBUTES.map(attr => (
-                <label key={attr.key} className={styles.checkboxLabel}>
-                  <input
-                    type="checkbox"
-                    checked={!!group.attributes[attr.key]}
-                    onChange={e => updateAttr(group.id, attr.key, e.target.checked)}
-                  />
-                  {attr.label}
-                </label>
-              ))}
-            </div>
+              {rowState.importedLabel && <p className={styles.hint}>Imported: {rowState.importedLabel}</p>}
+              {rowState.error && <p className={styles.hint} style={{ color: 'var(--red)' }}>{rowState.error}</p>}
+            </details>
           </div>
         )
       })}
 
       <button className={styles.addBtn} onClick={addGroup}>
-        + Add Fixture Group
+        + Add Group
       </button>
     </div>
   )

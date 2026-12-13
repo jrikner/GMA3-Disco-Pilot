@@ -1,0 +1,203 @@
+/**
+ * Show reader — a read-only Lua chunk the app pushes to the console to learn
+ * what is in the running show (fixture types, groups, colour and position
+ * presets, used sequences, speed masters).
+ *
+ * It travels as command-line text (`Lua "..."` over OSC, the app's only way
+ * in), so the source must survive the MA3 command line. Verified on onPC
+ * 2.5.1.1: a 1500-character command arrives, a 6000-character one does not,
+ * and backslashes are unescaped on the way. Hence:
+ *   - no double quotes, no backslashes, no comments in the Lua below
+ *     (newlines are flattened to spaces before sending)
+ *   - the source is sent in pieces and joined on the console
+ *
+ * The answer comes back as OSC messages sent with LuaSocket straight to the
+ * app (`/dp/import  token, index, total, jsonPiece`), so the console needs no
+ * OSC output line. The reader never stores, deletes, assigns or selects.
+ */
+
+export const IMPORT_ADDRESS = '/dp/import'
+export const IMPORT_PORT = 9124
+const SOURCE_PIECE = 900
+
+const READER_LUA = String.raw`
+local host, port, token = ...
+local socket = require('socket')
+local udp = socket.udp()
+local NUL, BS, QT = string.char(0), string.char(92), string.char(34)
+local function pad(s) return s..string.rep(NUL, 4 - s:len() % 4) end
+local function send(i, n, payload)
+  udp:sendto(pad('/dp/import')..pad(',siis')..pad(token)..string.pack('>i4', i)..string.pack('>i4', n)..pad(payload), host, port)
+end
+local function push(t, v) t[rawlen(t) + 1] = v end
+local function escCode(out, c)
+  if c == 34 or c == 92 then push(out, BS..string.char(c))
+  elseif c < 32 or c > 126 then push(out, BS..'u'..string.format('%04x', c > 65535 and 63 or c))
+  else push(out, string.char(c)) end
+end
+local function esc(s)
+  local out = {}
+  local ok = pcall(function() for _, c in utf8.codes(s) do escCode(out, c) end end)
+  if not ok then
+    out = {}
+    for i = 1, s:len() do local b = s:byte(i) escCode(out, b > 126 and 63 or b) end
+  end
+  return table.concat(out)
+end
+local function enc(v)
+  local t = type(v)
+  if t == 'table' then
+    local parts = {}
+    if v[1] ~= nil or next(v) == nil then
+      for i = 1, rawlen(v) do parts[i] = enc(v[i]) end
+      return '['..table.concat(parts, ',')..']'
+    end
+    for k, x in pairs(v) do push(parts, QT..esc(tostring(k))..QT..':'..enc(x)) end
+    return '{'..table.concat(parts, ',')..'}'
+  elseif t == 'number' then
+    if v == math.floor(v) then return string.format('%d', v) end
+    return string.format('%.1f', v)
+  elseif t == 'boolean' then return tostring(v)
+  end
+  return QT..esc(tostring(v))..QT
+end
+local function read()
+  local types, typeByKey, typeBySf = {}, {}, {}
+  local function collect(h, set, depth)
+    local ok, chans = pcall(GetUIChannels, h)
+    if ok and chans then
+      for _, ci in ipairs(chans) do
+        local a = GetAttributeByUIChannel(ci)
+        if a then set[a.Name] = true end
+      end
+    end
+    if depth < 3 then
+      for _, c in ipairs(h:Children()) do
+        if c:GetClass() == 'SubFixture' then collect(c, set, depth + 1) end
+      end
+    end
+  end
+  local function typeOf(sfIndex)
+    local known = typeBySf[sfIndex]
+    if known ~= nil then return known end
+    local idx = false
+    pcall(function()
+      local h, guard = GetSubfixture(sfIndex), 0
+      while h and guard < 6 and not (h:GetClass() == 'Fixture' and h.FixtureType) do
+        h = h:Parent()
+        guard = guard + 1
+      end
+      if not (h and h:GetClass() == 'Fixture' and h.FixtureType) then return end
+      local mode = h.ModeDirect and h.ModeDirect.Name or ''
+      local key = h.FixtureType.Name..'|'..mode
+      idx = typeByKey[key]
+      if not idx then
+        local set, attrs = {}, {}
+        collect(h, set, 0)
+        for name in pairs(set) do push(attrs, name) end
+        push(types, { name = h.FixtureType.Name, mode = mode, attrs = attrs })
+        idx = rawlen(types)
+        typeByKey[key] = idx
+      end
+    end)
+    typeBySf[sfIndex] = idx
+    return idx
+  end
+  local groups = {}
+  for _, g in ipairs(DataPool().Groups:Children()) do
+    pcall(function()
+      local sd = g.SelectionData
+      local n = sd and rawlen(sd) or 0
+      if n == 0 then return end
+      local counts, list = {}, {}
+      for i = 1, n do
+        local ti = typeOf(sd[i].sf_index)
+        if ti then counts[ti] = (counts[ti] or 0) + 1 end
+      end
+      for ti, c in pairs(counts) do push(list, { ti, c }) end
+      push(groups, { no = g.No, name = g.Name, n = n, t = list })
+    end)
+  end
+  local color, pos = {}, {}
+  for i, p in ipairs(DataPool().PresetPools[4]:Children()) do
+    if i > 400 then break end
+    local vals, covered, mode = {}, {}, ''
+    pcall(function() mode = p:Get('PresetMode', Enums.Roles.Display) end)
+    pcall(function()
+      local seen, count, typeSeen = {}, 0, {}
+      for _, e in pairs(GetPresetData(p, false, false)) do
+        if type(e) == 'table' and e.ui_channel_index then
+          local ch = GetUIChannel(e.ui_channel_index)
+          local ti = ch and typeOf(ch.sf_index)
+          if ti and not typeSeen[ti] then
+            typeSeen[ti] = true
+            push(covered, ti)
+          end
+          if e[1] and e[1].absolute and count < 12 then
+            local a = GetAttributeByUIChannel(e.ui_channel_index)
+            local name = a and a.Name
+            if name and name:sub(1, 5) == 'Color' and not seen[name] then
+              seen[name] = true
+              count = count + 1
+              push(vals, { name, e[1].absolute })
+            end
+          end
+        end
+      end
+    end)
+    push(color, { no = p.No, name = p.Name, c = vals, m = mode, ty = covered })
+  end
+  for i, p in ipairs(DataPool().PresetPools[2]:Children()) do
+    if i > 400 then break end
+    push(pos, { no = p.No, name = p.Name })
+  end
+  local seqUsed = {}
+  for i = 901, 1200 do
+    if DataPool().Sequences[i] then push(seqUsed, i) end
+  end
+  local speed = {}
+  for i = 1, 16 do
+    pcall(function()
+      local m = ShowData().Masters.Speed[i]
+      if m then push(speed, { no = i, name = m.Name, refs = rawlen(m:GetReferences() or {}) }) end
+    end)
+  end
+  local show = ''
+  pcall(function() show = Root().ManetSocket.Showfile end)
+  return { v = 1, show = show, version = Version(), types = types, groups = groups, color = color, pos = pos, seqUsed = seqUsed, speed = speed }
+end
+local ok, result = pcall(read)
+if not ok then
+  send(0, 0, tostring(result))
+else
+  local json = enc(result)
+  local size = 1200
+  local n = math.ceil(json:len() / size)
+  for i = 1, n do send(i, n, json:sub((i - 1) * size + 1, i * size)) end
+end
+udp:close()
+`
+
+/** The reader as one line, safe for the MA3 command line. */
+export function readerSource() {
+  return READER_LUA.trim().replace(/\s*\n\s*/g, ' ')
+}
+
+/**
+ * Command-line commands that carry the reader to the console and run it.
+ * `host`/`port` are where the console should send the answer (this computer).
+ */
+export function buildReaderCommands({ host, port = IMPORT_PORT, token }) {
+  if (!/^[\w.:-]+$/.test(String(host)) || !/^\w+$/.test(String(token))) {
+    throw new Error('Reply address and token must be plain text.')
+  }
+  const source = readerSource()
+  const commands = ['Lua "DP_SRC={}"']
+  for (let i = 0; i < source.length; i += SOURCE_PIECE) {
+    commands.push(`Lua "DP_SRC[rawlen(DP_SRC)+1]=[==[${source.slice(i, i + SOURCE_PIECE)}]==]"`)
+  }
+  commands.push(
+    `Lua "local s=table.concat(DP_SRC) DP_SRC=nil local f=assert(load(s)) f('${host}',${Number(port)},'${token}')"`,
+  )
+  return commands
+}

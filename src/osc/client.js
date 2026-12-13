@@ -1,68 +1,121 @@
 /**
- * OSC Client — thin wrapper around the Electron IPC bridge to node-osc.
- * All UDP sending happens in the main process via electron/main.js.
+ * Console link — sends grandMA3 command-line commands over OSC.
+ *
+ * MA3 takes a command as one string on `/<prefix>/cmd` (the prefix is set per
+ * OSC line on the console, "gma3" in most show files; it can be empty).
+ * UDP sending happens in the Electron main process; without it (browser
+ * preview, tests) commands are logged and dropped.
  */
 
-const api = () => window.electronAPI
+const LOG_LIMIT = 200
 
-let connected = false
-const RATE_LIMIT_MS = 50  // Max one OSC message per 50ms per address
+let settings = { host: '', port: 8000, prefix: 'gma3' }
+let ready = false
+let sentCount = 0
+let lastError = null
+let localAddresses = []
+const log = []
+const listeners = new Set()
 
-// Per-address rate limiting
-const lastSendByAddress = {}
+function api() {
+  return typeof window !== 'undefined' ? window.electronAPI : null
+}
 
-export async function connect(host, port) {
-  const result = await api().oscConnect({ host, port })
-  connected = result.success && result.socketReady !== false
+function notify() {
+  for (const listener of listeners) {
+    try { listener() } catch { /* a broken listener must not stop the show */ }
+  }
+}
+
+function record(entry) {
+  log.push(entry)
+  if (log.length > LOG_LIMIT) log.splice(0, log.length - LOG_LIMIT)
+  notify()
+}
+
+export function cmdAddress(prefix = settings.prefix) {
+  const clean = String(prefix ?? '').trim().replace(/^\/+|\/+$/g, '')
+  return clean ? `/${clean}/cmd` : '/cmd'
+}
+
+export async function connect({ host, port, prefix = 'gma3' }) {
+  settings = { host: String(host || '').trim(), port: Number(port) || 8000, prefix }
+  ready = false
+  if (!api()?.oscConnect) {
+    lastError = 'Console link needs the desktop app.'
+    notify()
+    return { success: false, error: lastError }
+  }
+  const result = await api().oscConnect({ host: settings.host, port: settings.port })
+  ready = Boolean(result?.success)
+  localAddresses = result?.localAddresses || []
+  lastError = ready ? null : (result?.error || 'Could not open the OSC socket.')
+  notify()
   return result
 }
 
 export async function disconnect() {
-  connected = false
-  return api().oscDisconnect()
+  ready = false
+  notify()
+  return api()?.oscDisconnect?.()
 }
 
-export function isConnected() {
-  return connected
+export function isReady() {
+  return ready
 }
 
 /**
- * Send a single OSC message.
- * @param {string} address - OSC address path e.g. "/gma3/page1/exec1/fader"
- * @param {Array} args - Array of values (numbers or strings)
- * @param {Object} opts - { rateLimit: boolean (default true) }
+ * Send one command-line command. Never throws: a failed send is logged and
+ * reported in the return value so the show loop keeps running.
  */
-export async function send(address, args = [], opts = {}) {
-  if (!connected) return { success: false, error: 'Not connected' }
-
-  const rateLimit = opts.rateLimit !== false
-  if (rateLimit) {
-    const now = Date.now()
-    const last = lastSendByAddress[address] || 0
-    if (now - last < RATE_LIMIT_MS) return { success: false, error: 'Rate limited' }
-    lastSendByAddress[address] = now
+export async function sendCmd(command, { action = null } = {}) {
+  const text = String(command ?? '').trim()
+  if (!text) return { success: false, error: 'Empty command' }
+  const entry = { ts: Date.now(), command: text, action, ok: false }
+  if (!ready) {
+    entry.error = 'not connected'
+    record(entry)
+    return { success: false, error: 'Not connected' }
   }
-
-  return api().oscSend({ address, args })
+  try {
+    const result = await api().oscSend({ address: cmdAddress(), args: [text] })
+    entry.ok = Boolean(result?.success)
+    if (!entry.ok) entry.error = result?.error || 'send failed'
+  } catch (error) {
+    entry.error = error?.message || 'send failed'
+  }
+  if (entry.ok) sentCount += 1
+  lastError = entry.ok ? null : entry.error
+  record(entry)
+  return { success: entry.ok, error: entry.error }
 }
 
-export function sendCmd(cmd) {
-  return send('/gma3/cmd', [cmd], { rateLimit: false })
+/**
+ * Send a list of commands in order with a pause between them, so the console
+ * can finish each store before the next one arrives.
+ */
+export async function runScript(commands, { intervalMs = 80, onProgress, shouldStop } = {}) {
+  let sent = 0
+  for (const command of commands) {
+    if (shouldStop?.()) break
+    const result = await sendCmd(command, { action: 'build' })
+    if (!result.success) return { success: false, sent, error: result.error }
+    sent += 1
+    onProgress?.(sent, commands.length)
+    await new Promise((resolve) => setTimeout(resolve, intervalMs))
+  }
+  return { success: sent === commands.length, sent }
 }
 
-export function setFader(page, exec, value, boundaries = { min: 0, max: 1 }) {
-  const clamped = Math.max(boundaries.min, Math.min(boundaries.max, value))
-  const address = `/gma3/page${page}/exec${exec}/fader`
-  return send(address, [clamped])
+export function getLog() {
+  return log
 }
 
-export function pressKey(page, exec, down = true) {
-  const address = `/gma3/page${page}/exec${exec}/key`
-  return send(address, [down ? 1 : 0], { rateLimit: false })
+export function getStatus() {
+  return { ready, sentCount, lastError, localAddresses, ...settings }
 }
 
-export async function startReceive(port, onMessage) {
-  const result = await api().oscStartReceive({ port })
-  const unsubscribe = result.success ? api().onOscReceived(onMessage) : () => {}
-  return { ...result, unsubscribe }
+export function subscribe(listener) {
+  listeners.add(listener)
+  return () => listeners.delete(listener)
 }

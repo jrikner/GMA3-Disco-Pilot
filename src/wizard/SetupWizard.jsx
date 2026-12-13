@@ -1,77 +1,74 @@
 import React from 'react'
 import useStore from '../store/appState.js'
+import ConsoleConnection from './ConsoleConnection.jsx'
 import FixtureGroupGrid from './FixtureGroupGrid.jsx'
 import ColorPreferences from './ColorPreferences.jsx'
 import GenreContext from './GenreContext.jsx'
-import ExecutorMap from './ExecutorMap.jsx'
-import PluginGenerator from './PluginGenerator.jsx'
-import PhaserGenerator from './PhaserGenerator.jsx'
-import OSCConnect from './OSCConnect.jsx'
+import BuildShow from './BuildShow.jsx'
 import styles from './Wizard.module.css'
 
 const STEPS = [
-  { label: 'Fixture Groups',     component: FixtureGroupGrid },
-  { label: 'Color Preferences',  component: ColorPreferences },
-  { label: "Tonight's Context",  component: GenreContext },
-  { label: 'Free Executor Spaces', component: ExecutorMap },
-  { label: 'Generate MA3 Plugin', component: PluginGenerator },
-  { label: 'Phaser Plugin',       component: PhaserGenerator },
-  { label: 'OSC Connection',      component: OSCConnect },
+  { label: 'Console', component: ConsoleConnection },
+  { label: 'Lights', component: FixtureGroupGrid },
+  { label: 'Colours', component: ColorPreferences },
+  { label: "Tonight's genres", component: GenreContext },
+  { label: 'Build the show', component: BuildShow },
 ]
 
 export default function SetupWizard() {
-  const { wizardStep, setWizardStep, setScreen } = useStore()
-  const Step = STEPS[wizardStep]?.component
-
-  const prev = () => setWizardStep(Math.max(0, wizardStep - 1))
-  const next = () => {
-    if (wizardStep < STEPS.length - 1) {
-      setWizardStep(wizardStep + 1)
-    } else {
-      setScreen('dashboard')
-    }
-  }
+  const { wizardStep, setWizardStep, setScreen, session } = useStore()
+  const step = Math.min(wizardStep, STEPS.length - 1)
+  const Step = STEPS[step].component
 
   return (
     <div className={styles.wizard}>
-      {/* Header */}
-      <div className={styles.header}>
-        <h1>GMA3 Disco Pilot — Setup</h1>
-        <div className={styles.stepIndicator}>
+      <aside className={styles.sidebar}>
+        <div className={styles.sidebarTitle}>Setup</div>
+        <nav aria-label="Setup steps">
           {STEPS.map((s, i) => (
-            <div
-              key={i}
-              className={`${styles.stepDot} ${i === wizardStep ? styles.active : ''} ${i < wizardStep ? styles.done : ''}`}
-              title={s.label}
-            />
-          ))}
-        </div>
-        <div className={styles.stepLabel}>
-          Step {wizardStep + 1} / {STEPS.length} — {STEPS[wizardStep]?.label}
-        </div>
-      </div>
-
-      {/* Step content */}
-      <div className={styles.stepContent}>
-        {Step && <Step onNext={next} />}
-      </div>
-
-      {/* Navigation */}
-      <div className={styles.nav}>
-        <button className={styles.btnSecondary} onClick={() => setScreen('home')} disabled={wizardStep > 4}>
-          Cancel
-        </button>
-        <div className={styles.navRight}>
-          {wizardStep > 0 && (
-            <button className={styles.btnSecondary} onClick={prev}>
-              ← Back
+            <button
+              key={s.label}
+              className={`${styles.stepItem} ${i === step ? styles.active : ''}`}
+              aria-current={i === step ? 'step' : undefined}
+              onClick={() => setWizardStep(i)}
+            >
+              <span className={`${styles.stepNum} ${i < step ? styles.done : ''}`} aria-hidden="true">
+                {i < step ? '✓' : i + 1}
+              </span>
+              {s.label}
             </button>
-          )}
-          <button className={styles.btnPrimary} onClick={next}>
-            {wizardStep < STEPS.length - 1 ? 'Next →' : 'Go to Dashboard'}
-          </button>
+          ))}
+        </nav>
+      </aside>
+
+      <main className={styles.main}>
+        <div className={styles.dragStrip} />
+        <div className={styles.stepContent}>
+          <div className={styles.column}><Step /></div>
         </div>
-      </div>
+
+        <div className={styles.nav}>
+          <button className={styles.btnSecondary} onClick={() => setScreen('home')}>Home</button>
+          <div className={styles.navRight}>
+            {step > 0 && (
+              <button className={styles.btnSecondary} onClick={() => setWizardStep(step - 1)}>Back</button>
+            )}
+            {step < STEPS.length - 1 && session.builtAt && (
+              <button className={styles.btnSecondary} onClick={() => setScreen('dashboard')}>Open Dashboard</button>
+            )}
+            {step < STEPS.length - 1 ? (
+              <button className={styles.btnPrimary} onClick={() => setWizardStep(step + 1)}>Continue</button>
+            ) : (
+              <button
+                className={session.builtAt ? styles.btnPrimary : styles.btnSecondary}
+                onClick={() => setScreen('dashboard')}
+              >
+                Open Dashboard
+              </button>
+            )}
+          </div>
+        </div>
+      </main>
     </div>
   )
 }
