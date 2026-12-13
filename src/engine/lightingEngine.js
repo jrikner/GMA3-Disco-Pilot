@@ -20,6 +20,8 @@ import { LOOK_VARIANTS, lookCue } from '../ma3/showPlan.js'
 // Which genres fire the hit and the drop pulse on an automatic drop. Every genre tracks sections.
 const DROP_GENRES = { edm: true, techno: true, pop: true, rock: true, hiphop: true, eighties: false, latin: false, corporate: false }
 const DROP_GENRE_DEFAULT = false // a genre missing from the table
+// ponytail: the old drop detector was only ever checked on these; goes when the old detector does.
+const OLD_DROP_GENRES = new Set(['edm', 'techno', 'pop', 'rock'])
 const DROP_DEDUPE_BEATS = 8 // both detectors can report the same drop: one hit per this many beats
 const BUILD_PROGRESS_MS = 250 // buildProgress goes out at most 4 times a second
 const MOVER_ROTATE_MS = 180000
@@ -353,7 +355,7 @@ export function createLightingEngine({
           onsetThreshold: frame.onsetThreshold ?? 0,
           beatLockStrength: frame.beatLockStrength ?? 0,
         })
-        if (result.triggered && state.section !== 'drop' && dropActs()) triggerDrop({ auto: true })
+        if (result.triggered && state.section !== 'drop' && dropActs() && OLD_DROP_GENRES.has(state.genre)) triggerDrop({ auto: true })
       }
 
       if (!sectionDetector || sectionGenre !== state.genre) {

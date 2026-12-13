@@ -95,18 +95,20 @@ test('hit fires near every expected drop in the reference recording (edm)', () =
 
 test('genre "unknown" keeps the look and genre on stage, so drops follow that genre', () => {
   // The detector saying "unknown" never changes the stage genre. With a drop
-  // genre on stage (edm, techno, pop, rock, hiphop) drops fire; with any other, none do.
-  for (const genre of ['edm', 'hiphop']) {
-    const { hits } = play({ fallbackGenre: genre, genreAt: () => 'unknown' })
-    for (const at of expected) assert.ok(near(hits, at), `${genre} stage: hit near ${at}s`)
-  }
+  // genre on stage drops fire; with any other, none do.
+  const onEdm = play({ fallbackGenre: 'edm', genreAt: () => 'unknown' })
+  for (const at of expected) assert.ok(near(onEdm.hits, at), `edm stage: hit near ${at}s`)
   const onLatin = play({ fallbackGenre: 'latin', genreAt: () => 'unknown' })
   assert.deepEqual(onLatin.hits, [], 'latin stage: drop detection is off')
+  // Hip-hop acts on the section detector's drops only (none on this clip); the old drop
+  // detector was never checked on hip-hop.
+  const onHiphop = play({ fallbackGenre: 'hiphop', genreAt: () => 'unknown' })
+  assert.deepEqual(onHiphop.hits, [], 'hiphop stage: no hits from the old drop detector')
 })
 
 test('tempo-only genre fallback: 125 BPM maps to edm, which allows drops', () => {
   // Without the genre model, genre follows tempo: >=126 techno, 108-125 edm,
-  // 72-102 hiphop (all allow drops), anything else unknown.
+  // 72-102 hiphop, anything else unknown.
   assert.equal(inferFallbackGenreFromBpm(125), 'edm')
   assert.equal(inferFallbackGenreFromBpm(130), 'techno')
   assert.equal(inferFallbackGenreFromBpm(95), 'hiphop')
