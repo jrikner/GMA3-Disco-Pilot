@@ -20,7 +20,7 @@ const BANDS = ['calm', 'medium', 'wild']
 const seeded = (seed) => () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32)
 const LAYERS = { colour: COLOUR_POOL, movement: MOVEMENT_POOL, dimmer: DIMMER_POOL, beam: BEAM_POOL }
 // The layers grown so far (issues 112–116 one at a time).
-const GROWN = ['colour', 'movement']
+const GROWN = ['colour', 'movement', 'dimmer']
 
 const movers = { maGroupName: 'Movers', attributes: { pt: true, rgb: true, zoom: true } }
 const pars = { maGroupName: 'Pars', attributes: { rgb: true } }
@@ -137,4 +137,20 @@ test('movement: a 4-step form is stored with all four steps and its measure on b
   assert.ok(chunk.includes(`MAtricks ${901 + MATRICKS_POOL.findIndex((m) => m.id === 'wings4')}`))
   for (const line of ['Step 2', 'Step 3', 'Step 4', 'Attribute "Pan" At Measure 2', 'Attribute "Tilt" At Measure 2', 'Attribute "Tilt" At Relative 10']) assert.ok(chunk.includes(line), line)
   assert.equal(chunk.at(-1), 'Step 1')
+})
+
+test('dimmer: at least 10 effects on the beat master at musical rates; the hit outranks them all', () => {
+  assert.ok(DIMMER_POOL.length >= 10)
+  for (const e of DIMMER_POOL) {
+    assert.ok([0.5, 1, 2, 4, 8, 16].includes(e.measure), `${e.id}: measure ${e.measure}`)
+    assert.ok(e.steps.every((step) => Object.keys(step).join() === 'Dimmer' && step.Dimmer >= 0 && step.Dimmer <= 100), e.id)
+  }
+  const plan = buildShowPlan({ fixtureGroups: REFERENCE_RIG })
+  const cmds = plan.script.filter((l) => l.type === 'cmd').map((l) => l.text)
+  const priority = (seq) => cmds.filter((c) => c.startsWith(`Set Sequence ${seq} Property "Priority"`))
+  assert.deepEqual(priority(plan.sequences.dimmer), [], 'effects keep the default priority')
+  assert.deepEqual(priority(plan.sequences.hit), [`Set Sequence ${plan.sequences.hit} Property "Priority" "High"`])
+  const dimmerStores = cmds.filter((c) => c.startsWith(`Store Sequence ${plan.sequences.dimmer} Cue`))
+  assert.equal(dimmerStores.length, DIMMER_POOL.length * MATRICKS_POOL.length)
+  assert.ok(!cmds.some((c) => /At SpeedMaster (?!1$)/.test(c) && c.startsWith('Attribute "Dimmer"')), 'every dimmer effect follows the beat master')
 })

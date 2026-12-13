@@ -102,11 +102,20 @@ export const MOVEMENT_POOL = [
 /**
  * Dimmer effects: absolute dimmer phasers on the beat speed master.
  * `measure`: beats per cycle (1 = one bright/dim cycle per beat, measured on onPC).
+ * Direction (left/right, centre out) is the MAtricks variant's job: reverse, wings.
+ * A build tightens any of them: the section table doubles the rate toward the drop.
  */
 export const DIMMER_POOL = [
   { id: 'pulse', label: 'Beat pulse', genres: ANY, energy: ['medium', 'wild'], steps: [{ Dimmer: 100 }, { Dimmer: 25 }], measure: 1 },
   { id: 'chase', label: 'Chase', genres: ['techno', 'edm', 'rock', 'eighties', 'latin', 'pop'], energy: ['medium', 'wild'], steps: [{ Dimmer: 100 }, { Dimmer: 0 }], measure: 1 },
   { id: 'breathe', label: 'Slow breathe', genres: ANY, energy: ['calm'], steps: [{ Dimmer: 100 }, { Dimmer: 30 }], measure: 4 },
+  { id: 'offbeat', label: 'Off-beat pulse', genres: ANY, energy: ['medium', 'wild'], steps: [{ Dimmer: 25 }, { Dimmer: 100 }], measure: 1 },
+  { id: 'backbeat', label: 'Backbeat accent', genres: ANY, energy: ['calm', 'medium', 'wild'], steps: [{ Dimmer: 20 }, { Dimmer: 100 }], measure: 2 },
+  { id: 'bar-accent', label: 'Bar accent', genres: ANY, energy: ['calm', 'medium', 'wild'], steps: [{ Dimmer: 100 }, { Dimmer: 20 }, { Dimmer: 20 }, { Dimmer: 20 }], measure: 4 },
+  { id: 'saw', label: 'Sawtooth ramp', genres: ['techno', 'edm', 'rock', 'eighties', 'pop', 'latin'], energy: ['medium', 'wild'], steps: [{ Dimmer: 10 }, { Dimmer: 55 }, { Dimmer: 100 }], measure: 1 },
+  { id: 'sparkle', label: 'Sparkle', genres: ['techno', 'edm', 'pop', 'latin', 'rock'], energy: ['wild'], steps: [{ Dimmer: 100 }, { Dimmer: 0 }, { Dimmer: 40 }, { Dimmer: 0 }, { Dimmer: 0 }], measure: 1 },
+  { id: 'swell', label: 'Half-time swell', genres: ANY, energy: ['calm', 'medium'], steps: [{ Dimmer: 15 }, { Dimmer: 100 }], measure: 2 },
+  { id: 'double', label: 'Double-time chase', genres: ['techno', 'edm', 'rock'], energy: ['wild'], steps: [{ Dimmer: 100 }, { Dimmer: 0 }], measure: 0.5 },
 ]
 
 /**
