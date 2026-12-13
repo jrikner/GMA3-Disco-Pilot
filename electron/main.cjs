@@ -245,7 +245,7 @@ function createWindow() {
     minWidth: 1024,
     minHeight: 700,
     titleBarStyle: 'hiddenInset',
-    backgroundColor: '#0a0a0f',
+    backgroundColor: '#1c1c1e',
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
@@ -414,8 +414,10 @@ ipcMain.handle('net:fetchJson', async (_, { url, timeoutMs = 10000 } = {}) => {
 app.whenReady().then(async () => {
   registerContentSecurityPolicy()
   registerPermissionHandlers()
-  await requestMicrophoneAccess()
+  // Window first, so the macOS microphone prompt appears over the app, not over nothing.
   createWindow()
+  await requestMicrophoneAccess()
+  sendMicrophonePermissionState()
 })
 
 app.on('window-all-closed', () => {

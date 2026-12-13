@@ -58,31 +58,31 @@ const osc = () => page.evaluate(() => window.__osc.map((m) => ({ address: m.addr
 try {
   // ── Setup flow ────────────────────────────────────────────────────────────
   await page.goto('http://localhost:4179/')
-  await page.getByRole('button', { name: 'New setup' }).click()
+  await page.getByRole('button', { name: 'Get Started' }).click()
   await page.getByPlaceholder('192.168.1.100').fill('192.168.1.50')
-  await page.getByRole('button', { name: 'Connect + send test' }).click()
+  await page.getByRole('button', { name: 'Test Connection' }).click()
   await page.getByText('Test message sent').waitFor()
   let sent = await osc()
   assert.equal(sent[0].address, '/gma3/cmd')
   assert.match(sent[0].cmd, /Disco Pilot connected/)
   await shot('1-console')
 
-  await page.getByRole('button', { name: 'Next →' }).click()
+  await page.getByRole('button', { name: 'Continue', exact: true }).click()
   await page.getByPlaceholder('e.g. Friday Club Night').fill('E2E Night')
   await page.getByPlaceholder('e.g. Moving Heads or Group 3').fill('Movers')
   await page.locator('select').first().selectOption('Moving Head (Wash)')
-  await page.getByRole('button', { name: '+ Add Fixture Group' }).click()
+  await page.getByRole('button', { name: '+ Add Group' }).click()
   await page.getByPlaceholder('e.g. Moving Heads or Group 3').nth(1).fill('2')
   await page.locator('select').nth(1).selectOption('LED PAR')
   await shot('2-groups')
-  await page.getByRole('button', { name: 'Next →' }).click()
-  await page.getByRole('button', { name: 'Next →' }).click()
-  await page.getByRole('button', { name: 'Next →' }).click()
+  await page.getByRole('button', { name: 'Continue', exact: true }).click()
+  await page.getByRole('button', { name: 'Continue', exact: true }).click()
+  await page.getByRole('button', { name: 'Continue', exact: true }).click()
   await page.getByText('Build the show').first().waitFor()
   await shot('3-build')
 
   const before = (await osc()).length
-  await page.getByRole('button', { name: /Send to console/ }).click()
+  await page.getByRole('button', { name: /Send to Console/ }).click()
   await page.getByText(/Sent \d+ commands/).waitFor({ timeout: 120000 })
   const build = (await osc()).slice(before).map((m) => m.cmd)
   assert.ok(build.includes('Group "Movers"'), 'selects named group')
@@ -93,7 +93,7 @@ try {
 
   // ── Live show ─────────────────────────────────────────────────────────────
   const liveFrom = (await osc()).length
-  await page.getByRole('button', { name: 'Dashboard' }).click()
+  await page.getByRole('button', { name: 'Open Dashboard' }).click()
   await page.getByText('On Stage').waitFor()
   const t0 = Date.now()
   await page.waitForTimeout(listenSeconds * 1000)

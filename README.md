@@ -23,10 +23,10 @@ Speed master 1 follows the beat; speed master 2 runs at a quarter of it for move
 
 1. **Console** — *Menu → In & Out → OSC*: add a line with *Receive* and *Receive Command* = Yes, port `8000`, prefix `gma3`, and enable *Enable Input*. Set *Send* = No on that line if its destination is this same machine (otherwise the console echoes its own playback messages back in). If the line has no prefix, clear the prefix in the app too. Make sure the laptop and console are on the same network.
 2. `npm install`, then `npm run dev`.
-3. **New setup** → enter the console IP → **Connect + send test** (a line appears in the console's Command Line History / System Monitor).
+3. **Get Started** (or **New Setup**) → enter the console IP → **Test Connection** (a line appears in the console's Command Line History / System Monitor).
 4. Enter your fixture groups (group number or name, and whether they are movers / colour / dimmer-only), colour preferences and tonight's genres.
-5. **Build the show** → check the script → **Send to console**. **First check that the 7 sequence numbers (default 901–907) are empty in your show** — the build overwrites them and the app cannot see what is there. Change *first sequence number* if they are taken. The same goes for the two **speed masters** (default 1 and 2): the app sets their BPM continuously, so pick two that nothing else in your show uses.
-6. Open the **Dashboard**, pick the audio input, and let it listen.
+5. **Build the show** → **Send to Console** (the script, sequence numbers and speed masters are under *Advanced*). **First check that the 7 sequence numbers (default 901–907) are empty in your show** — the build overwrites them and the app cannot see what is there. Change *first sequence number* if they are taken. The same goes for the two **speed masters** (default 1 and 2): the app sets their BPM continuously, so pick two that nothing else in your show uses.
+6. **Open Dashboard**, pick the audio input, and let it listen (**Start Listening** if it is not already).
 
 **Do a dry run before the gig.** The build script and all runtime commands were run against grandMA3 onPC 2.5.1.1 over OSC (see *Verified on a console* below); other software versions and your own fixture types are not covered. Everything is editable in the build script, or skip building and map your own sequences in *Console → Commands*.
 

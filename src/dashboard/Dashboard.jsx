@@ -27,9 +27,9 @@ const EFFECTS = [
 ]
 
 const genreColors = {
-  techno: '#60a5fa', edm: '#a78bfa', hiphop: '#f59e0b',
-  pop: '#f472b6', eighties: '#fb923c', latin: '#4ade80',
-  rock: '#ef4444', corporate: '#94a3b8', unknown: '#555',
+  techno: '#64d2ff', edm: '#bf5af2', hiphop: '#ffd60a',
+  pop: '#ff6eb4', eighties: '#ff9f0a', latin: '#30d158',
+  rock: '#ff6961', corporate: '#aeaeb2', unknown: '#8e8e93',
 }
 
 function useConsoleLog() {
@@ -211,163 +211,147 @@ export default function Dashboard() {
 
   return (
     <div className={styles.dashboard}>
-      {/* Top bar */}
-      <div className={styles.topBar}>
-        <span className={styles.appTitle}>GMA3 Disco Pilot</span>
-        {session.name && <span style={{ fontSize: 11, color: '#666' }}>{session.name}</span>}
-        <div style={{ flex: 1 }} />
+      <header className={styles.topBar}>
+        <span className={styles.appTitle}>{session.name || 'Disco Pilot'}</span>
 
-        <button
-          className={styles.oscStatus}
-          style={{ background: 'none', border: 'none', cursor: 'pointer', WebkitAppRegion: 'no-drag' }}
-          onClick={() => setShowConsole(true)}
-          title="Open console link"
-        >
-          <div className={`${styles.oscDot} ${dotClass}`} />
+        <button className={styles.oscStatus} onClick={() => setShowConsole(true)} title="Open console connection">
+          <span className={`${styles.oscDot} ${dotClass}`} />
           {consoleStatus.ready
             ? `Sending to ${osc.host}:${osc.port} · ${consoleStatus.sentCount} sent`
             : 'Console not connected'}
           {consoleStatus.ready && osc.reachable === false && (
-            <span style={{ color: '#f59e0b', marginLeft: 6 }}>no ping reply</span>
+            <span style={{ color: 'var(--orange)', marginLeft: 6 }}>no ping reply</span>
           )}
         </button>
 
+        <div style={{ flex: 1 }} />
+
         <div className={styles.topBarRight}>
-          {overrides.holdFreeze && <span style={{ fontSize: 12, color: '#ef4444', fontWeight: 700 }}>FROZEN</span>}
+          {overrides.blackout && <span className={`${styles.badge} ${styles.badgeRed}`}>Blackout</span>}
+          {overrides.holdFreeze && <span className={`${styles.badge} ${styles.badgeRed}`}>Frozen</span>}
           {overrides.lockedGenre && !overrides.holdFreeze && (
-            <span style={{ fontSize: 12, color: '#d4a82b' }}>Locked: {getProfile(overrides.lockedGenre).label}</span>
+            <span className={`${styles.badge} ${styles.badgeOrange}`}>Locked: {getProfile(overrides.lockedGenre).label}</span>
           )}
           <button className={styles.btnSmall} onClick={() => setShowConsole(true)}>Console</button>
-          <button
-            className={`${styles.btnSmall} ${styles.btnDanger}`}
-            style={overrides.blackout ? { background: '#000', borderColor: '#ef4444', color: '#ef4444' } : {}}
-            onClick={() => setBlackout(!overrides.blackout)}
-          >
-            {overrides.blackout ? 'UN-BLACKOUT' : 'BLACKOUT'}
-          </button>
           <button className={styles.btnSmall} onClick={() => setScreen('wizard')}>Setup</button>
         </div>
-      </div>
+      </header>
 
-      {/* Panel 1: Genre */}
-      <div
+      {/* Genre */}
+      <section
         className={`${styles.panel} ${styles.genrePanel}`}
-        style={genreFlash ? { background: `${genreColors[displayGenre] || '#6366f1'}18` } : {}}
+        style={genreFlash ? { background: `${genreColors[displayGenre] || '#0a84ff'}22` } : {}}
       >
-        <div className={styles.panelTitle}>Detected Genre</div>
-        {live.isSilent && live.isCapturing && (
-          <div className={styles.silentBadge}>Silence — holding current look</div>
-        )}
-        <div className={styles.genreName} style={{ color: genreColors[displayGenre] || '#fff' }}>
+        <h2 className={styles.panelTitle}>Genre</h2>
+        <div className={styles.genreName} style={{ color: genreColors[displayGenre] || 'var(--label-2)' }}>
           {profile.label}
-          {overrides.lockedGenre && <span className={styles.lockedBadge}>locked</span>}
         </div>
         <div className={styles.genreConfidence}>
           {overrides.lockedGenre
-            ? 'Manual'
+            ? 'Locked by you'
             : live.genreConfidence > 0
               ? `${Math.round(live.genreConfidence * 100)}% confidence`
-              : (live.isCapturing ? 'Listening…' : 'Audio off')}
+              : (live.isCapturing ? 'Listening…' : 'Not listening')}
+          {live.isSilent && live.isCapturing && ' · Silence, holding the current look'}
         </div>
 
         {(live.topGenres || []).slice(0, 3).map(({ genre, raw }) => (
           <div key={genre} className={styles.genreCandidateRow}>
-            <span>{getProfile(genre).label}</span>
-            <div style={{ flex: 1, margin: '0 12px' }}>
-              <div className={styles.genreBar}>
-                <div
-                  className={styles.genreBarFill}
-                  style={{ width: `${(raw || 0) * 100}%`, background: genre === displayGenre ? genreColors[genre] : '#333' }}
-                />
-              </div>
+            <span style={{ minWidth: 120 }}>{getProfile(genre).label}</span>
+            <div className={styles.genreBar}>
+              <div
+                className={styles.genreBarFill}
+                style={{ width: `${(raw || 0) * 100}%`, background: genre === displayGenre ? genreColors[genre] : 'var(--surface-2)' }}
+              />
             </div>
-            <span style={{ fontSize: 11, color: '#777', minWidth: 32, textAlign: 'right' }}>
-              {Math.round((raw || 0) * 100)}%
-            </span>
+            <span className={styles.num}>{Math.round((raw || 0) * 100)}%</span>
           </div>
         ))}
 
         {live.genreDetectorStatus && live.genreDetectorStatus.mode !== 'maest' && (
-          <div style={{ marginTop: 'auto', color: '#fbbf24', fontSize: 11, lineHeight: 1.45 }}>
-            Genre model not loaded — genre follows tempo only (or your number keys).
-            <span style={{ color: '#777' }}> {live.genreDetectorStatus.detail}</span>
+          <div className={styles.footnote} style={{ marginTop: 'auto', color: 'var(--orange)' }} title={live.genreDetectorStatus.detail || ''}>
+            Genre model not installed. Genre follows tempo only; use keys 1–8 to choose.
           </div>
         )}
-      </div>
+      </section>
 
-      {/* Panel 2: Audio */}
-      <div
+      {/* Tempo and audio */}
+      <section
         className={`${styles.panel} ${styles.audioPanel}`}
-        style={dropFlash ? { boxShadow: 'inset 0 0 0 2px #f59e0b' } : {}}
+        style={dropFlash ? { boxShadow: 'inset 0 0 0 2px var(--orange)' } : {}}
       >
-        <div className={styles.panelTitle}>
-          Audio
-          {dropFlash && <span style={{ marginLeft: 10, color: '#f59e0b', fontWeight: 700 }}>DROP</span>}
+        <div className={styles.panelHead}>
+          <h2 className={styles.panelTitle}>
+            Tempo
+            {dropFlash && <span className={`${styles.badge} ${styles.badgeOrange}`} style={{ marginLeft: 8 }}>Drop</span>}
+          </h2>
+          <button
+            className={`${styles.btnSmall} ${live.isCapturing ? styles.btnOn : styles.btnAccent}`}
+            onClick={() => (live.isCapturing
+              ? stopAudio({ userInitiated: true })
+              : startAudio(audioDeviceId, { userInitiated: true }))}
+          >
+            {isStarting ? 'Starting…' : live.isCapturing ? '● Listening' : 'Start Listening'}
+          </button>
         </div>
 
         {live.audioError && (
-          <div style={{ marginBottom: 12, color: '#fca5a5', fontSize: 11, lineHeight: 1.4 }}>{live.audioError}</div>
+          <div className={styles.footnote} style={{ color: 'var(--red)', marginBottom: 8 }} role="alert">
+            {/denied|not ?allowed/i.test(live.audioError)
+              ? 'The microphone is not allowed yet. Allow GMA3 Disco Pilot in System Settings → Privacy & Security → Microphone, then press Start Listening.'
+              : live.audioError}
+          </div>
         )}
 
-        <div className={styles.bpmDisplay}>{overrides.manualBpm ?? (live.bpm || '--')}</div>
-        <div className={styles.bpmLabel}>BPM{overrides.manualBpm ? ' (manual)' : ''}</div>
-
-        <div className={styles.meter}>
-          <div className={styles.meterLabel}>
-            <span>Level</span>
-            <span>{Math.round((live.energy || 0) * 1000) / 10}</span>
-          </div>
-          <div className={styles.meterTrack}>
-            <div
-              className={styles.meterFill}
-              style={{
-                width: `${Math.min((live.energy || 0) / 0.2 * 100, 100)}%`,
-                background: dropFlash ? '#f59e0b' : live.energy > 0.15 ? '#22c55e' : '#6366f1',
-              }}
-            />
-          </div>
+        <div className={styles.bpmRow}>
+          <div className={styles.bpmDisplay}>{overrides.manualBpm ?? (live.bpm || '–')}</div>
+          <div className={styles.bpmLabel}>BPM{overrides.manualBpm ? ' · tapped' : ''}</div>
         </div>
 
-        <div className={styles.gainSection}>
-          <div className={styles.gainHeader}>
-            <span>Input Gain</span>
-            <span>{inputGain.toFixed(2)}×</span>
+        <div className={styles.meterLabel}><span>Input level</span></div>
+        <div className={styles.meterTrack}>
+          <div
+            className={styles.meterFill}
+            style={{
+              width: `${Math.min((live.energy || 0) / 0.2 * 100, 100)}%`,
+              background: dropFlash ? 'var(--orange)' : live.energy > 0.15 ? 'var(--green)' : 'var(--accent)',
+            }}
+          />
+        </div>
+
+        <div style={{ marginTop: 'auto' }}>
+          <div className={styles.meterLabel}>
+            <span>Input gain</span>
+            <span className={styles.num}>{inputGain.toFixed(2)}×</span>
           </div>
           <div className={styles.gainControls}>
             <input
               className={styles.gainSlider}
               type="range"
+              aria-label="Input gain"
               min={MIN_INPUT_GAIN}
               max={MAX_INPUT_GAIN}
               step={0.05}
               value={inputGain}
               onChange={(e) => setGain(Number(e.target.value), { immediate: true, trackAsAutoTarget: true })}
             />
-            <button
-              className={`${styles.autoGainBtn} ${autoInputGain ? styles.autoGainBtnActive : ''}`}
-              onClick={() => {
-                if (!autoInputGain) autoGainTargetRef.current = inputGain
-                setAutoInputGain(!autoInputGain)
-              }}
-              title="Check the input level every minute and trim the gain"
-            >
-              {autoInputGain ? 'Auto On' : 'Auto Off'}
-            </button>
+            <label className={styles.inlineCheck} title="Check the input level every minute and trim the gain">
+              <input
+                type="checkbox"
+                checked={autoInputGain}
+                onChange={() => {
+                  if (!autoInputGain) autoGainTargetRef.current = inputGain
+                  setAutoInputGain(!autoInputGain)
+                }}
+              />
+              Auto
+            </label>
           </div>
-          {autoGainStatus && (
-            <div style={{ marginTop: 6, color: '#667', fontSize: 10, lineHeight: 1.35 }}>{autoGainStatus}</div>
-          )}
-        </div>
+          {autoGainStatus && <div className={styles.footnote}>{autoGainStatus}</div>}
 
-        <div style={{ marginTop: 'auto' }}>
-          <div style={{ fontSize: 10, color: '#666', marginBottom: 4, textTransform: 'uppercase', letterSpacing: '0.08em' }}>
-            Input Device
-          </div>
           <select
-            style={{
-              width: '100%', background: '#12121a', color: '#aaa', border: '1px solid #1e1e2e',
-              borderRadius: 6, padding: '5px 8px', fontSize: 11, cursor: 'pointer',
-            }}
+            className={styles.select}
+            aria-label="Audio input"
             value={audioDeviceId || ''}
             onChange={async (e) => {
               const id = e.target.value || null
@@ -376,210 +360,169 @@ export default function Dashboard() {
               await startAudio(id, { userInitiated: true })
             }}
           >
-            <option value="">System default</option>
+            <option value="">Input: system default</option>
             {audioDevices.map((d) => (
               <option key={d.deviceId} value={d.deviceId}>{d.label || `Device ${d.deviceId.slice(0, 8)}`}</option>
             ))}
           </select>
         </div>
-      </div>
+      </section>
 
-      {/* Panel 3: On stage */}
-      <div className={`${styles.panel} ${styles.profilePanel}`}>
-        <div className={styles.panelTitle}>On Stage</div>
+      {/* On stage */}
+      <section className={`${styles.panel} ${styles.profilePanel}`}>
+        <h2 className={styles.panelTitle}>On Stage</h2>
         {!hasShow && (
-          <div style={{ color: '#fbbf24', fontSize: 12, lineHeight: 1.5, marginBottom: 12 }}>
-            No show set up yet. Open <strong>Setup</strong> to add your groups and build the looks,
+          <div className={styles.footnote} style={{ color: 'var(--orange)', marginBottom: 12 }}>
+            No show set up yet. Open <strong>Setup</strong> to add your lights and build the looks,
             or map your own sequences in <strong>Console</strong>.
           </div>
         )}
-        <div style={{ fontSize: 22, fontWeight: 800, color: stage.blackout ? '#ef4444' : (genreColors[stage.genre] || '#888') }}>
+        <div className={styles.stageLook} style={{ color: stage.blackout ? 'var(--red)' : (genreColors[stage.genre] || 'var(--label-2)') }}>
           {stage.blackout ? 'Blackout' : stage.genre ? `${stageProfile.label} · look ${stage.variant + 1}` : '—'}
         </div>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, margin: '10px 0 14px' }}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, margin: '10px 0 16px' }}>
           {[{ key: 'base', label: 'Base' }, ...EFFECTS, { key: 'hit', label: 'Flash' }].map((item) => (
-            <span
-              key={item.key}
-              style={{
-                fontSize: 11, padding: '3px 8px', borderRadius: 10,
-                border: `1px solid ${stage.active[item.key] ? '#166534' : '#1e1e2e'}`,
-                color: stage.active[item.key] ? '#86efac' : '#555',
-                background: stage.active[item.key] ? '#052e16' : 'transparent',
-              }}
-            >
+            <span key={item.key} className={`${styles.pill} ${stage.active[item.key] ? styles.pillOn : ''}`}>
               {item.label}
             </span>
           ))}
         </div>
-        <div style={{ fontSize: 10, color: '#666', textTransform: 'uppercase', letterSpacing: '0.08em', marginBottom: 6 }}>
-          Last commands
-        </div>
-        <div style={{ flex: 1, overflow: 'hidden', fontFamily: 'SF Mono, Menlo, monospace', fontSize: 11, lineHeight: 1.6 }}>
-          {recentCommands.length === 0 && <div style={{ color: '#555' }}>Nothing sent yet.</div>}
+        <div className={styles.meterLabel}><span>Last commands</span></div>
+        <div className={styles.commandLog}>
+          {recentCommands.length === 0 && <div style={{ color: 'var(--label-2)' }}>Nothing sent yet.</div>}
           {recentCommands.map((entry, i) => (
             <div
               key={`${entry.ts}-${i}`}
-              style={{ color: entry.ok ? '#9ca3af' : '#fca5a5', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}
+              style={{ color: entry.ok ? 'var(--label-2)' : 'var(--red)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}
               title={entry.error || entry.command}
             >
               {entry.ok ? '' : '✗ '}{entry.command}
             </div>
           ))}
         </div>
-      </div>
+      </section>
 
-      {/* Panel 4: Controls */}
-      <div className={`${styles.panel} ${styles.controlsPanel}`}>
-        <div className={styles.panelTitle}>Controls</div>
+      {/* Live controls */}
+      <section className={`${styles.panel} ${styles.controlsPanel}`}>
+        <h2 className={styles.panelTitle}>Live Controls</h2>
         <div className={styles.overrideGrid}>
           <button className={`${styles.overrideBtn} ${overrides.manualBpm ? styles.active : ''}`} onClick={tap}>
-            <div className={styles.overrideBtnLabel}>Tap BPM · Space</div>
-            <div className={styles.overrideBtnValue}>{overrides.manualBpm ? `${overrides.manualBpm} BPM` : 'Tap…'}</div>
+            <span>{overrides.manualBpm ? `Tapped ${overrides.manualBpm} BPM` : 'Tap Tempo'}</span><kbd>Space</kbd>
           </button>
           <button className={styles.overrideBtn} onClick={clearManualBpm} disabled={!overrides.manualBpm}>
-            <div className={styles.overrideBtnLabel}>BPM</div>
-            <div className={styles.overrideBtnValue}>{overrides.manualBpm ? 'Back to auto' : 'Auto ✓'}</div>
+            <span>{overrides.manualBpm ? 'Back to Auto Tempo' : 'Tempo is automatic'}</span>
           </button>
           <button className={styles.overrideBtn} onClick={() => engine.nextLook()}>
-            <div className={styles.overrideBtnLabel}>Look · N</div>
-            <div className={styles.overrideBtnValue}>Next look</div>
+            <span>Next Look</span><kbd>N</kbd>
           </button>
           <button className={styles.overrideBtn} onClick={() => engine.triggerDrop()}>
-            <div className={styles.overrideBtnLabel}>Moment · D</div>
-            <div className={styles.overrideBtnValue}>Drop!</div>
+            <span>Drop</span><kbd>D</kbd>
           </button>
-          <button
-            className={`${styles.overrideBtn} ${live.isCapturing ? styles.active : ''}`}
-            onClick={() => (live.isCapturing
-              ? stopAudio({ userInitiated: true })
-              : startAudio(audioDeviceId, { userInitiated: true }))}
-          >
-            <div className={styles.overrideBtnLabel}>Audio</div>
-            <div className={styles.overrideBtnValue}>{isStarting ? '…' : live.isCapturing ? '● Live' : '○ Off'}</div>
-          </button>
-          <button className={styles.overrideBtn} onClick={() => engine.resync()}>
-            <div className={styles.overrideBtnLabel}>Console · R</div>
-            <div className={styles.overrideBtnValue}>Resync</div>
+          <button className={styles.overrideBtn} onClick={() => engine.resync()} title="Send the current look and tempo to the console again">
+            <span>Resend to Console</span><kbd>R</kbd>
           </button>
         </div>
 
-        <div style={{ marginTop: 12 }}>
-          <button
-            onClick={() => setShowContextEditor((v) => !v)}
-            style={{ background: 'none', border: 'none', color: '#777', fontSize: 11, cursor: 'pointer', padding: '4px 0', textTransform: 'uppercase', letterSpacing: '0.08em' }}
-          >
-            {showContextEditor ? '▾' : '▸'} Tonight's genres
-          </button>
-          {showContextEditor && (
-            <div style={{ marginTop: 8, display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-              {TONIGHT_CONTEXTS.map((ctx) => {
-                const active = (session.tonightContexts || []).includes(ctx.id)
-                return (
-                  <button
-                    key={ctx.id}
-                    onClick={() => toggleContext(ctx.id)}
-                    style={{
-                      padding: '4px 10px', borderRadius: 14, fontSize: 11, cursor: 'pointer',
-                      border: `1px solid ${active ? '#6366f1' : '#1e1e2e'}`,
-                      background: active ? '#1e1e3a' : '#12121a',
-                      color: active ? '#a5b4fc' : '#777',
-                    }}
-                  >
-                    {ctx.label}
-                  </button>
-                )
-              })}
-            </div>
-          )}
-        </div>
+        <button className={styles.disclosure} aria-expanded={showContextEditor} onClick={() => setShowContextEditor((v) => !v)}>
+          {showContextEditor ? '▾' : '▸'} Tonight's genres
+        </button>
+        {showContextEditor && (
+          <div className={styles.genreChips}>
+            {TONIGHT_CONTEXTS.map((ctx) => {
+              const active = (session.tonightContexts || []).includes(ctx.id)
+              return (
+                <button
+                  key={ctx.id}
+                  aria-pressed={active}
+                  className={`${styles.genreChip} ${active ? styles.current : ''}`}
+                  onClick={() => toggleContext(ctx.id)}
+                >
+                  {ctx.label}
+                </button>
+              )
+            })}
+          </div>
+        )}
 
-        <div style={{ marginTop: 8, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
-          <button
-            onClick={() => setShowHistory((v) => !v)}
-            style={{ background: 'none', border: 'none', color: '#777', fontSize: 11, cursor: 'pointer', padding: '4px 0', textTransform: 'uppercase', letterSpacing: '0.08em', textAlign: 'left' }}
-          >
-            {showHistory ? '▾' : '▸'} History ({history.length})
-          </button>
-          {showHistory && (
-            <div style={{ marginTop: 6, overflowY: 'auto' }}>
-              {[...history].reverse().slice(0, 30).map((h, i) => (
-                <div key={i} style={{ display: 'flex', gap: 8, fontSize: 11, color: '#777', marginBottom: 3 }}>
-                  <span style={{ minWidth: 56 }}>
-                    {new Date(h.ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
-                  </span>
-                  <span style={{ color: genreColors[h.genre] || '#888' }}>{getProfile(h.genre).label}</span>
-                  <span>{h.bpm} BPM</span>
-                </div>
-              ))}
-              {history.length > 0 && (
-                <button className={styles.btnSmall} style={{ marginTop: 6 }} onClick={saveHistory}>Export CSV</button>
-              )}
-            </div>
-          )}
-        </div>
-      </div>
+        <button className={styles.disclosure} aria-expanded={showHistory} onClick={() => setShowHistory((v) => !v)}>
+          {showHistory ? '▾' : '▸'} History ({history.length})
+        </button>
+        {showHistory && (
+          <div style={{ overflowY: 'auto', minHeight: 0 }}>
+            {[...history].reverse().slice(0, 30).map((h, i) => (
+              <div key={i} className={styles.historyRow}>
+                <span className={styles.num}>
+                  {new Date(h.ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+                </span>
+                <span style={{ color: genreColors[h.genre] || 'var(--label-2)' }}>{getProfile(h.genre).label}</span>
+                <span className={styles.num}>{h.bpm} BPM</span>
+              </div>
+            ))}
+            {history.length > 0 && (
+              <button className={styles.btnSmall} style={{ marginTop: 6 }} onClick={saveHistory}>Export CSV…</button>
+            )}
+          </div>
+        )}
+      </section>
 
-      {/* Panel 5: Force genre + panic */}
-      <div className={`${styles.panel} ${styles.genreSelectorPanel}`}>
-        <div className={styles.panelTitle}>Force Genre · keys 1–8, 0 = auto</div>
+      {/* Genre override + panic */}
+      <section className={`${styles.panel} ${styles.genreSelectorPanel}`}>
+        <h2 className={styles.panelTitle}>Choose Genre</h2>
         <div className={styles.genreChips}>
+          <button
+            className={`${styles.genreChip} ${!overrides.lockedGenre ? styles.current : ''}`}
+            aria-pressed={!overrides.lockedGenre}
+            onClick={clearLockedGenre}
+          >
+            <kbd>0</kbd>Automatic
+          </button>
           {TONIGHT_CONTEXTS.map((ctx, index) => (
             <button
               key={ctx.id}
-              className={`${styles.genreChip} ${live.genre === ctx.id && !overrides.lockedGenre ? styles.current : ''} ${overrides.lockedGenre === ctx.id ? styles.locked : ''}`}
+              aria-pressed={overrides.lockedGenre === ctx.id}
+              className={`${styles.genreChip} ${overrides.lockedGenre === ctx.id ? styles.locked : ''}`}
               onClick={() => lockGenre(ctx.id)}
             >
-              <span style={{ opacity: 0.5, marginRight: 6 }}>{index + 1}</span>{ctx.label}
+              <kbd>{index + 1}</kbd>{ctx.label}
             </button>
           ))}
+        </div>
+
+        <div className={styles.panicRow}>
           <button
-            className={`${styles.genreChip} ${!overrides.lockedGenre ? styles.current : ''}`}
-            onClick={clearLockedGenre}
+            className={`${styles.panicBtn} ${whiteOn ? styles.panicWhiteOn : ''}`}
+            aria-pressed={whiteOn}
+            onClick={toggleWhite}
           >
-            <span style={{ opacity: 0.5, marginRight: 6 }}>0</span>Auto
+            {whiteOn ? 'White Is On' : 'All White'}
+          </button>
+          <button
+            className={`${styles.panicBtn} ${styles.panicBlackout} ${overrides.blackout ? styles.panicActive : ''}`}
+            aria-pressed={overrides.blackout}
+            onClick={() => setBlackout(!overrides.blackout)}
+          >
+            {overrides.blackout ? 'End Blackout' : 'Blackout'}<kbd>B</kbd>
+          </button>
+          <button
+            className={`${styles.panicBtn} ${overrides.holdFreeze ? styles.panicActive : ''}`}
+            aria-pressed={overrides.holdFreeze}
+            onClick={() => setHoldFreeze(!overrides.holdFreeze)}
+          >
+            {overrides.holdFreeze ? 'Unfreeze' : 'Freeze'}<kbd>F</kbd>
           </button>
         </div>
+      </section>
 
-        <div style={{ marginTop: 'auto', paddingTop: 12, borderTop: '1px solid #111118' }}>
-          <div style={{ fontSize: 10, color: '#666', textTransform: 'uppercase', letterSpacing: '0.08em', marginBottom: 8 }}>
-            Panic
-          </div>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 6 }}>
-            <button
-              className={`${styles.panicBtn} ${styles.panicWhite}`}
-              onClick={toggleWhite}
-              style={whiteOn ? { background: '#e0e0e0', color: '#000' } : {}}
-            >
-              {whiteOn ? 'White ON' : 'All White'}
-            </button>
-            <button
-              className={`${styles.panicBtn} ${styles.panicBlackout}`}
-              onClick={() => setBlackout(!overrides.blackout)}
-              style={overrides.blackout ? { background: '#000', borderColor: '#ef4444' } : {}}
-            >
-              {overrides.blackout ? 'UN-BLACKOUT' : 'Blackout · B'}
-            </button>
-            <button
-              className={`${styles.panicBtn} ${styles.panicFreeze}`}
-              onClick={() => setHoldFreeze(!overrides.holdFreeze)}
-              style={overrides.holdFreeze ? { borderColor: '#ef4444', color: '#fca5a5' } : {}}
-            >
-              {overrides.holdFreeze ? 'FROZEN' : 'Freeze · F'}
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {/* Panel 6: Effects */}
-      <div className={`${styles.panel} ${styles.phasersPanel}`}>
-        <div className={styles.panelTitle}>Effects</div>
+      {/* Effects */}
+      <section className={`${styles.panel} ${styles.phasersPanel}`}>
+        <h2 className={styles.panelTitle}>Effects</h2>
         {EFFECTS.filter((effect) => plan.sequences[effect.key] != null || session.actions?.[`on:${effect.key}`]).map((effect) => {
           const disabled = Boolean(overrides.disabledPhasers[effect.key])
           return (
             <div key={effect.key} className={styles.phaserRow}>
-              <span className={styles.phaserLabel}>
+              <span>
                 {effect.label}
-                {stage.active[effect.key] && <span style={{ marginLeft: 8, color: '#22c55e', fontSize: 11 }}>● on</span>}
+                {stage.active[effect.key] && <span style={{ marginLeft: 8, color: 'var(--green)', fontSize: 11 }}>● on</span>}
               </span>
               <label className={styles.toggleSwitch}>
                 <input
@@ -594,8 +537,8 @@ export default function Dashboard() {
             </div>
           )
         })}
-        <div className={styles.phaserRow} style={{ marginTop: 8, borderTop: '1px solid #1a1a28', paddingTop: 12 }}>
-          <span className={styles.phaserLabel}>Automatic drops</span>
+        <div className={styles.phaserRow}>
+          <span>Flash on drops automatically</span>
           <label className={styles.toggleSwitch}>
             <input
               type="checkbox"
@@ -607,11 +550,11 @@ export default function Dashboard() {
             <span className={styles.toggleSlider} />
           </label>
         </div>
-        <p style={{ fontSize: 11, color: '#666', marginTop: 12, lineHeight: 1.5 }}>
-          Switch an effect off to keep it off whatever the genre.
+        <p className={styles.footnote} style={{ marginTop: 12 }}>
+          An effect you switch off stays off whatever the genre.
           Movers change pattern every 3 minutes and on each drop.
         </p>
-      </div>
+      </section>
 
       {showConsole && <ConsolePanel plan={plan} onClose={() => setShowConsole(false)} />}
     </div>

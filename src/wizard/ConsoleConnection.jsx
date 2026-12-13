@@ -36,37 +36,31 @@ export default function ConsoleConnection({ compact = false }) {
     setBusy(false)
   }
 
-  const tones = {
-    ok: { background: '#052e16', border: '1px solid #166534', color: '#86efac' },
-    warn: { background: '#1c1917', border: '1px solid #a16207', color: '#fcd34d' },
-    bad: { background: '#2d0a0a', border: '1px solid #7f1d1d', color: '#fca5a5' },
-  }
-
   return (
     <div>
       {!compact && (
         <>
-          <h2 className={styles.stepTitle}>Console</h2>
+          <h2 className={styles.stepTitle}>Connect to your console</h2>
           <p className={styles.stepDesc}>
-            Disco Pilot types commands into the grandMA3 command line over OSC.
-            Works with a console or grandMA3 onPC — on this computer use 127.0.0.1.
+            Disco Pilot controls grandMA3 over the network. It works with a console or with
+            grandMA3 onPC. If onPC runs on this Mac, keep the address 127.0.0.1.
           </p>
         </>
       )}
 
       <div className={styles.card}>
-        <div className={styles.label}>On grandMA3</div>
-        <ol style={{ fontSize: 13, color: '#aaa', lineHeight: 1.9, paddingLeft: 20, marginTop: 10 }}>
-          <li><strong style={{ color: '#e0e0e0' }}>Menu → In &amp; Out → OSC</strong>, add a line (or edit one)</li>
-          <li>Set <strong style={{ color: '#e0e0e0' }}>Port</strong> 8000, <strong style={{ color: '#e0e0e0' }}>Prefix</strong> gma3, <strong style={{ color: '#e0e0e0' }}>Mode</strong> UDP</li>
-          <li>Set <strong style={{ color: '#e0e0e0' }}>Receive</strong> and <strong style={{ color: '#e0e0e0' }}>Receive Command</strong> to Yes</li>
-          <li>Turn on <strong style={{ color: '#e0e0e0' }}>Enable Input</strong> at the top of the OSC menu, and pick the network interface</li>
+        <div className={styles.label}>First, on grandMA3</div>
+        <ol style={{ lineHeight: 1.9, paddingLeft: 20 }}>
+          <li>Open <strong>Menu → In &amp; Out → OSC</strong> and add a line</li>
+          <li>Set <strong>Port</strong> to 8000, <strong>Prefix</strong> to gma3 and <strong>Mode</strong> to UDP</li>
+          <li>Set <strong>Receive</strong> and <strong>Receive Command</strong> to Yes</li>
+          <li>Turn on <strong>Enable Input</strong> at the top of the OSC menu</li>
         </ol>
       </div>
 
       <div className={styles.card}>
         <div className={styles.row}>
-          <div style={{ flex: 2 }}>
+          <div style={{ flex: 1 }}>
             <div className={styles.label}>Console IP address</div>
             <input
               className={styles.input}
@@ -75,39 +69,40 @@ export default function ConsoleConnection({ compact = false }) {
               onChange={(e) => updateOsc({ host: e.target.value })}
             />
           </div>
-          <div style={{ flex: 1 }}>
-            <div className={styles.label}>Port</div>
-            <input
-              type="number"
-              className={styles.input}
-              value={osc.port}
-              onChange={(e) => updateOsc({ port: Number(e.target.value) })}
-            />
-          </div>
-          <div style={{ flex: 1 }}>
-            <div className={styles.label}>Prefix</div>
-            <input
-              className={styles.input}
-              placeholder="(none)"
-              value={osc.prefix}
-              onChange={(e) => updateOsc({ prefix: e.target.value })}
-            />
-          </div>
-        </div>
-        <div className={styles.row} style={{ marginTop: 16, alignItems: 'center' }}>
-          <button className={styles.btnPrimary} onClick={connect} disabled={busy} style={{ minWidth: 190 }}>
-            {busy ? 'Sending…' : 'Connect + send test'}
+          <button className={styles.btnPrimary} onClick={connect} disabled={busy} style={{ minWidth: 130 }}>
+            {busy ? 'Sending…' : 'Test Connection'}
           </button>
-          {result && (
-            <div style={{ flex: 1, padding: '10px 16px', borderRadius: 8, fontSize: 13, ...tones[result.tone] }}>
-              {result.msg}
-            </div>
-          )}
         </div>
-        <p style={{ fontSize: 12, color: '#777', marginTop: 12, lineHeight: 1.6 }}>
-          OSC over UDP has no reply, so the app cannot know a command arrived — the console's
-          Command Line History is the proof. Commands go to <code>{oscClient.cmdAddress(osc.prefix)}</code>.
-        </p>
+
+        {result && <div className={`${styles.notice} ${styles[result.tone]}`} role="status">{result.msg}</div>}
+
+        <details className={styles.advanced} style={{ margin: '10px 0 0' }}>
+          <summary>Advanced</summary>
+          <div className={styles.row}>
+            <div style={{ flex: 1 }}>
+              <div className={styles.label}>Port</div>
+              <input
+                type="number"
+                className={styles.input}
+                value={osc.port}
+                onChange={(e) => updateOsc({ port: Number(e.target.value) })}
+              />
+            </div>
+            <div style={{ flex: 1 }}>
+              <div className={styles.label}>Prefix</div>
+              <input
+                className={styles.input}
+                placeholder="(none)"
+                value={osc.prefix}
+                onChange={(e) => updateOsc({ prefix: e.target.value })}
+              />
+            </div>
+          </div>
+          <p className={styles.hint}>
+            Commands go to <code>{oscClient.cmdAddress(osc.prefix)}</code>. The network gives no reply,
+            so the console's Command Line History is the proof a command arrived.
+          </p>
+        </details>
       </div>
     </div>
   )

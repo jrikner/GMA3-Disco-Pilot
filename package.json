@@ -56,6 +56,9 @@
       "dist/**/*",
       "electron/**/*",
       "public/**/*"
-    ]
+    ],
+    "directories": {
+      "output": "release"
+    }
   }
 }

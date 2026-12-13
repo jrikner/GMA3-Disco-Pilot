@@ -3,17 +3,6 @@ import useStore from '../store/appState.js'
 import { TONIGHT_CONTEXTS } from '../profiles/genreProfiles.js'
 import styles from './Wizard.module.css'
 
-const CONTEXT_ICONS = {
-  edm:       '⚡',
-  techno:    '🖤',
-  hiphop:    '🎤',
-  pop:       '✨',
-  eighties:  '🕹️',
-  latin:     '🌶️',
-  rock:      '🎸',
-  corporate: '🏢',
-}
-
 export default function GenreContext() {
   const { session, updateSession } = useStore()
   const selected = session.tonightContexts || []
@@ -27,50 +16,33 @@ export default function GenreContext() {
 
   return (
     <div>
-      <h2 className={styles.stepTitle}>Tonight's Context</h2>
+      <h2 className={styles.stepTitle}>What's playing tonight?</h2>
       <p className={styles.stepDesc}>
-        Select one or more genres that describe tonight's event.
-        The AI will heavily favour these genres when classifying music,
-        reducing false positives and improving response time.
-        You can change this during the show from the dashboard.
+        Pick the styles you expect. Disco Pilot leans towards them when it listens, so it
+        recognises the music faster. You can change this during the show.
       </p>
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(200px, 1fr))', gap: 12 }}>
-        {TONIGHT_CONTEXTS.map(ctx => {
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(210px, 1fr))', gap: 8 }}>
+        {TONIGHT_CONTEXTS.map((ctx) => {
           const isSelected = selected.includes(ctx.id)
           return (
             <button
               key={ctx.id}
+              role="checkbox"
+              aria-checked={isSelected}
+              className={`${styles.option} ${isSelected ? styles.selected : ''}`}
               onClick={() => toggle(ctx.id)}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: 12,
-                padding: '16px 20px',
-                background: isSelected ? '#1e1e3a' : '#12121a',
-                border: `2px solid ${isSelected ? '#6366f1' : '#1e1e2e'}`,
-                borderRadius: 12,
-                cursor: 'pointer',
-                textAlign: 'left',
-                transition: 'all 0.2s',
-              }}
             >
-              <span style={{ fontSize: 24 }}>{CONTEXT_ICONS[ctx.id]}</span>
-              <span style={{ color: isSelected ? '#a5b4fc' : '#ccc', fontSize: 14, fontWeight: isSelected ? 600 : 400 }}>
-                {ctx.label}
-              </span>
-              {isSelected && (
-                <span style={{ marginLeft: 'auto', color: '#6366f1', fontSize: 16 }}>✓</span>
-              )}
+              {ctx.label}
+              {isSelected && <span className={styles.check} aria-hidden="true">✓</span>}
             </button>
           )
         })}
       </div>
 
       {selected.length === 0 && (
-        <p style={{ marginTop: 24, color: '#666', fontSize: 13 }}>
-          No context selected — the AI will consider all genres equally.
-          This works fine but may respond more slowly to unusual mixes.
+        <p className={styles.hint} style={{ marginTop: 16 }}>
+          Nothing selected: all styles are treated equally. That works, just a little slower.
         </p>
       )}
     </div>
