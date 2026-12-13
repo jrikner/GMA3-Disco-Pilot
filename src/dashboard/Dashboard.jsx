@@ -354,8 +354,10 @@ export default function Dashboard() {
         )}
 
         <div className={styles.bpmRow}>
-          <div className={styles.bpmDisplay}>{overrides.manualBpm ?? (live.bpm || '–')}</div>
-          <div className={styles.bpmLabel}>BPM{overrides.manualBpm ? ' · tapped' : ''}</div>
+          {overrides.manualBpm ?? live.bpm
+            ? <div className={styles.bpmDisplay}>{overrides.manualBpm ?? live.bpm}</div>
+            : <div className={`${styles.bpmDisplay} ${styles.bpmEmpty}`} role="img" aria-label="no tempo yet">No tempo yet</div>}
+          {(overrides.manualBpm ?? live.bpm) ? <div className={styles.bpmLabel}>BPM{overrides.manualBpm ? ' · tapped' : ''}</div> : null}
         </div>
 
         <div className={styles.meterLabel}><span>Input level</span></div>

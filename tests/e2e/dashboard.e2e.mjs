@@ -77,6 +77,12 @@ try {
   await page.getByRole('button', { name: /Continue: Dashboard E2E/ }).click()
   await page.getByText('On Stage').waitFor()
 
+  // Empty tempo: a light placeholder with an accessible name, not a heavy dash.
+  const tempo = page.getByLabel('no tempo yet')
+  await tempo.waitFor({ timeout: 3000 })
+  assert.notEqual((await tempo.innerText()).trim(), '–', 'no bare en dash at tempo size')
+  if (shots) { fs.mkdirSync(shots, { recursive: true }); await page.screenshot({ path: path.join(shots, 'dashboard-empty-tempo.png') }) }
+
   // Silent input: a visible, announced hint naming the input and the picker.
   const hint = page.getByRole('status').filter({ hasText: /No signal/ })
   await hint.waitFor({ timeout: 15000 })
