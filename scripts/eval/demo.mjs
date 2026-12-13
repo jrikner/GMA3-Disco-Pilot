@@ -7,7 +7,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { DIR } from './analyze.mjs'
-import { COLOUR_POOL, MOVEMENT_POOL, DIMMER_POOL, MATRICKS_POOL, STROBE, SECTION_TABLE, DEFAULT_SECTION_ROW, chooseSongIdentity, nextMatricks, sectionState } from '../../src/engine/looks.js'
+import { COLOUR_POOL, MOVEMENT_POOL, DIMMER_POOL, MATRICKS_POOL, STROBE, FADE_BEATS, chooseSongIdentity, nextMatricks, sectionState } from '../../src/engine/looks.js'
 import { colourEntryColors } from '../../src/ma3/showPlan.js'
 
 const read = (f) => JSON.parse(fs.readFileSync(path.join(DIR, f)))
@@ -29,19 +29,23 @@ const tracks = read('index.json').map(({ id, name }) => {
   const genre = label.genre ?? 'pop'
   const identity = chooseSongIdentity(genre, 0.7, previous, rng, { positions: 0 })
   previous = identity
-  const row = SECTION_TABLE[genre] ?? DEFAULT_SECTION_ROW
+  let drops = 0
   let matricks = 'spread'
   const sections = a.live.sections.map((s, i, all) => {
     if (i) matricks = nextMatricks(matricks, rng, [matricks])
-    const state = (p, bars) => sectionState(identity, genre, s.section, p, bars)
+    const dropsSoFar = drops
+    if (s.section === 'drop') drops++
+    const state = (p, bars) => sectionState(identity, genre, s.section, p, bars, dropsSoFar)
+    let strobeBars = 0
+    while (strobeBars < 16 && state(0, strobeBars).strobe) strobeBars++
     return {
       t: s.t,
       end: all[i + 1]?.t ?? a.duration,
       section: s.section,
       matricks,
-      strobeBars: row[s.section]?.strobeBars || 0,
+      strobeBars,
       ramp: Array.from({ length: 11 }, (_, k) => state(k / 10, 99)), // build: by progress; others: all equal
-      strobe: state(0, 0).strobe,
+      strobe: strobeBars > 0,
     }
   })
   return {
@@ -56,5 +60,5 @@ const tracks = read('index.json').map(({ id, name }) => {
     marks: label.reviewed ? label.markers : null,
   }
 })
-fs.writeFileSync(path.join(DIR, 'demo.json'), JSON.stringify({ tracks, matricks: MATRICKS_POOL, dimmers: DIMMER_POOL, strobe: STROBE }))
+fs.writeFileSync(path.join(DIR, 'demo.json'), JSON.stringify({ tracks, matricks: MATRICKS_POOL, dimmers: DIMMER_POOL, strobe: STROBE, fadeBeats: FADE_BEATS }))
 console.log(`demo.json: ${tracks.length} tracks`)

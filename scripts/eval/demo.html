@@ -49,42 +49,62 @@ function phaseOf(i, m) {
 
 function sectionAt(t) { return tr.sections.find((s) => t >= s.t && t < s.end) ?? tr.sections[tr.sections.length - 1] }
 
+/** What each fixture does in section s at time t: { level, pan, tilt, spread } per fixture. */
+function render(s, t, beat) {
+  const bars = (t - s.t) / (beat * 4)
+  const prog = s.section === 'build' ? Math.min(1, Math.max(0, (t - s.t) / Math.max(1, s.end - s.t))) : 0
+  const st = s.ramp[Math.round(prog * 10)]
+  const strobing = s.strobe && bars >= 0 && bars < s.strobeBars
+  const m = data.matricks.find((x) => x.id === s.matricks)
+  const beats = t / beat
+  const dim = st.dimmer && data.dimmers.find((d) => d.id === st.dimmer.effect)
+  const f = tr.identity.movement
+  const span = (k) => { const v = (f?.steps ?? []).map((x) => x[k] ?? 0); return v.length ? (Math.max(...v) - Math.min(...v)) / 2 : 0 }
+  const out = []
+  for (let i = 0; i < N; i++) {
+    const ph = phaseOf(i, m)
+    let level = 1
+    if (dim) {
+      const v = dim.steps.map((x) => x.Dimmer / 100), hi = Math.max(...v), lo = Math.min(...v)
+      const cyc = (beats * st.dimmer.rate / dim.measure + ph) % 1
+      level = (lo + (hi - lo) * (0.5 + 0.5 * Math.cos(cyc * 2 * Math.PI))) * st.dimmer.intensity / 100
+    }
+    if (strobing && $('strobe').checked) level = (beats / data.strobe.measure) % 1 < 0.5 ? 1 : 0
+    let pan = 0, tilt = 0
+    if (st.movement && f) {
+      const c = (beats * st.movement.rate / 8 + ph) * 2 * Math.PI // rate 1 = one cycle per 2 bars
+      pan = span('Pan') * Math.sin(c)
+      tilt = span('Tilt') * Math.sin(c + ((f.phase?.Tilt ?? 0) * Math.PI / 180))
+    }
+    const spread = /tight|narrow|iris/.test(st.beam ?? '') ? 0.035 : /wide|frost/.test(st.beam ?? '') ? 0.11 : 0.065
+    out.push({ level, pan, tilt, spread })
+  }
+  return { out, st, strobing, m, dim, prog }
+}
+
 function draw() {
   requestAnimationFrame(draw)
   if (!tr) return
   const t = audio.currentTime
   const s = sectionAt(t)
   const beat = 60 / tr.bpm
-  const bars = (t - s.t) / (beat * 4)
-  const prog = s.section === 'build' ? Math.min(1, (t - s.t) / Math.max(1, s.end - s.t)) : 0
-  const st = s.ramp[Math.round(prog * 10)]
-  const strobing = s.strobe && bars < s.strobeBars
-  const m = data.matricks.find((x) => x.id === s.matricks)
-  const beats = t / beat
+  const cur = render(s, t, beat)
+  // short fades between looks, a snap only onto a drop (the engine's FADE_BEATS)
+  const prev = tr.sections[tr.sections.indexOf(s) - 1]
+  const fb = s.section === 'drop' ? data.fadeBeats.drop : s.section === 'breakdown' ? data.fadeBeats.breakdown : data.fadeBeats.effect
+  const k = prev && fb > 0 ? Math.min(1, (t - s.t) / (fb * beat)) : 1
+  const old = k < 1 ? render({ ...prev, end: s.t }, t, beat).out : null
+  const { st, strobing, m, dim, prog } = cur
 
   const w = stage.width = stage.clientWidth * devicePixelRatio, h = stage.height = stage.clientHeight * devicePixelRatio
   const g = stage.getContext('2d')
   g.fillStyle = '#000'; g.fillRect(0, 0, w, h)
   g.globalCompositeOperation = 'lighter'
-  const dim = st.dimmer && data.dimmers.find((d) => d.id === st.dimmer.effect)
-  for (let i = 0; i < N; i++) {
-    const ph = phaseOf(i, m)
-    let level = 1
-    if (dim) {
-      const cyc = (beats * st.dimmer.rate / dim.measure + ph) % 1
-      const [a, b] = dim.steps.map((x) => x.Dimmer / 100)
-      level = (b + (a - b) * (0.5 + 0.5 * Math.cos(cyc * 2 * Math.PI))) * st.dimmer.intensity / 100
-    }
-    if (strobing && $('strobe').checked) level = (beats / data.strobe.measure) % 1 < 0.5 ? 1 : 0
-    let pan = 0, tilt = 0
-    if (st.movement) {
-      const f = tr.identity.movement, c = (beats * st.movement.rate / 4 + ph) * 2 * Math.PI
-      const amp = (k) => ((f.steps[1][k] ?? 0) - (f.steps[0][k] ?? 0)) / 2
-      pan = amp('Pan') * Math.sin(c)
-      tilt = amp('Tilt') * Math.sin(c + ((f.phase?.Tilt ?? 0) * Math.PI / 180))
-    }
+  cur.out.forEach((now, i) => {
+    const mix = (key) => (old ? old[i][key] + (now[key] - old[i][key]) * k : now[key])
+    const level = mix('level'), pan = mix('pan'), tilt = mix('tilt'), spread = mix('spread') * w
     const x0 = w * (i + 0.5) / N, y0 = h * 0.06
-    const len = h * (0.78 + tilt / 100), spread = (st.beam === 'tight' ? 0.035 : st.beam === 'wide' ? 0.11 : 0.065) * w
+    const len = h * (0.78 + tilt / 100)
     const x1 = x0 + Math.tan(pan * Math.PI / 180) * len
     const c = tr.identity.colors[i % tr.identity.colors.length]
     const grad = g.createLinearGradient(x0, y0, x1, y0 + len)
@@ -92,14 +112,14 @@ function draw() {
     g.fillStyle = grad
     g.beginPath(); g.moveTo(x0 - 4, y0); g.lineTo(x0 + 4, y0); g.lineTo(x1 + spread, y0 + len); g.lineTo(x1 - spread, y0 + len); g.fill()
     g.fillStyle = css(c, 0.25 + 0.75 * level); g.beginPath(); g.arc(x0, y0, 7 * devicePixelRatio, 0, 7); g.fill()
-  }
+  })
   g.globalCompositeOperation = 'source-over'
 
   $('sec').textContent = s.section + (strobing ? ' · strobe' : '')
   $('sec').style.color = COL[s.section]
-  const row = (k, v) => `<div><b>${k}</b>${v}</div>`
+  const row = (key, v) => `<div><b>${key}</b>${v}</div>`
   $('now').innerHTML = row('Genre', tr.genre) + row('Tempo', Math.round(tr.bpm) + ' BPM') + row('Palette (held for the song)', tr.identity.colour)
-    + row('Form (held for the song)', tr.identity.movement?.label ?? 'none') + row('Movement now', st.movement ? `rate ×${st.movement.rate}` : 'off')
+    + row('Form (held for the song)', tr.identity.movement?.label ?? 'none') + row('Movement now', st.movement ? `one cycle per ${2 / st.movement.rate} bars` : 'off')
     + row('Dimmer effect now', st.dimmer ? `${dim.label}, ×${st.dimmer.rate}, ${st.dimmer.intensity}%` : 'off')
     + row('Beam', st.beam ?? 'normal') + row('MAtricks variant', m.label) + row('Build progress', s.section === 'build' ? Math.round(prog * 100) + '%' : '–')
   drawBar(t)
