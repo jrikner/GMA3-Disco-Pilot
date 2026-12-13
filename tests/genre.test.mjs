@@ -76,3 +76,29 @@ test('a capture restart while inference is being retried still starts the detect
   assert.ok(second.node, 'detector started again')
   g.stopGenreDetector()
 })
+
+test('the tempo the app uses is the detector tempo, not folded by genre', async () => {
+  const h = await import('../src/audio/genreHeuristics.js')
+  for (const bpm of [172, 178, 65, 68, 124.5]) {
+    const pipeline = h.createGenrePipeline()
+    pipeline.onModel({ genre: bpm > 100 ? 'edm' : 'hiphop', scores: { edm: 0.4, hiphop: 0.4 } })
+    for (let i = 0; i < 40; i += 1) pipeline.onFrame(bpm)
+    assert.equal(pipeline.bpm, bpm)
+  }
+  assert.equal(h.normalizeBpmByGenre, undefined, 'no genre fold left to call')
+})
+
+test('tempo never overrides a confident model verdict, and only tips a close call', async () => {
+  const h = await import('../src/audio/genreHeuristics.js')
+  const confident = h.createGenrePipeline()
+  confident.onFrame(85)
+  assert.equal(confident.onModel({ genre: 'edm', scores: { edm: 0.5, hiphop: 0.2, techno: 0.1 } }), 'edm')
+  for (let i = 0; i < 100; i += 1) assert.equal(confident.onFrame(85), 'edm')
+  const close = h.createGenrePipeline()
+  close.onFrame(85)
+  assert.equal(close.onModel({ genre: 'edm', scores: { edm: 0.3, hiphop: 0.27 } }), 'hiphop')
+  // Tempo outside the band adds nothing.
+  const fast = h.createGenrePipeline()
+  fast.onFrame(140)
+  assert.equal(fast.onModel({ genre: 'edm', scores: { edm: 0.3, techno: 0.29 } }), 'edm')
+})

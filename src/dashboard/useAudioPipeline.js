@@ -15,11 +15,7 @@ import { startBPMDetector, stopBPMDetector } from '../audio/bpmDetector.js'
 import {
   initGenreDetector, startGenreDetector, stopGenreDetector, getGenreDetectorStatus,
 } from '../audio/genreDetector.js'
-import {
-  normalizeBpmByGenre, resolveAmbiguousGenre, inferFallbackGenreFromBpm, inferEdmTechnoRemapGenre,
-  getTopGenreScore, HIPHOP_AUTO_REMAP_MIN_BPM, HIPHOP_AUTO_REMAP_MAX_BPM, HIPHOP_AUTO_REMAP_SCORE_FLOOR,
-  HIPHOP_AUTO_REMAP_STABLE_FRAMES, EDM_TECHNO_REMAP_STABLE_FRAMES, GENRE_FALLBACK_MIN_STABLE_FRAMES,
-} from '../audio/genreHeuristics.js'
+import { createGenrePipeline } from '../audio/genreHeuristics.js'
 import { engine } from '../engine/show.js'
 
 export const MIN_INPUT_GAIN = 0.25
@@ -46,14 +42,6 @@ function percentile(values, ratio) {
 }
 const clock = () => new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
 
-function newCandidates() {
-  return {
-    fallback: { genre: null, count: 0 },
-    edmTechno: { genre: null, count: 0 },
-    hiphop: { genre: null, count: 0 },
-  }
-}
-
 export default function useAudioPipeline() {
   const updateLive = useStore((s) => s.updateLive)
   const audioDeviceId = useStore((s) => s.audioDeviceId)
@@ -70,10 +58,8 @@ export default function useAudioPipeline() {
   const startInFlightRef = useRef(false)
   const shouldRunRef = useRef(true)
   const retryTimerRef = useRef(null)
-  const adjustedBpmRef = useRef(null)
-  const lastModelGenreRef = useRef(null)
+  const genrePipelineRef = useRef(createGenrePipeline())
   const lastSignalAtRef = useRef(0)
-  const candidatesRef = useRef(newCandidates())
   const gainImmediateRef = useRef(true)
   const autoGainTargetRef = useRef(1.6)
   const autoGainCollectingRef = useRef(false)
@@ -107,25 +93,10 @@ export default function useAudioPipeline() {
     engine.onGenre(genre)
   }, [updateLive])
 
-  /** Run one "N stable frames then switch" vote. */
-  const vote = (slot, genre, needed) => {
-    const candidates = candidatesRef.current
-    if (!genre) { candidates[slot] = { genre: null, count: 0 }; return false }
-    if (candidates[slot].genre === genre) candidates[slot].count += 1
-    else candidates[slot] = { genre, count: 1 }
-    if (candidates[slot].count < needed) return false
-    candidates[slot] = { genre: null, count: 0 }
-    return true
-  }
-
   const handleBpmFrame = useCallback((frame) => {
     const state = useStore.getState()
-    const liveState = state.live || {}
     const locked = state.overrides.lockedGenre
-    const effectiveGenre = locked || liveState.genre || 'unknown'
-    const adjusted = normalizeBpmByGenre(frame.bpm, effectiveGenre, adjustedBpmRef.current)
-    if (Number.isFinite(adjusted)) adjustedBpmRef.current = adjusted
-    const bpm = Number.isFinite(adjusted) ? adjusted : frame.bpm
+    const bpm = frame.bpm // the detector's tempo, as it is
 
     if (autoGainCollectingRef.current) {
       autoGainSamplesRef.current.push({
@@ -151,63 +122,20 @@ export default function useAudioPipeline() {
       isSilent: frame.isSilent,
     })
 
-    if (!locked && !frame.isSilent) {
-      const currentGenre = liveState.genre || 'unknown'
-      const topGenres = Array.isArray(liveState.topGenres) ? liveState.topGenres : []
+    // Before the model's first verdict (or with no model at all), tempo alone may pick a genre.
+    const before = genrePipelineRef.current.genre
+    const genre = genrePipelineRef.current.onFrame(bpm, { silent: frame.isSilent })
+    if (!locked && genre !== before) applyGenre(genre, 0.25)
 
-      // Sustained hip-hop tempo with at least a hint from the model.
-      let hiphopVote = null
-      if (currentGenre !== 'hiphop' && bpm >= HIPHOP_AUTO_REMAP_MIN_BPM && bpm <= HIPHOP_AUTO_REMAP_MAX_BPM) {
-        const score = getTopGenreScore(topGenres, 'hiphop')
-        if (score >= HIPHOP_AUTO_REMAP_SCORE_FLOOR || bpm <= 96 || currentGenre === 'unknown') hiphopVote = 'hiphop'
-      }
-      if (vote('hiphop', hiphopVote, HIPHOP_AUTO_REMAP_STABLE_FRAMES)) {
-        applyGenre('hiphop', Math.max(0.3, getTopGenreScore(topGenres, 'hiphop') || liveState.genreConfidence || 0))
-      }
-
-      // EDM ↔ Techno by sustained tempo band.
-      let edmTechnoVote = null
-      if (currentGenre === 'edm' || currentGenre === 'techno') {
-        const remap = inferEdmTechnoRemapGenre(currentGenre, bpm)
-        if (remap !== currentGenre) edmTechnoVote = remap
-      }
-      if (vote('edmTechno', edmTechnoVote, EDM_TECHNO_REMAP_STABLE_FRAMES)) {
-        applyGenre(edmTechnoVote, Math.max(0.32, liveState.genreConfidence || 0))
-      }
-
-      // No model verdict yet (or no model at all): go by tempo.
-      let fallbackVote = null
-      if (currentGenre === 'unknown') {
-        const inferred = inferFallbackGenreFromBpm(bpm)
-        if (inferred !== 'unknown') fallbackVote = inferred
-      }
-      if (vote('fallback', fallbackVote, GENRE_FALLBACK_MIN_STABLE_FRAMES)) {
-        applyGenre(fallbackVote, 0.25)
-      }
-    }
-
-    engine.onFrame({ ...frame, bpm })
+    engine.onFrame(frame)
   }, [applyGenre, updateLive])
 
   const handleGenreResult = useCallback((result) => {
-    const state = useStore.getState()
-    if (state.overrides.holdFreeze) return
-    const liveState = state.live || {}
-    // The detector repeats its verdict every window: an unchanged one only refreshes the scores,
-    // so it does not undo a tempo decision made in between.
-    if (result.genre === lastModelGenreRef.current) {
-      updateLive({ topGenres: (result.topGenres || []).slice(0, 3) })
-      return
-    }
-    lastModelGenreRef.current = result.genre
-    const bpmHint = Number.isFinite(liveState.bpm) && liveState.bpm > 0 ? liveState.bpm : adjustedBpmRef.current
-    const genre = resolveAmbiguousGenre(result, bpmHint, liveState.genre)
-    const confidence = (result.topGenres || []).find((entry) => entry?.genre === genre)?.raw
-      ?? result.rawConfidence
-      ?? result.confidence
-      ?? 0
+    if (useStore.getState().overrides.holdFreeze) return
+    const genre = genrePipelineRef.current.onModel(result)
+    const confidence = result.scores?.[genre] ?? result.rawConfidence ?? 0
     applyGenre(genre, confidence, { topGenres: (result.topGenres || []).slice(0, 3) })
-  }, [applyGenre, updateLive])
+  }, [applyGenre])
 
   // ── Start / stop ──────────────────────────────────────────────────────────
 
@@ -230,9 +158,7 @@ export default function useAudioPipeline() {
     clearRetry()
     startInFlightRef.current = true
     setIsStarting(true)
-    adjustedBpmRef.current = null
-    lastModelGenreRef.current = null
-    candidatesRef.current = newCandidates()
+    genrePipelineRef.current = createGenrePipeline()
     const token = ++startTokenRef.current
     const stale = () => token !== startTokenRef.current
 
@@ -283,8 +209,7 @@ export default function useAudioPipeline() {
     if (userInitiated) shouldRunRef.current = false
     startTokenRef.current += 1
     clearRetry()
-    adjustedBpmRef.current = null
-    candidatesRef.current = newCandidates()
+    genrePipelineRef.current = createGenrePipeline()
     await teardown()
     lastSignalAtRef.current = 0
     updateLive({ isCapturing: false, noSignal: false })
