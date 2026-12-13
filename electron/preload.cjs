@@ -7,8 +7,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
   oscDisconnect: () => ipcRenderer.invoke('osc:disconnect'),
   oscStartReceive: (opts) => ipcRenderer.invoke('osc:startReceive', opts),
   onOscReceived: (cb) => {
-    ipcRenderer.on('osc:received', (_, data) => cb(data))
-    return () => ipcRenderer.removeAllListeners('osc:received')
+    // Several parts of the app listen at once (show import, live layout):
+    // stopping one must not stop the others.
+    const listener = (_, data) => cb(data)
+    ipcRenderer.on('osc:received', listener)
+    return () => ipcRenderer.removeListener('osc:received', listener)
   },
 
   // Permissions

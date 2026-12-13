@@ -57,6 +57,11 @@ export const DEFAULT_SHOW_CONFIG = {
   colorPresets: {}, // { red: '4.1', ... }
   positionPreset: '', // e.g. '2.1' or '2.1, 2.4, 2.7': Base takes the first, looks cycle through all
   buildPhasers: true,
+  // Live layout on the console (liveLayout.js)
+  liveLayout: false, // keep the console layout up to date from the dashboard
+  liveMacroStart: 901, // the first free block at or after these numbers is used
+  liveAppearanceStart: 901,
+  liveLayoutNumber: 0, // 0 = first free layout
 }
 
 export function lookCue(genre, variant = 0) {

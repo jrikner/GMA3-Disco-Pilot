@@ -86,7 +86,10 @@ export async function sendCmd(command, { action = null } = {}) {
   }
   if (entry.ok) sentCount += 1
   lastError = entry.ok ? null : entry.error
-  record(entry)
+  // Layout status goes out every few seconds; logging it would push the show's
+  // own commands out of the log. A failed one is still worth seeing.
+  if (entry.ok && action === 'layout') notify()
+  else record(entry)
   return { success: entry.ok, error: entry.error }
 }
 

@@ -17,6 +17,7 @@ import { engine, onShowEvent } from '../engine/show.js'
 import * as oscClient from '../osc/client.js'
 import useAudioPipeline, { MIN_INPUT_GAIN, MAX_INPUT_GAIN } from './useAudioPipeline.js'
 import ConsolePanel from './ConsolePanel.jsx'
+import useLiveLayout from './useLiveLayout.js'
 import { pingConsole } from '../ma3/importShow.js'
 import styles from './Dashboard.module.css'
 
@@ -153,6 +154,23 @@ export default function Dashboard() {
     setWhiteOn(next)
     engine.setHit(next)
   }
+
+  // The console layout shows the same state and presses the same buttons.
+  useLiveLayout({
+    enabled: Boolean(session.show?.liveLayout),
+    white: whiteOn,
+    controls: {
+      lockGenre: setLockedGenre,
+      unlockGenre: clearLockedGenre,
+      nextLook: () => engine.nextLook(),
+      drop: () => engine.triggerDrop(),
+      toggleWhite,
+      toggleBlackout: () => setBlackout(!useStore.getState().overrides.blackout),
+      toggleFreeze: () => setHoldFreeze(!useStore.getState().overrides.holdFreeze),
+      resync: () => engine.resync(),
+      toggleEffect: togglePhaser,
+    },
+  })
 
   const toggleContext = (id) => {
     const current = session.tonightContexts || []
