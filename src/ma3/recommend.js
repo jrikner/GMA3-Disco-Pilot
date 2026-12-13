@@ -150,7 +150,8 @@ function recommendPosition(dump) {
 }
 
 function recommendNumbers(dump, show) {
-  const used = new Set(dump.seqUsed || [])
+  // The layered build writes MAtricks of the same numbers as its sequences: either taken makes a block unfree.
+  const used = new Set([...(dump.seqUsed || []), ...(dump.mat || []).map((m) => m.no)])
   const size = SEQUENCE_SLOTS.length
   // Past the block the reader checked nothing is known, so a start there is not free.
   const [first, last] = dump.seqRange || DEFAULT_CHECKED_RANGE

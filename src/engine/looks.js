@@ -15,6 +15,7 @@
 import { GENRES } from '../ma3/commands.js'
 
 const ANY = ['*']
+const PEAK_AT = 0.9 // buildProgress from which a ramped rate is at its peak
 const INTENSITY_STEP = 10 // a rising intensity moves in steps this big, so a build sends a handful of levels, not one a frame
 
 /**
@@ -97,20 +98,22 @@ export const MATRICKS_POOL = [
  *   strobeBars strobe for this many bars from the start of the section
  *   beam       a BEAM_POOL id, or null for none
  * A [from, to] pair ramps with buildProgress: rates double in musical steps, intensities rise linearly.
+ * A rate that would put a speed master above 225 BPM is halved until it fits (the engine's fitRate),
+ * so fast-tempo builds start their dimmer ramp at half time to leave room to rise.
  */
 const BREAKDOWN = { movement: null, dimmer: { rate: 0.5, intensity: 40, effect: 'breathe' }, strobeBars: 0, beam: 'wide' }
 const STILL_BREAKDOWN = { movement: null, dimmer: null, strobeBars: 0, beam: 'wide' }
 
 export const SECTION_TABLE = {
   edm: {
-    verse: { movement: { rate: 1 }, dimmer: { rate: 1, intensity: 60 }, strobeBars: 0, beam: null },
-    build: { movement: { rate: [1, 4] }, dimmer: { rate: [1, 4], intensity: [60, 100] }, strobeBars: 0, beam: 'tight' },
+    verse: { movement: { rate: 1 }, dimmer: { rate: 0.5, intensity: 60 }, strobeBars: 0, beam: null },
+    build: { movement: { rate: [1, 4] }, dimmer: { rate: [0.5, 2], intensity: [60, 100] }, strobeBars: 0, beam: 'tight' },
     drop: { movement: { rate: 2 }, dimmer: { rate: 1, intensity: 100 }, strobeBars: 4, beam: 'tight' },
     breakdown: BREAKDOWN,
   },
   techno: {
-    verse: { movement: { rate: 1 }, dimmer: { rate: 1, intensity: 70 }, strobeBars: 0, beam: 'tight' },
-    build: { movement: { rate: [1, 4] }, dimmer: { rate: [1, 4], intensity: [70, 100] }, strobeBars: 0, beam: 'tight' },
+    verse: { movement: { rate: 1 }, dimmer: { rate: 0.5, intensity: 70 }, strobeBars: 0, beam: 'tight' },
+    build: { movement: { rate: [1, 4] }, dimmer: { rate: [0.5, 2], intensity: [70, 100] }, strobeBars: 0, beam: 'tight' },
     drop: { movement: { rate: 2 }, dimmer: { rate: 1, intensity: 100 }, strobeBars: 2, beam: 'tight' },
     breakdown: BREAKDOWN,
   },
@@ -199,9 +202,10 @@ export function chooseSongIdentity(genre, energy, previous = null, rng = Math.ra
   }
 }
 
-/** A different MAtricks variant from `current`. */
-export function nextMatricks(current, rng = Math.random) {
-  const options = MATRICKS_POOL.filter((m) => m.id !== current)
+/** A different MAtricks variant from `current`, and from what the running effects last showed (`shown`) when it can. */
+export function nextMatricks(current, rng = Math.random, shown = []) {
+  const fresh = MATRICKS_POOL.filter((m) => m.id !== current && !shown.includes(m.id))
+  const options = fresh.length ? fresh : MATRICKS_POOL.filter((m) => m.id !== current)
   return options[Math.min(options.length - 1, Math.floor(rng() * options.length))].id
 }
 
@@ -213,7 +217,9 @@ function ramp(value, progress, { musical = false } = {}) {
   if (!musical) return Math.round((from + (to - from) * p) / INTENSITY_STEP) * INTENSITY_STEP
   const steps = [from]
   while (steps[steps.length - 1] * 2 <= to) steps.push(steps[steps.length - 1] * 2)
-  return steps[Math.min(steps.length - 1, Math.floor(p * steps.length))]
+  // the top step is held back for the end of the build (its last bar or so), the rest spread before it
+  const top = steps.length - 1
+  return steps[p >= PEAK_AT ? top : Math.floor((p / PEAK_AT) * top)]
 }
 
 /**

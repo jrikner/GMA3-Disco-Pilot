@@ -70,8 +70,9 @@ test('build: rate and intensity rise monotonically with buildProgress, peak at t
     assert.ok(s.movement.rate >= last.move && s.dimmer.rate >= last.dim && s.dimmer.intensity >= last.level, `p=${p}`)
     last = { move: s.movement.rate, dim: s.dimmer.rate, level: s.dimmer.intensity }
   }
-  assert.deepEqual(last, { move: 4, dim: 4, level: 100 })
+  assert.deepEqual(last, { move: 4, dim: 2, level: 100 })
   assert.equal(sectionState(identity, 'edm', 'build', 0, 0).movement.rate, 1)
+  assert.ok(sectionState(identity, 'edm', 'build', 0.85, 0).movement.rate < 4, 'the peak waits for the end of the build')
 })
 
 test('drop: EDM strobes for the first 4 bars and keeps moving; pop never strobes', () => {

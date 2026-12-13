@@ -127,3 +127,9 @@ test('a sequence start outside the checked block is "not checked", never free', 
   assert.equal(recommend(checked, { seqStart: 1301 }).numbers.seqConflict, false)
   assert.equal(recommend({ ...checked, seqUsed: [...dump.seqUsed, 1303] }, { seqStart: 1301 }).numbers.seqConflict, true)
 })
+
+test('a block whose MAtricks numbers are taken is not recommended', () => {
+  const taken = recommend({ ...dump, mat: [{ no: 905, name: 'Operator wings' }] }, { seqStart: 903 }).numbers
+  assert.equal(taken.seqConflict, true)
+  assert.ok(taken.seqStart > 905, `suggests ${taken.seqStart}`)
+})

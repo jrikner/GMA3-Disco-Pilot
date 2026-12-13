@@ -52,6 +52,17 @@ const PHRASE_SLACK_BEATS = 4 // a phrase start this close to the end of the hold
 // ponytail: a detector flapping between build and breakdown would change the look every frame; one
 // bar between section-driven changes. Drop it once the section detector holds its sections.
 const SECTION_LOOK_MIN_BARS = 1
+// One real track can trip several song signals (the tempo jumps, then the genre detector catches
+// up): after a new song identity, automatic song changes wait this long. Next Look always works.
+const SONG_SETTLE_MS = 20000
+const SPEED_MASTER_MAX_BPM = 225 // speed masters accept 0–225 BPM (commands.js)
+
+/** bpm × rate, halving the rate until it fits on a speed master, so a fast rate stays on the beat. */
+export function fitRate(bpm, rate) {
+  let r = rate
+  while (r > 1 && bpm * r > SPEED_MASTER_MAX_BPM) r /= 2
+  return bpm * r
+}
 
 /** How many beats a look holds before the next colour variant. */
 export function lookHoldBeats(profile) {
@@ -74,6 +85,8 @@ export function createLightingEngine({
   clearTimer = (id) => clearTimeout(id),
   random = Math.random,
   onEvent = () => {},
+  createSections = createSectionDetector, // injectable so a test can script the sections
+
 } = {}) {
   let plan = null
   let actions = {}
@@ -121,6 +134,10 @@ export function createLightingEngine({
     layerSent: {}, // layer key → what was last sent for it
     layers: null, // the last section state
     rates: { beat: 1, move: 1 },
+    songAt: -Infinity,
+    songCorrected: false,
+    previousIdentity: null,
+    shownMatricks: {}, // effect layer → the variant it last ran with
   }
   let hitTimer = null
   let bpmWindow = [] // [{ t, bpm }] of recent non-silent frames
@@ -175,8 +192,8 @@ export function createLightingEngine({
       if (since < BPM_MIN_INTERVAL_MS) return
     }
     const rates = layered() ? state.rates : { beat: 1, move: 1 }
-    const beat = Math.round(bpm * rates.beat)
-    const move = Math.round(movementBpm(bpm, profile) * rates.move * 10) / 10
+    const beat = Math.round(fitRate(bpm, rates.beat))
+    const move = Math.round(fitRate(movementBpm(bpm, profile), rates.move) * 10) / 10
     if (profile.bpmTracking !== false || force) {
       emit('bpm', plan ? speedMasterBpm(plan.speedMasters.beat, beat) : '', { bpm: beat })
     }
@@ -250,18 +267,32 @@ export function createLightingEngine({
 
   // ── Layered looks ───────────────────────────────────────────────────────────
 
+  /** reason: 'start' | 'manual' (Next Look, a genre lock) always; 'tempo' | 'silence' | 'genre' settle. */
   function newSong(reason) {
     const genre = state.genre || fallbackGenre
+    let previous = state.identity
+    if (reason !== 'manual' && reason !== 'start' && state.identity && now() - state.songAt < SONG_SETTLE_MS) {
+      // Inside the settle time only one correction: the genre detector naming this song's real genre.
+      if (reason !== 'genre' || state.songCorrected || state.identity.genre === genre) return
+      state.songCorrected = true
+      previous = state.previousIdentity // still never the song before
+    } else {
+      state.songAt = now()
+      state.songCorrected = false
+      state.previousIdentity = state.identity
+    }
     // ponytail: the genre's movement speed stands in for live energy until energy is calibrated.
     const energy = getProfile(genre).movementSpeed ?? 0.5
-    state.identity = chooseSongIdentity(genre, energy, state.identity, random, { positions: plan?.positions ?? 0 })
-    state.matricks = nextMatricks(state.matricks, random)
+    state.identity = chooseSongIdentity(genre, energy, previous, random, { positions: plan?.positions ?? 0 })
+    state.matricks = nextMatricks(state.matricks, random, Object.values(state.shownMatricks))
     onEvent({ type: 'song', reason, identity: state.identity })
   }
 
   /** The section the layers follow: a manual (or old-detector) drop holds 'drop' for its pulse. */
   function currentSection() {
     if (now() < state.dropUntil) return { section: 'drop', since: state.lastDropAt }
+    // The operator's drop switch off: the detector's drop is played as a verse (no drop row, no strobe).
+    if (state.section === 'drop' && !state.dropDetection) return { section: 'verse', since: state.sectionSince }
     return { section: state.section, since: state.sectionSince }
   }
 
@@ -275,7 +306,7 @@ export function createLightingEngine({
       // MAtricks is the variation inside a song: a new section gets a new variant
       // (at most once a bar, against a detector that flaps between sections)
       if (state.layerSection !== undefined && now() - state.lastLookAt >= SECTION_LOOK_MIN_BARS * 4 * beatMs()) {
-        state.matricks = nextMatricks(state.matricks, random)
+        state.matricks = nextMatricks(state.matricks, random, Object.values(state.shownMatricks))
         state.lastLookAt = now()
       }
       state.layerSection = section
@@ -310,10 +341,12 @@ export function createLightingEngine({
     layer('colour', true, `colour:${s.colour}`, goto('colour', poolCue(COLOUR_POOL, s.colour), colourFade), { fade: colourFade })
     if (s.position != null) layer('position', true, `position:${s.position + 1}`, goto('position', s.position + 1))
     if (movement) {
+      state.shownMatricks.movement = state.matricks
       layer('movement', true, `movement:${s.movement.form}:${state.matricks}`, goto('movement', effectCue(MOVEMENT_POOL, s.movement.form, state.matricks)))
     }
     if (dimmer) {
       layer('level', true, 'level:dimmer', seq.dimmer == null ? '' : sequenceLevel(seq.dimmer, s.dimmer.intensity), { level: s.dimmer.intensity })
+      state.shownMatricks.dimmer = state.matricks
       layer('dimmer', true, `dimmer:${s.dimmer.effect}:${state.matricks}`, goto('dimmer', effectCue(DIMMER_POOL, s.dimmer.effect, state.matricks)))
     }
     if (beam) layer('beam', true, `beam:${s.beam}`, goto('beam', poolCue(BEAM_POOL, s.beam)))
@@ -328,7 +361,7 @@ export function createLightingEngine({
 
   // ── Genre / look ────────────────────────────────────────────────────────────
 
-  function showGenre(genre, { fade } = {}) {
+  function showGenre(genre, { fade, reason = 'genre' } = {}) {
     const target = GENRES.includes(genre) ? genre : fallbackGenre
     const changed = target !== state.genre
     state.genre = target
@@ -336,7 +369,7 @@ export function createLightingEngine({
     if (state.blackout) return changed
     const profile = getProfile(target)
     if (layered()) {
-      if (changed || !state.identity) newSong('genre')
+      if (changed || !state.identity) newSong(reason)
       applyLayers({ fade: fade ?? profile.transitionTime })
     } else {
       sendLook(fade ?? profile.transitionTime)
@@ -436,7 +469,7 @@ export function createLightingEngine({
 
     lockGenre(genre) {
       state.lockedGenre = GENRES.includes(genre) ? genre : null
-      if (state.lockedGenre && state.running) showGenre(state.lockedGenre, { fade: 1 })
+      if (state.lockedGenre && state.running) showGenre(state.lockedGenre, { fade: 1, reason: 'manual' })
     },
 
     unlockGenre() {
@@ -483,7 +516,7 @@ export function createLightingEngine({
       }
 
       if (!sectionDetector || sectionGenre !== state.genre) {
-        sectionDetector = createSectionDetector({ genre: state.genre })
+        sectionDetector = createSections({ genre: state.genre })
         sectionGenre = state.genre
       }
       const section = sectionDetector.update({ ...frame, bpm: effectiveBpm(), nowMs: t })
@@ -514,7 +547,7 @@ export function createLightingEngine({
         const holdMs = lookHoldBeats(getProfile(state.genre || fallbackGenre)) * beatMs()
         if ((frame.downbeatConfidence ?? 0) > DOWNBEAT_CONFIDENT && phraseStarted
           && t - state.lastLookAt >= holdMs - PHRASE_SLACK_BEATS * beatMs()) {
-          state.matricks = nextMatricks(state.matricks, random)
+          state.matricks = nextMatricks(state.matricks, random, Object.values(state.shownMatricks))
           state.lastLookAt = t
         }
         applyLayers() // sends only what changed: section, build ramp, the end of the strobe bars
