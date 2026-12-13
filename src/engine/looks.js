@@ -64,8 +64,8 @@ export const DIMMER_POOL = [
  * Beam: `values` are absolute attribute values for groups that have the attribute
  * (`needs`, a group attribute flag). Strobe is its own entry with `strobe: true`:
  * a fast dimmer phaser above every other layer but the hit.
- * ponytail: Zoom values are written as plain numbers; whether the console reads them as degrees or
- * percent is unchecked. Gobo, focus, iris, texture and a real shutter strobe come with issue 116.
+ * Zoom is in degrees: onPC 2.5.1.1 stored `Zoom At 10` as 10° and `At 60` as each type's widest
+ * (35.3° and 55°). Gobo, focus, iris, texture and a real shutter strobe come with issue 116.
  */
 export const BEAM_POOL = [
   { id: 'tight', label: 'Tight beam', genres: ANY, energy: ['medium', 'wild'], needs: 'zoom', values: { Zoom: 10 } },
