@@ -1,7 +1,7 @@
 /**
  * Clobber check — Build writes to the console only after the console said the
- * exact sequences and speed masters it will write are free (or already the
- * app's own, by name). Pure: the dump comes from the show reader (reader.js).
+ * exact sequences, MAtricks and speed masters it will write are free (or
+ * already the app's own, by name). Pure: the dump comes from the show reader (reader.js).
  *
  * The rule, in one place:
  *   - targets are read from the commands that will be sent, not from settings,
@@ -36,6 +36,12 @@ const ALLOWED = [
   `Label Sequence \\d+(?: Cue \\d+)? ${NAME}`,
   `Set Sequence \\d+ Property ${NAME} ${NAME}`,
   `Label Master 3\\.\\d+ ${NAME}`,
+  // MAtricks variants (manual: keyword_matricks, keyword_reset, keyword_store, keyword_call)
+  'Reset Selection MAtricks',
+  `Set Selection MAtricks ${NAME} ${NUMBER}`,
+  'Store MAtricks \\d+ /Overwrite',
+  `Label MAtricks \\d+ ${NAME}`,
+  'Call MAtricks \\d+',
 ].map((shape) => new RegExp(`^${shape}$`))
 
 /** Why a command list may not be sent or exported, or [] when it may. */
@@ -52,12 +58,13 @@ export function scriptProblems(commands = []) {
 }
 
 /**
- * What a command list writes: `{ sequences, speedMasters }`, each target
- * `{ no, label }` with the label the script gives it (or null).
+ * What a command list writes: `{ sequences, speedMasters, matricks }`, each
+ * target `{ no, label }` with the label the script gives it (or null).
  */
 export function scriptTargets(commands = []) {
   const sequences = new Map()
   const speedMasters = new Map()
+  const matricks = new Map()
   const add = (map, no, label = null) => { if (!map.has(no) || label) map.set(no, label ?? map.get(no) ?? null) }
   for (const command of commands) {
     const text = String(command).trim()
@@ -67,14 +74,17 @@ export function scriptTargets(commands = []) {
     if (seqLabel) add(sequences, Number(seqLabel[1]), seqLabel[2])
     const masterLabel = text.match(/^Label Master 3\.(\d+) "([^"]*)"$/i)
     if (masterLabel) add(speedMasters, Number(masterLabel[1]), masterLabel[2])
+    for (const m of text.matchAll(/\bMAtricks (\d+)/gi)) add(matricks, Number(m[1]))
+    const matLabel = text.match(/^Label MAtricks (\d+) "([^"]*)"$/i)
+    if (matLabel) add(matricks, Number(matLabel[1]), matLabel[2])
   }
   const list = (map) => [...map].sort((a, b) => a[0] - b[0]).map(([no, label]) => ({ no, label }))
-  return { sequences: list(sequences), speedMasters: list(speedMasters) }
+  return { sequences: list(sequences), speedMasters: list(speedMasters), matricks: list(matricks) }
 }
 
 export function targetsKey(targets) {
-  const part = (list) => list.map((t) => `${t.no}=${t.label ?? ''}`).join(',')
-  return `seq:${part(targets.sequences)}|speed:${part(targets.speedMasters)}`
+  const part = (list = []) => list.map((t) => `${t.no}=${t.label ?? ''}`).join(',')
+  return `seq:${part(targets.sequences)}|speed:${part(targets.speedMasters)}|mat:${part(targets.matricks)}`
 }
 
 /**
@@ -96,6 +106,13 @@ export function checkTargets(dump, targets) {
       failed.push(`Sequence ${no} already holds ${names.has(no) ? `"${names.get(no)}"` : 'something'}.`)
     }
   }
+  // The reader leaves `mat` out when it could not read the MAtricks pool: then nothing is known.
+  const mats = dump.mat ? new Map(dump.mat.map((m) => [m.no, m.name])) : null
+  for (const { no, label } of targets.matricks || []) {
+    if (!mats) unknown.push(`MAtricks ${no} could not be read.`)
+    else if (no < first || no > last) unknown.push(`MAtricks ${no} is outside the checked block ${first}–${last}.`)
+    else if (mats.has(no) && !isOwnName(mats.get(no), label)) failed.push(`MAtricks ${no} already holds "${mats.get(no)}".`)
+  }
   for (const { no, label } of targets.speedMasters) {
     const master = (dump.speed || []).find((m) => m.no === no)
     if (!master) unknown.push(`Speed master ${no} could not be read.`)
@@ -111,7 +128,9 @@ function describe(targets) {
   const seq = targets.sequences.map((t) => t.no)
   const seqText = seq.length ? `sequences ${seq[0]}–${seq[seq.length - 1]}` : 'no sequences'
   const speed = targets.speedMasters.map((t) => t.no).join(' and ')
-  return `${seqText}${speed ? ` and speed master${targets.speedMasters.length > 1 ? 's' : ''} ${speed}` : ''}`
+  const mat = (targets.matricks || []).map((t) => t.no)
+  const matText = mat.length ? `, MAtricks ${mat[0]}–${mat[mat.length - 1]}` : ''
+  return `${seqText}${matText}${speed ? ` and speed master${targets.speedMasters.length > 1 ? 's' : ''} ${speed}` : ''}`
 }
 
 /**

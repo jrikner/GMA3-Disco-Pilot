@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react'
 import useStore from '../store/appState.js'
 import * as oscClient from '../osc/client.js'
 import {
-  buildShowPlan, NAMED_COLORS, SEQUENCE_SLOTS, parseScriptText, removalCommands, scriptToText,
+  buildShowPlan, NAMED_COLORS, parseScriptText, removalCommands, scriptToText,
 } from '../ma3/showPlan.js'
 import { generateLuaPlugin, generatePluginXml } from '../ma3/luaExport.js'
 import { importShow, pickReplyAddress, pingConsole } from '../ma3/importShow.js'
@@ -36,7 +36,7 @@ export default function BuildShow() {
   }, [generated, edited])
 
   const commands = parseScriptText(text)
-  const last = plan.sequences.looks + SEQUENCE_SLOTS.length - 1
+  const last = plan.seqStart + plan.slots.length - 1
   const running = progress && !progress.done
   // The check belongs to the live connection, not to what the host field says now.
   const link = oscClient.getStatus()
@@ -142,7 +142,7 @@ export default function BuildShow() {
     <div>
       <h2 className={styles.stepTitle}>Build the show</h2>
       <p className={styles.stepDesc}>
-        Disco Pilot stores its looks on your console in sequences {plan.sequences.looks}–{last}.
+        Disco Pilot stores its looks on your console in sequences {plan.seqStart}–{last}{Object.keys(plan.matricks).length ? ' and MAtricks of the same numbers' : ''}.
         It does not touch your executors, pages or other sequences.
       </p>
 
@@ -185,6 +185,15 @@ export default function BuildShow() {
         <label className={styles.checkboxLabel} style={{ marginTop: 14 }}>
           <input type="checkbox" checked={show.buildPhasers} onChange={(e) => updateShow({ buildPhasers: e.target.checked })} />
           Add movement and a dimmer pulse that follow the beat
+        </label>
+        <div className={styles.label} style={{ marginTop: 14 }}>How should looks be built?</div>
+        <label className={styles.checkboxLabel}>
+          <input type="radio" checked={show.looks !== 'cues'} onChange={() => updateShow({ looks: 'layers' })} />
+          In layers: colour, position, movement, dimmer effect and beam combine live, one palette per song
+        </label>
+        <label className={styles.checkboxLabel}>
+          <input type="radio" checked={show.looks === 'cues'} onChange={() => updateShow({ looks: 'cues' })} />
+          As 24 fixed look cues (the earlier build)
         </label>
       </div>
 
@@ -248,8 +257,8 @@ export default function BuildShow() {
               disabled={running || !oscClient.isReady() || removal.length === 0}
               title={removal.length ? '' : 'Check the console first: only sequences it names as Disco Pilot\'s are removed.'}
               onClick={() => {
-                const numbers = removal.filter((c) => c.startsWith('Delete')).map((c) => c.split(' ')[2])
-                if (window.confirm(`Delete sequences ${numbers.join(', ')} on the console? Only sequences labelled by Disco Pilot are removed.`)) push(removal)
+                const objects = removal.filter((c) => c.startsWith('Delete')).map((c) => c.split(' ').slice(1, 3).join(' '))
+                if (window.confirm(`Delete ${objects.join(', ')} on the console? Only objects labelled by Disco Pilot are removed.`)) push(removal)
               }}
             >
               Remove from Console…

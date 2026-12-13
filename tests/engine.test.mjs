@@ -4,11 +4,13 @@ import { createLightingEngine, listActions, lookHoldBeats, movementBpm } from '.
 import { buildShowPlan } from '../src/ma3/showPlan.js'
 import { getProfile } from '../src/profiles/genreProfiles.js'
 
+// The old 24-cue layout, kept as the fallback (`looks: 'cues'`); the layered engine is tested below.
 const plan = buildShowPlan({
   fixtureGroups: [
     { maGroupName: 'Movers', attributes: { pt: true, rgb: true } },
     { maGroupName: 'Pars', attributes: { rgb: true } },
   ],
+  show: { looks: 'cues' },
 })
 
 function rig(config = {}) {

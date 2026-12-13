@@ -9,11 +9,14 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'
-import { buildShowPlan, parseScriptText, removalCommands, scriptToText, SEQUENCE_SLOTS } from '../src/ma3/showPlan.js'
+import { buildShowPlan, CUE_SLOTS, parseScriptText, removalCommands, scriptToText, SEQUENCE_SLOTS } from '../src/ma3/showPlan.js'
+import { readerSource } from '../src/ma3/reader.js'
 import { buildGate, checkTargets, isOwnName, runBuild, scriptProblems, scriptTargets, targetsKey } from '../src/ma3/clobber.js'
 import { generateLuaPlugin } from '../src/ma3/luaExport.js'
 
-const dump = JSON.parse(fs.readFileSync(new URL('./fixtures/show-dump.json', import.meta.url)))
+const shown = JSON.parse(fs.readFileSync(new URL('./fixtures/show-dump.json', import.meta.url)))
+// The fixture predates the MAtricks read: this show has none in the block.
+const dump = { ...shown, mat: [] }
 const movers = { maGroupName: 'Movers', attributes: { pt: true, rgb: true } }
 const pars = { maGroupName: 'Pars', attributes: { rgb: true } }
 const commandsOf = (session) => parseScriptText(scriptToText(buildShowPlan(session).script))
@@ -29,6 +32,8 @@ const sessions = [
   { fixtureGroups: [movers, pars] },
   { fixtureGroups: [pars], show: { buildPhasers: false } },
   { fixtureGroups: [movers], show: { colorMode: 'presets', colorPresets: { red: '4.1' }, positionPreset: '2.1, 2.2' } },
+  { fixtureGroups: [{ ...movers, attributes: { ...movers.attributes, zoom: true } }, pars], show: { positionPreset: '2.1' } },
+  ...[{ fixtureGroups: [movers, pars] }, { fixtureGroups: [pars], show: { buildPhasers: false } }].map((s) => ({ ...s, show: { ...s.show, looks: 'cues' } })),
 ]
 
 test('no generated command list contains ClearAll; stores happen in Preview only', () => {
@@ -55,7 +60,7 @@ test('every store starts from a programmer with our groups knocked out', () => {
     const groups = session.fixtureGroups.map((g) => `Off Group "${g.maGroupName}"`)
     let chunk = []
     for (const command of commands) {
-      if (command.startsWith('Store ')) {
+      if (command.startsWith('Store Sequence')) {
         const firstValue = chunk.findIndex((c) => /^(Attribute|At |Step)/.test(c))
         for (const off of groups) {
           const at = chunk.lastIndexOf(off)
@@ -68,9 +73,15 @@ test('every store starts from a programmer with our groups knocked out', () => {
 })
 
 test('targets are read from the commands themselves', () => {
-  const targets = scriptTargets(commandsOf({ fixtureGroups: [movers, pars] }))
+  const layered = scriptTargets(commandsOf({ fixtureGroups: [{ ...movers, attributes: { ...movers.attributes, zoom: true } }, pars], show: { positionPreset: '2.1' } }))
+  assert.deepEqual(layered.sequences.map((s) => s.no), [901, 902, 903, 904, 905, 906, 907, 908])
+  assert.deepEqual(layered.sequences.map((s) => s.label), SEQUENCE_SLOTS.map((s) => s.label))
+  assert.deepEqual(layered.matricks.map((m) => m.no), [901, 902, 903, 904, 905, 906, 907, 908])
+  assert.ok(layered.matricks.every((m) => m.label.startsWith('DP MAtricks ')))
+  const targets = scriptTargets(commandsOf({ fixtureGroups: [movers, pars], show: { looks: 'cues' } }))
   assert.deepEqual(targets.sequences.map((s) => s.no), [901, 902, 903, 904, 905, 906, 907])
-  assert.deepEqual(targets.sequences.map((s) => s.label), SEQUENCE_SLOTS.map((s) => s.label))
+  assert.deepEqual(targets.sequences.map((s) => s.label), CUE_SLOTS.map((s) => s.label))
+  assert.deepEqual(targets.matricks, [])
   assert.deepEqual(targets.speedMasters.map((m) => m.no), [1, 2])
   assert.deepEqual(targets.speedMasters.map((m) => m.label), ['DP Beat', 'DP Move'])
   assert.deepEqual(scriptProblems(commandsOf({ fixtureGroups: [movers, pars] })), [])
@@ -89,8 +100,9 @@ test('clobber check against a real show dump', () => {
   // A rebuild: the slots hold the app's own sequences and labelled speed masters.
   const built = {
     ...dump,
-    seqUsed: [...dump.seqUsed, 903, 904, 905, 906, 907, 908, 909],
+    seqUsed: [...dump.seqUsed, 903, 904, 905, 906, 907, 908, 909, 910],
     seq: SEQUENCE_SLOTS.map((s) => ({ no: 903 + s.offset, name: s.label })),
+    mat: [{ no: 903, name: 'DP MAtricks Phase spread' }, { no: 904, name: 'DP MAtricks Unison#2' }],
     speed: dump.speed.map((m) => (m.no === 4 ? { ...m, name: 'DP Beat', refs: 3 } : m.no === 5 ? { ...m, name: 'DP Move', refs: 6 } : m)),
   }
   assert.equal(checkTargets(built, scriptTargets(commandsOf(free))).status, 'passed')
@@ -100,6 +112,12 @@ test('clobber check against a real show dump', () => {
   assert.ok(isOwnName('DP Hit#12', 'DP Hit'))
   for (const name of ['DP Hit #2', 'DP Hit#', 'DP Hit#2x', 'DP Hitter', 'X DP Hit', undefined]) assert.ok(!isOwnName(name, 'DP Hit'), name)
   // A console in Preview fails the check: Build would use the operator's preview programmer.
+  // MAtricks: an operator's object in the block fails; a dump without the MAtricks read knows nothing.
+  const theirs = checkTargets({ ...dump, mat: [{ no: 905, name: 'Operator wings' }] }, scriptTargets(commandsOf(free)))
+  assert.equal(theirs.status, 'failed')
+  assert.match(theirs.problems.join(' '), /MAtricks 905/)
+  assert.equal(checkTargets(shown, scriptTargets(commandsOf(free))).status, 'not-checked')
+  assert.equal(checkTargets(shown, scriptTargets(commandsOf({ ...free, show: { ...free.show, looks: 'cues' } }))).status, 'passed', 'the old layout writes no MAtricks')
   const preview = checkTargets({ ...dump, preview: true }, scriptTargets(commandsOf(free)))
   assert.equal(preview.status, 'failed')
   assert.match(preview.problems.join(' '), /Preview/)
@@ -153,6 +171,7 @@ test('build gate: only a passed check for exactly these numbers and this console
   for (const line of [
     'Store Preset 4.7', 'Delete Sequence 903 Thru /NoConfirmation', 'Copy Sequence 903 At 5',
     'Assign Sequence 903 At Page 1.201', 'Del Seq 5', 'Macro 3', 'Clear', 'Preview Off', 'ClearAll',
+    'Delete MAtricks 903 /NoConfirmation', 'Assign MAtricks 4 At Cue 1 Part 0.1', 'Store MAtricks 903', 'Copy MAtricks 1 At 903',
   ]) {
     const edited = ['Preview On', ...body.slice(0, 5), line, ...body.slice(5), 'Preview Off']
     const gate = buildGate({ commands: edited, check: passedCheck(edited), host: HOST })
@@ -173,6 +192,19 @@ test('removal deletes only sequences the console names as the app\'s own', () =>
     'Delete Sequence 903 /NoConfirmation', 'Delete Sequence 907 /NoConfirmation',
   ])
   assert.ok(!commands.some((c) => /Thru/.test(c)))
+  // the layered layout's labels and its MAtricks count too
+  const layered = { ...dump, seq: [{ no: 901, name: 'DP Colour' }, { no: 905, name: 'DP Dimmer FX#3' }], mat: [{ no: 901, name: 'DP MAtricks Phase spread' }, { no: 902, name: 'Operator' }, { no: 908, name: 'DP MAtricks Shuffle' }] }
+  assert.deepEqual(removalCommands(plan, layered).filter((c) => c.startsWith('Delete')), [
+    'Delete Sequence 901 /NoConfirmation', 'Delete Sequence 905 /NoConfirmation',
+    'Delete MAtricks 901 /NoConfirmation', 'Delete MAtricks 908 /NoConfirmation',
+  ])
+})
+
+test('the reader reports the MAtricks pool, and leaves it out when it cannot read it', () => {
+  const lua = readerSource()
+  assert.match(lua, /DataPool\(\)\.MAtricks/)
+  assert.match(lua, /mat = mat/)
+  assert.ok(!/["\\]/.test(lua), 'no double quotes or backslashes on the command line')
 })
 
 const hasLua = (() => { try { execFileSync('lua', ['-v'], { stdio: 'ignore' }); return true } catch { return false } })()
@@ -181,13 +213,13 @@ test('the Lua plugin runs the same check and refuses on a clash', { skip: !hasLu
   const free = { fixtureGroups: [movers, pars], show: { seqStart: 903, beatSpeedMaster: 4, moveSpeedMaster: 5 } }
   const lua = generateLuaPlugin(commandsOf(free))
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dp-lua-'))
-  const run = (sequences, speed, { startInPreview = false, previewWorks = true } = {}) => {
+  const run = (sequences, speed, { startInPreview = false, previewWorks = true, mats = '{}' } = {}) => {
     const fake = `
       local env = '${startInPreview ? 'Preview' : 'Normal'}'
       function Programmer() return { Parent = function() return { Name = env } end } end
       local seqs = {${sequences.map(([no, name]) => `[${no}] = { Name = '${name}' }`).join(', ')}}
       local speed = {${speed.map(([no, name, refs]) => `[${no}] = { Name = '${name}', GetReferences = function() return {${Array(refs).fill('1').join(',')}} end }`).join(', ')}}
-      function DataPool() return { Sequences = seqs } end
+      function DataPool() return { Sequences = seqs, MAtricks = ${mats} } end
       function ShowData() return { Masters = { Speed = speed } } end
       sent = 0
       function Cmd(c)
@@ -204,11 +236,16 @@ test('the Lua plugin runs the same check and refuses on a clash', { skip: !hasLu
   }
   const defaults = [[4, 'Speed4', 0], [5, 'Speed5', 0]]
   assert.match(run([[901, 'Song A']], defaults), /SENT [1-9]\d*/)
-  const clash = run([[905, 'Operator FX']], defaults)
+  const clash = run([[906, 'Operator FX']], defaults)
   assert.match(clash, /SENT 0/)
-  assert.match(clash, /905/)
+  assert.match(clash, /906/)
   assert.match(run([], [[4, 'Speed4', 2], [5, 'Speed5', 0]]), /SENT 0/)
-  assert.match(run([[903, 'DP Looks#2'], [904, 'DP Base']], [[4, 'DP Beat', 9], [5, 'DP Move', 4]]), /SENT [1-9]\d*/)
+  assert.match(run([[903, 'DP Colour#2'], [904, 'DP Base']], [[4, 'DP Beat', 9], [5, 'DP Move', 4]]), /SENT [1-9]\d*/)
+  const matClash = run([], defaults, { mats: "{ [906] = { Name = 'Operator wings' } }" })
+  assert.match(matClash, /MAtricks 906/)
+  assert.match(matClash, /SENT 0/)
+  assert.match(run([], defaults, { mats: "{ [904] = { Name = 'DP MAtricks Unison' } }" }), /SENT [1-9]\d*/)
+  assert.match(run([], defaults, { mats: 'nil' }), /SENT 0/)
   const inPreview = run([], defaults, { startInPreview: true })
   assert.match(inPreview, /SENT 0/)
   assert.match(inPreview, /Preview/)

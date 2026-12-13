@@ -4,7 +4,7 @@ import { createConsoleWatch, PING_INTERVAL_MS, PING_TIMEOUT_MS, LOST_AFTER_MISSE
 import { createLightingEngine } from '../src/engine/lightingEngine.js'
 import { buildShowPlan } from '../src/ma3/showPlan.js'
 
-const plan = buildShowPlan({ fixtureGroups: [{ maGroupName: 'Movers', attributes: { pt: true, rgb: true } }] })
+const plan = buildShowPlan({ fixtureGroups: [{ maGroupName: 'Movers', attributes: { pt: true, rgb: true } }], show: { looks: 'cues' } })
 
 /** Fake clock, fake console that answers while `up`, and a real engine. */
 function rig() {

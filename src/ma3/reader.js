@@ -1,7 +1,7 @@
 /**
  * Show reader — a read-only Lua chunk the app pushes to the console to learn
  * what is in the running show (fixture types, groups, colour and position
- * presets, used sequences and their names, speed masters).
+ * presets, used sequences and their names, MAtricks, speed masters).
  *
  * It travels as command-line text (`Lua "..."` over OSC, the app's only way
  * in), so the source must survive the MA3 command line. Verified on onPC
@@ -161,6 +161,15 @@ local function read()
       push(seq, { no = i, name = s.Name })
     end
   end
+  local mat = nil
+  pcall(function()
+    local pool, found = DataPool().MAtricks, {}
+    for i = seqLo, seqHi do
+      local m = pool[i]
+      if m then push(found, { no = i, name = m.Name }) end
+    end
+    mat = found
+  end)
   local speed = {}
   for i = 1, 16 do
     pcall(function()
@@ -171,7 +180,7 @@ local function read()
   local show, preview = '', false
   pcall(function() show = Root().ManetSocket.Showfile end)
   pcall(function() preview = Programmer():Parent().Name == 'Preview' end)
-  return { v = 1, show = show, preview = preview, version = Version(), types = types, groups = groups, color = color, pos = pos, seqUsed = seqUsed, seq = seq, seqRange = { seqLo, seqHi }, speed = speed }
+  return { v = 1, show = show, preview = preview, version = Version(), types = types, groups = groups, color = color, pos = pos, seqUsed = seqUsed, seq = seq, seqRange = { seqLo, seqHi }, mat = mat, speed = speed }
 end
 local ok, result = pcall(read)
 if not ok then
