@@ -6,7 +6,7 @@
  * plain text an operator can read, test and override.
  *
  * Syntax sources (grandMA3 manual, v2.x):
- *   Goto Cue 4 Sequence 6 Fade 2        (Goto keyword / cue playback)
+ *   Goto Sequence 6 Cue 4 Fade 2        (sequence first: with the cue first, Fade is ignored on onPC 2.5.1)
  *   On Sequence 5 · Off Sequence 5      (On / Off keywords)
  *   Master 3.1 At BPM 42                (speed masters live in Master pool 3)
  */
@@ -35,7 +35,7 @@ function trimNumber(value, digits = 2) {
 }
 
 export function gotoCue(sequence, cue, fadeSeconds = null) {
-  const base = `Goto Cue ${cue} Sequence ${sequence}`
+  const base = `Goto Sequence ${sequence} Cue ${cue}`
   if (fadeSeconds == null || !Number.isFinite(fadeSeconds)) return base
   return `${base} Fade ${trimNumber(Math.max(0, fadeSeconds))}`
 }

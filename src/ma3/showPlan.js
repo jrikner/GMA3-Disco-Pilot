@@ -349,5 +349,5 @@ export function removalCommands(plan) {
   if (!numbers.length) return []
   const first = Math.min(...numbers)
   const last = Math.max(...numbers)
-  return [`Off Sequence ${first} Thru ${last}`, `Delete Sequence ${first} Thru ${last} /NoConfirm`]
+  return [`Off Sequence ${first} Thru ${last}`, `Delete Sequence ${first} Thru ${last} /NoConfirmation`]
 }

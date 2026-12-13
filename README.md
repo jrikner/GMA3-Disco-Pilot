@@ -4,7 +4,7 @@ An Electron app that listens to the room, follows the tempo and genre of the mus
 
 ## How it works
 
-- Everything is sent to the console as **command-line text** on one OSC address (`/gma3/cmd`), e.g. `Goto Cue 22 Sequence 901 Fade 1`, `Master 3.1 At BPM 125`.
+- Everything is sent to the console as **command-line text** on one OSC address (`/gma3/cmd`), e.g. `Goto Sequence 901 Cue 22 Fade 1`, `Master 3.1 At BPM 125`.
 - The app owns a block of **7 sequences** (default 901–907). It never touches your executors, pages or other sequences.
 - The setup builds those sequences for you by sending a build script over OSC (you can read and edit every line first, or export it as a Lua plugin).
 - Every action is **remappable**: in the dashboard, *Console → Commands* lets you replace any command with your own (for example `Go+ Sequence 12`) or silence it with `-`. If you already have a programmed show, point the app at it instead of building anything.

@@ -104,7 +104,7 @@ try {
   console.log(`detected BPM on screen: ${bpmText}`)
   console.log(cmds.map((c, i) => `  +${((live[i].t - t0) / 1000).toFixed(1)}s ${c}`).join('\n'))
 
-  assert.match(cmds[0], /^Goto Cue \d+ Sequence 901 Fade/, 'first thing on stage is a look')
+  assert.match(cmds[0], /^Goto Sequence 901 Cue \d+ Fade/, 'first thing on stage is a look')
   assert.ok(cmds.includes('On Sequence 902'), 'base intensity on')
   const tempos = cmds.filter((c) => c.startsWith('Master 3.1 At BPM')).map((c) => Number(c.split(' ').pop()))
   assert.ok(tempos.length >= 2, 'tempo sent and updated')
@@ -122,7 +122,7 @@ try {
   await page.keyboard.press('7') // rock
   await page.waitForTimeout(300)
   let fresh = (await osc()).slice(mark).map((m) => m.cmd)
-  assert.ok(fresh.some((c) => c.startsWith('Goto Cue 71 Sequence 901')), 'key 7 locks rock')
+  assert.ok(fresh.some((c) => c.startsWith('Goto Sequence 901 Cue 71')), 'key 7 locks rock')
 
   mark = (await osc()).length
   await page.keyboard.press('d')
@@ -140,7 +140,7 @@ try {
   await page.keyboard.press('b')
   await page.waitForTimeout(300)
   fresh = (await osc()).slice(mark).map((m) => m.cmd)
-  assert.ok(fresh.some((c) => c.startsWith('Goto Cue 7')), 'restore brings the locked look back')
+  assert.ok(fresh.some((c) => c.startsWith('Goto Sequence 901 Cue 7')), 'restore brings the locked look back')
 
   // Operator's own command for a look
   await page.getByRole('button', { name: 'Console', exact: true }).click()
@@ -162,7 +162,7 @@ try {
   await page.getByText('On Stage').waitFor()
   await page.waitForTimeout(1000)
   const after = (await osc()).map((m) => m.cmd)
-  assert.ok(after.some((c) => c.startsWith('Goto Cue')), 'after a restart the look goes straight back on')
+  assert.ok(after.some((c) => c.startsWith('Goto Sequence')), 'after a restart the look goes straight back on')
 
   assert.deepEqual(errors.filter((e) => !/models\/|Failed to load resource|GenreDetector/.test(e)), [], 'no page errors')
   console.log('E2E PASS')

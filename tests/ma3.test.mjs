@@ -15,8 +15,8 @@ const rig = {
 }
 
 test('command builders use documented MA3 syntax', () => {
-  assert.equal(gotoCue(901, 21, 1.5), 'Goto Cue 21 Sequence 901 Fade 1.5')
-  assert.equal(gotoCue(901, 21), 'Goto Cue 21 Sequence 901')
+  assert.equal(gotoCue(901, 21, 1.5), 'Goto Sequence 901 Cue 21 Fade 1.5')
+  assert.equal(gotoCue(901, 21), 'Goto Sequence 901 Cue 21')
   assert.equal(speedMasterBpm(1, 128), 'Master 3.1 At BPM 128')
   assert.equal(speedMasterBpm(2, 999), 'Master 3.2 At BPM 225')
   assert.equal(groupRef('Group 3'), 'Group 3')
@@ -69,7 +69,7 @@ test('preset plan covers colour-wheel groups and survives a text round trip', ()
   assert.ok(!cmds.some((c) => c.includes('ColorRGB')))
   assert.equal(plan.sequences.looks, 500)
   assert.deepEqual(parseScriptText(scriptToText(plan.script)), cmds)
-  assert.deepEqual(removalCommands(plan), ['Off Sequence 500 Thru 506', 'Delete Sequence 500 Thru 506 /NoConfirm'])
+  assert.deepEqual(removalCommands(plan), ['Off Sequence 500 Thru 506', 'Delete Sequence 500 Thru 506 /NoConfirmation'])
 })
 
 test('no movers / no phasers leaves those sequences out', () => {

@@ -40,7 +40,7 @@ test('start puts the fallback look, base and tempo on stage', () => {
   const { engine, take } = rig()
   engine.start()
   const cmds = take()
-  assert.equal(cmds[0], 'Goto Cue 41 Sequence 901 Fade 1.5') // pop, variant 1
+  assert.equal(cmds[0], 'Goto Sequence 901 Cue 41 Fade 1.5') // pop, variant 1
   assert.ok(cmds.includes('On Sequence 902'))
   assert.ok(cmds.includes('Master 3.1 At BPM 120'))
   assert.ok(cmds.includes('Off Sequence 907'))
@@ -60,7 +60,7 @@ test('genre change sends the look once and only toggles what changed', () => {
   take()
   assert.equal(engine.onGenre('techno'), true)
   const cmds = take()
-  assert.equal(cmds[0], 'Goto Cue 11 Sequence 901 Fade 1')
+  assert.equal(cmds[0], 'Goto Sequence 901 Cue 11 Fade 1')
   assert.ok(cmds.includes('On Sequence 906')) // techno has dimmer pulse, pop does not
   assert.ok(cmds.includes('On Sequence 903')) // movers circle
   assert.ok(!cmds.includes('On Sequence 902')) // base was already on
@@ -98,9 +98,9 @@ test('look advances on phrase boundaries and wraps', () => {
   for (let i = 0; i < 3; i++) {
     advance(phraseMs + 50)
     engine.onFrame(frame())
-    looks.push(...take().filter((c) => c.startsWith('Goto Cue')))
+    looks.push(...take().filter((c) => c.startsWith('Goto Sequence')))
   }
-  assert.deepEqual(looks.map((c) => c.split(' ')[2]), ['12', '13', '11'])
+  assert.deepEqual(looks.map((c) => c.split(' ')[4]), ['12', '13', '11'])
 })
 
 test('silence holds everything', () => {
@@ -132,7 +132,7 @@ test('drop: flash on then off after a beat, snap to next look, pulse for 16 beat
   engine.triggerDrop()
   let cmds = take()
   assert.equal(cmds[0], 'On Sequence 907')
-  assert.ok(cmds.includes('Goto Cue 42 Sequence 901 Fade 0'))
+  assert.ok(cmds.includes('Goto Sequence 901 Cue 42 Fade 0'))
   assert.ok(cmds.includes('On Sequence 906'))
   advance(500)
   assert.deepEqual(take(), ['Off Sequence 907'])
@@ -158,7 +158,7 @@ test('blackout turns everything off and nothing leaks until restore', () => {
   assert.deepEqual(take().filter((c) => !c.startsWith('Off')), [])
   engine.setBlackout(false)
   const on = take()
-  assert.ok(on.some((c) => c.startsWith('Goto Cue 2'))) // edm was remembered
+  assert.ok(on.some((c) => c.startsWith('Goto Sequence 901 Cue 2'))) // edm was remembered
   assert.ok(on.includes('On Sequence 902'))
 })
 
