@@ -6,7 +6,10 @@ import { createAssembler, pickReplyAddress } from '../src/ma3/importShow.js'
 import { recommend, buildPatch, classifyType, presetRgb, uncoveredGroups } from '../src/ma3/recommend.js'
 
 // A real answer from onPC 2.5.1.1 (scripts/capture-show-dump.mjs).
-const dump = JSON.parse(fs.readFileSync(new URL('./fixtures/show-dump.json', import.meta.url)))
+const captured = JSON.parse(fs.readFileSync(new URL('./fixtures/show-dump.json', import.meta.url)))
+// The capture predates the level read: these are the speed master levels the same show read back later.
+const LEVELS = { 4: 55.8, 5: 13, 16: 100 }
+const dump = { ...captured, speed: captured.speed.map((m) => ({ ...m, fader: LEVELS[m.no] ?? 50 })) }
 
 test('reader survives the MA3 command line', () => {
   assert.doesNotMatch(readerSource(), /["\\\n]|--|\]==\]/)
@@ -94,7 +97,8 @@ test('numbers move off sequences and speed masters the show already uses', () =>
   assert.equal(numbers.seqConflict, true) // 901 and 902 hold the operator's sequences
   for (let n = numbers.seqStart; n < numbers.seqStart + 7; n += 1) assert.ok(!dump.seqUsed.includes(n))
   assert.match(numbers.beatConflict, /SongSpd/)
-  assert.deepEqual([numbers.beatSpeedMaster, numbers.moveSpeedMaster], [4, 5])
+  // 4 and 5 have default names and no references, but their levels were moved: phasers may use them.
+  assert.deepEqual([numbers.beatSpeedMaster, numbers.moveSpeedMaster], [6, 7])
   const free = recommend({ ...dump, seqUsed: [], speed: dump.speed.map((m) => ({ ...m, refs: 0, name: `Speed${m.no}` })) }).numbers
   assert.deepEqual([free.seqStart, free.beatSpeedMaster, free.moveSpeedMaster, free.seqConflict], [901, 1, 2, false])
 })
@@ -107,7 +111,7 @@ test('apply builds session rows only for what was ticked', () => {
   assert.equal(patch.show.colorMode, 'presets')
   assert.equal(patch.show.colorPresets.red, '4.3')
   assert.equal(patch.show.positionPreset, '')
-  assert.equal(patch.show.beatSpeedMaster, 4)
+  assert.equal(patch.show.beatSpeedMaster, 6)
   const moving = buildPatch(rec, { groupNos: [1], useColors: false, usePosition: true, useNumbers: false })
   assert.equal(moving.show.positionPreset, '2.1001, 2.1003, 2.1005, 2.1006, 2.1009, 2.1010') // straight down, fans, ambient, creatives
   const untouched = buildPatch(rec, { groupNos: [], useColors: false, usePosition: false, useNumbers: false })

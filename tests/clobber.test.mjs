@@ -13,7 +13,9 @@ import { buildShowPlan, parseScriptText, removalCommands, scriptToText, SEQUENCE
 import { buildGate, checkTargets, isOwnName, runBuild, scriptProblems, scriptTargets, targetsKey } from '../src/ma3/clobber.js'
 import { generateLuaPlugin } from '../src/ma3/luaExport.js'
 
-const dump = JSON.parse(fs.readFileSync(new URL('./fixtures/show-dump.json', import.meta.url)))
+const shown = JSON.parse(fs.readFileSync(new URL('./fixtures/show-dump.json', import.meta.url)))
+// The fixture predates the speed master level read: its default masters sit at the default level.
+const dump = { ...shown, speed: shown.speed.map((m) => ({ ...m, fader: 50 })) }
 const movers = { maGroupName: 'Movers', attributes: { pt: true, rgb: true } }
 const pars = { maGroupName: 'Pars', attributes: { rgb: true } }
 const commandsOf = (session) => parseScriptText(scriptToText(buildShowPlan(session).script))
@@ -99,6 +101,13 @@ test('clobber check against a real show dump', () => {
   assert.equal(checkTargets(suffixed, scriptTargets(commandsOf(free))).status, 'passed')
   assert.ok(isOwnName('DP Hit#12', 'DP Hit'))
   for (const name of ['DP Hit #2', 'DP Hit#', 'DP Hit#2x', 'DP Hitter', 'X DP Hit', undefined]) assert.ok(!isOwnName(name, 'DP Hit'), name)
+  // Phasers that use a speed master do not count as its references (onPC 2.5.1.1): a moved level fails, an unread one is unknown.
+  const moved = checkTargets({ ...dump, speed: dump.speed.map((m) => (m.no === 5 ? { ...m, fader: 13 } : m)) }, scriptTargets(commandsOf(free)))
+  assert.equal(moved.status, 'failed')
+  assert.match(moved.problems.join(' '), /Speed master 5 \(Speed5\) has been moved/)
+  const unread = checkTargets(shown, scriptTargets(commandsOf(free)))
+  assert.equal(unread.status, 'not-checked')
+  assert.match(unread.problems.join(' '), /level of speed master 4 \(Speed4\) was not read/)
   // A console in Preview fails the check: Build would use the operator's preview programmer.
   const preview = checkTargets({ ...dump, preview: true }, scriptTargets(commandsOf(free)))
   assert.equal(preview.status, 'failed')
@@ -186,7 +195,7 @@ test('the Lua plugin runs the same check and refuses on a clash', { skip: !hasLu
       local env = '${startInPreview ? 'Preview' : 'Normal'}'
       function Programmer() return { Parent = function() return { Name = env } end } end
       local seqs = {${sequences.map(([no, name]) => `[${no}] = { Name = '${name}' }`).join(', ')}}
-      local speed = {${speed.map(([no, name, refs]) => `[${no}] = { Name = '${name}', GetReferences = function() return {${Array(refs).fill('1').join(',')}} end }`).join(', ')}}
+      local speed = {${speed.map(([no, name, refs, level = 50]) => `[${no}] = { Name = '${name}', GetReferences = function() return {${Array(refs).fill('1').join(',')}} end, GetFader = function() ${level === 'error' ? "error('no fader')" : `return ${level}`} end }`).join(', ')}}
       function DataPool() return { Sequences = seqs } end
       function ShowData() return { Masters = { Speed = speed } } end
       sent = 0
@@ -208,6 +217,10 @@ test('the Lua plugin runs the same check and refuses on a clash', { skip: !hasLu
   assert.match(clash, /SENT 0/)
   assert.match(clash, /905/)
   assert.match(run([], [[4, 'Speed4', 2], [5, 'Speed5', 0]]), /SENT 0/)
+  // A moved level, or a level that cannot be read, refuses.
+  assert.match(run([], [[4, 'Speed4', 0], [5, 'Speed5', 0, 13]]), /SENT 0/)
+  assert.match(run([], [[4, 'Speed4', 0], [5, 'Speed5', 0, 'nil']]), /SENT 0/)
+  assert.match(run([], [[4, 'Speed4', 0], [5, 'Speed5', 0, 'error']]), /SENT 0/)
   assert.match(run([[903, 'DP Looks#2'], [904, 'DP Base']], [[4, 'DP Beat', 9], [5, 'DP Move', 4]]), /SENT [1-9]\d*/)
   const inPreview = run([], defaults, { startInPreview: true })
   assert.match(inPreview, /SENT 0/)
