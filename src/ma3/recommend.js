@@ -5,7 +5,7 @@
  */
 
 import { DEFAULT_SHOW_CONFIG, MATRICKS_POOL_SIZE, NAMED_COLORS, SEQUENCE_SLOTS, hslToRgbPercent } from './showPlan.js'
-import { DEFAULT_CHECKED_RANGE } from './clobber.js'
+import { DEFAULT_CHECKED_RANGE, speedMasterUntouched } from './clobber.js'
 
 // Groups that are a slice of another group make poor default picks.
 const SUBSET_NAME = /\b(odd|even|left|right|inner|outer|every|half|sl|sr|mirror)\b|\d\s*\/\s*\d/i
@@ -164,7 +164,7 @@ function recommendNumbers(dump, show) {
     if (free(start)) { seqStart = start; break }
   }
 
-  const speedFree = (dump.speed || []).filter((m) => m.refs === 0 && /^speed\s*\d+$/i.test(m.name)).map((m) => m.no)
+  const speedFree = (dump.speed || []).filter(speedMasterUntouched).map((m) => m.no)
   const keep = (no) => speedFree.includes(no)
   const spare = speedFree.filter((no) => no !== show.beatSpeedMaster && no !== show.moveSpeedMaster)
   const beatSpeedMaster = keep(show.beatSpeedMaster) ? show.beatSpeedMaster : spare.shift() ?? null

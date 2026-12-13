@@ -55,7 +55,7 @@ export function generateLuaPlugin(commands = []) {
     `  for _, t in ipairs(${luaTargets(targets.speedMasters)}) do`,
     '    local m = ShowData().Masters.Speed[t[1]]',
     "    local refs = m and rawlen(m:GetReferences() or {}) or 0",
-    "    local default = m and string.match(string.lower(m.Name), '^speed%s*%d+$') and refs == 0",
+    "    local default = m and string.match(string.lower(m.Name), '^speed%s*%d+$') and refs == 0 and math.abs(m:GetFader({}) - 50) < 0.01",
     "    if not m then found[#found + 1] = 'Speed master ' .. t[1] .. ' not found'",
     "    elseif not own(m.Name, t[2]) and not default then found[#found + 1] = 'Speed master ' .. t[1] .. ' is in use (' .. m.Name .. ')' end",
     '  end',

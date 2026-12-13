@@ -16,7 +16,7 @@ import { generateLuaPlugin } from '../src/ma3/luaExport.js'
 
 const shown = JSON.parse(fs.readFileSync(new URL('./fixtures/show-dump.json', import.meta.url)))
 // The fixture predates the MAtricks read: this show has none in the block, in a pool of 1000 (onPC 2.5.1.1).
-const dump = { ...shown, mat: [], matSize: 1000 }
+const dump = { ...shown, mat: [], matSize: 1000, speed: shown.speed.map((m) => ({ ...m, fader: 50 })) }
 const movers = { maGroupName: 'Movers', attributes: { pt: true, rgb: true } }
 const pars = { maGroupName: 'Pars', attributes: { rgb: true } }
 const commandsOf = (session) => parseScriptText(scriptToText(buildShowPlan(session).script))
@@ -117,7 +117,7 @@ test('clobber check against a real show dump', () => {
   assert.equal(theirs.status, 'failed')
   assert.match(theirs.problems.join(' '), /MAtricks 905/)
   assert.equal(checkTargets(shown, scriptTargets(commandsOf(free))).status, 'not-checked')
-  assert.equal(checkTargets(shown, scriptTargets(commandsOf({ ...free, show: { ...free.show, looks: 'cues' } }))).status, 'passed', 'the old layout writes no MAtricks')
+  assert.equal(checkTargets({ ...dump, mat: undefined }, scriptTargets(commandsOf({ ...free, show: { ...free.show, looks: 'cues' } }))).status, 'passed', 'the old layout writes no MAtricks')
   // The MAtricks pool ends at 1000 while sequences go on: past it a MAtricks cannot be stored, so the check fails.
   const high = { fixtureGroups: [movers, pars], show: { seqStart: 995, beatSpeedMaster: 4, moveSpeedMaster: 5 } }
   const past = checkTargets(dump, scriptTargets(commandsOf(high)))
@@ -126,6 +126,11 @@ test('clobber check against a real show dump', () => {
   assert.ok(!/MAtricks 1000 /.test(past.problems.join(' ')))
   assert.match(buildShowPlan(high).warnings.join(' '), /pool ends at 1000/)
   assert.equal(checkTargets({ ...dump, matSize: undefined }, scriptTargets(commandsOf(free))).status, 'not-checked', 'pool size unread: nothing known')
+  // Phasers that use a speed master do not count as its references (onPC 2.5.1.1): a moved level fails, an unread one is unknown.
+  const moved = checkTargets({ ...dump, speed: dump.speed.map((m) => (m.no === 5 ? { ...m, fader: 13 } : m)) }, scriptTargets(commandsOf(free)))
+  assert.equal(moved.status, 'failed')
+  assert.match(moved.problems.join(' '), /Speed master 5 has been moved/)
+  assert.equal(checkTargets({ ...dump, speed: dump.speed.map(({ fader, ...m }) => m) }, scriptTargets(commandsOf(free))).status, 'not-checked')
   const preview = checkTargets({ ...dump, preview: true }, scriptTargets(commandsOf(free)))
   assert.equal(preview.status, 'failed')
   assert.match(preview.problems.join(' '), /Preview/)
@@ -226,7 +231,7 @@ test('the Lua plugin runs the same check and refuses on a clash', { skip: !hasLu
       local env = '${startInPreview ? 'Preview' : 'Normal'}'
       function Programmer() return { Parent = function() return { Name = env } end } end
       local seqs = {${sequences.map(([no, name]) => `[${no}] = { Name = '${name}' }`).join(', ')}}
-      local speed = {${speed.map(([no, name, refs]) => `[${no}] = { Name = '${name}', GetReferences = function() return {${Array(refs).fill('1').join(',')}} end }`).join(', ')}}
+      local speed = {${speed.map(([no, name, refs, level = 50]) => `[${no}] = { Name = '${name}', GetReferences = function() return {${Array(refs).fill('1').join(',')}} end, GetFader = function() return ${level} end }`).join(', ')}}
       function DataPool() return { Sequences = seqs, MAtricks = ${mats} } end
       function ShowData() return { Masters = { Speed = speed } } end
       sent = 0
@@ -248,6 +253,7 @@ test('the Lua plugin runs the same check and refuses on a clash', { skip: !hasLu
   assert.match(clash, /SENT 0/)
   assert.match(clash, /906/)
   assert.match(run([], [[4, 'Speed4', 2], [5, 'Speed5', 0]]), /SENT 0/)
+  assert.match(run([], [[4, 'Speed4', 0], [5, 'Speed5', 0, 13]]), /SENT 0/)
   assert.match(run([[903, 'DP Colour#2'], [904, 'DP Base']], [[4, 'DP Beat', 9], [5, 'DP Move', 4]]), /SENT [1-9]\d*/)
   const matClash = run([], defaults, { mats: "{ [906] = { Name = 'Operator wings' } }" })
   assert.match(matClash, /MAtricks 906/)

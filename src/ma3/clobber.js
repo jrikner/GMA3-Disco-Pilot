@@ -16,6 +16,15 @@
 export const DEFAULT_CHECKED_RANGE = [901, 1200]
 
 const DEFAULT_SPEED_NAME = /^speed\s*\d+$/i
+// A speed master's level when nothing has moved it (60 BPM). Phasers that name a master
+// do not show in its GetReferences (onPC 2.5.1.1), so a moved level is the sign of use left.
+// ponytail: a phaser on an untouched default master still passes; scanning every cue's phasers closes that.
+const DEFAULT_SPEED_LEVEL = 50
+
+/** Unused as far as the console shows: default name, no references, level never moved. */
+export function speedMasterUntouched(master) {
+  return master.refs === 0 && DEFAULT_SPEED_NAME.test(master.name) && Math.abs(master.fader - DEFAULT_SPEED_LEVEL) < 0.01
+}
 
 /** The app's label, or that label with the `#2` grandMA3 adds when another object already has the name. */
 export function isOwnName(name, label) {
@@ -119,9 +128,10 @@ export function checkTargets(dump, targets) {
   for (const { no, label } of targets.speedMasters) {
     const master = (dump.speed || []).find((m) => m.no === no)
     if (!master) unknown.push(`Speed master ${no} could not be read.`)
-    else if (!isOwnName(master.name, label) && !(master.refs === 0 && DEFAULT_SPEED_NAME.test(master.name))) {
-      failed.push(`Speed master ${no} is in use (${master.name}, used ${master.refs} times).`)
-    }
+    else if (isOwnName(master.name, label)) continue
+    else if (!(master.refs === 0 && DEFAULT_SPEED_NAME.test(master.name))) failed.push(`Speed master ${no} is in use (${master.name}, used ${master.refs} times).`)
+    else if (typeof master.fader !== 'number') unknown.push(`The level of speed master ${no} was not read.`)
+    else if (!speedMasterUntouched(master)) failed.push(`Speed master ${no} has been moved (level ${master.fader}), so something may use it.`)
   }
   const status = failed.length ? 'failed' : unknown.length ? 'not-checked' : 'passed'
   return { status, problems: [...failed, ...unknown] }
