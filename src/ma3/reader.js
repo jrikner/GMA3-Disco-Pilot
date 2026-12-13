@@ -18,6 +18,7 @@
 
 export const IMPORT_ADDRESS = '/dp/import'
 export const IMPORT_PORT = 9124
+export const PING_ADDRESS = '/dp/ping'
 const SOURCE_PIECE = 900
 
 const READER_LUA = String.raw`
@@ -200,4 +201,14 @@ export function buildReaderCommands({ host, port = IMPORT_PORT, token }) {
     `Lua "local s=table.concat(DP_SRC) DP_SRC=nil local f=assert(load(s)) f('${host}',${Number(port)},'${token}')"`,
   )
   return commands
+}
+
+/** One command that makes the console answer `/dp/ping  token, softwareVersion`. */
+export function buildPingCommand({ host, port = IMPORT_PORT, token }) {
+  if (!/^[\w.:-]+$/.test(String(host)) || !/^\w+$/.test(String(token))) {
+    throw new Error('Reply address and token must be plain text.')
+  }
+  return `Lua "local u=require('socket').udp() local z=string.char(0) `
+    + `local function p(s) return s..string.rep(z,4-s:len()%4) end `
+    + `u:sendto(p('${PING_ADDRESS}')..p(',ss')..p('${token}')..p(Version()),'${host}',${Number(port)}) u:close()"`
 }

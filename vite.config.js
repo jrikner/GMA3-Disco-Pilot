@@ -13,6 +13,8 @@ export default defineConfig({
   },
   server: {
     port: 5173,
+    // Builds in agent worktrees under .claude/ must not reload the running app.
+    watch: { ignored: ['**/.claude/**'] },
   },
   assetsInclude: ['**/*.wasm'],
 })

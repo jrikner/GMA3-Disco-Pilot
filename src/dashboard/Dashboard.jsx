@@ -17,6 +17,7 @@ import { engine, onShowEvent } from '../engine/show.js'
 import * as oscClient from '../osc/client.js'
 import useAudioPipeline, { MIN_INPUT_GAIN, MAX_INPUT_GAIN } from './useAudioPipeline.js'
 import ConsolePanel from './ConsolePanel.jsx'
+import { pingConsole } from '../ma3/importShow.js'
 import styles from './Dashboard.module.css'
 
 const EFFECTS = [
@@ -82,11 +83,12 @@ export default function Dashboard() {
     const boot = async () => {
       if (!oscClient.isReady() && osc.host) {
         const result = await oscClient.connect({ host: osc.host, port: osc.port, prefix: osc.prefix })
+        const ping = result?.success ? await pingConsole() : null
         if (cancelled) return
         updateOsc({
           ready: Boolean(result?.success),
-          reachable: result?.reachable ?? null,
-          lastError: result?.success ? (result.warning || null) : (result?.error || 'Not connected'),
+          reachable: ping ? ping.success : null,
+          lastError: result?.success ? (ping.success ? null : 'grandMA3 did not answer') : (result?.error || 'Not connected'),
         })
       }
       if (!cancelled) engine.start()
@@ -220,7 +222,7 @@ export default function Dashboard() {
             ? `Sending to ${osc.host}:${osc.port} · ${consoleStatus.sentCount} sent`
             : 'Console not connected'}
           {consoleStatus.ready && osc.reachable === false && (
-            <span style={{ color: 'var(--orange)', marginLeft: 6 }}>no ping reply</span>
+            <span style={{ color: 'var(--orange)', marginLeft: 6 }}>grandMA3 not answering</span>
           )}
         </button>
 

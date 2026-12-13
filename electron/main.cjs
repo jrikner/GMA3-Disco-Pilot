@@ -12,6 +12,17 @@ const isDev = process.env.NODE_ENV === 'development' || !app.isPackaged
 let mainWindow
 let oscClient = null
 let oscServer = null
+
+// Closing a socket twice throws "Not running", and on macOS the app outlives
+// its window, so every close goes through here and forgets the handle.
+function closeOscClient() {
+  try { oscClient?.close() } catch { /* already closed */ }
+  oscClient = null
+}
+function closeOscServer() {
+  try { oscServer?.close() } catch { /* already closed */ }
+  oscServer = null
+}
 let microphonePermissionState = {
   granted: process.platform !== 'darwin',
   error: null,
@@ -258,7 +269,7 @@ function createWindow() {
   })
 
   if (isDev) {
-    mainWindow.loadURL('http://localhost:5173')
+    mainWindow.loadURL(process.env.DISCO_DEV_URL || 'http://localhost:5173')
     if (process.env.DISCO_DEVTOOLS) mainWindow.webContents.openDevTools()
   } else {
     mainWindow.loadFile(path.join(__dirname, '../dist/index.html'))
@@ -285,10 +296,7 @@ ipcMain.handle('osc:connect', async (_, { host, port } = {}) => {
     if (!Number.isInteger(targetPort) || targetPort < 1 || targetPort > 65535) {
       return { success: false, error: 'Port must be 1–65535.' }
     }
-    if (oscClient) {
-      oscClient.close()
-      oscClient = null
-    }
+    closeOscClient()
     oscClient = new Client(target, targetPort)
 
     const probe = await probeOscHost(target)
@@ -320,10 +328,7 @@ ipcMain.handle('osc:send', (_, { address, args = [] } = {}) => {
 })
 
 ipcMain.handle('osc:disconnect', () => {
-  if (oscClient) {
-    oscClient.close()
-    oscClient = null
-  }
+  closeOscClient()
   return { success: true }
 })
 
@@ -331,10 +336,7 @@ ipcMain.handle('osc:disconnect', () => {
 
 ipcMain.handle('osc:startReceive', (_, { port }) => {
   try {
-    if (oscServer) {
-      oscServer.close()
-      oscServer = null
-    }
+    closeOscServer()
     oscServer = new Server(port, '0.0.0.0', () => {
       console.log(`OSC server listening on port ${port}`)
     })
@@ -421,8 +423,8 @@ app.whenReady().then(async () => {
 })
 
 app.on('window-all-closed', () => {
-  if (oscClient) oscClient.close()
-  if (oscServer) oscServer.close()
+  closeOscClient()
+  closeOscServer()
   if (process.platform !== 'darwin') app.quit()
 })
 

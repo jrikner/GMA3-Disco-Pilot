@@ -4,7 +4,7 @@
  */
 
 import * as oscClient from '../osc/client.js'
-import { buildReaderCommands, IMPORT_ADDRESS, IMPORT_PORT } from './reader.js'
+import { buildPingCommand, buildReaderCommands, IMPORT_ADDRESS, IMPORT_PORT, PING_ADDRESS } from './reader.js'
 
 /**
  * Collects the numbered pieces of one answer. UDP can drop or reorder
@@ -50,7 +50,12 @@ export function pickReplyAddress(consoleHost, localAddresses = []) {
   return [...localAddresses].sort((a, b) => shared(b) - shared(a))[0] || null
 }
 
-export async function importShow({ timeoutMs = 8000, replyHost } = {}) {
+/**
+ * Send something to the console and wait for its answer on IMPORT_PORT.
+ * `send(host, token)` does the sending; `onMessage(args)` returns the result
+ * once the answer is complete, or nothing to keep waiting.
+ */
+async function ask({ address, timeoutMs, replyHost, send, onMessage, onTimeout }) {
   const api = typeof window !== 'undefined' ? window.electronAPI : null
   if (!api?.oscStartReceive || !oscClient.isReady()) {
     return { success: false, error: 'Connect to the console first (Console step).' }
@@ -63,25 +68,51 @@ export async function importShow({ timeoutMs = 8000, replyHost } = {}) {
   if (!listening?.success) return { success: false, error: listening?.error || `Could not listen on port ${IMPORT_PORT}.` }
 
   const token = `t${Date.now().toString(36)}`
-  const assembler = createAssembler(token)
   let settle
   const answer = new Promise((resolve) => { settle = resolve })
-  const stopListening = api.onOscReceived(({ address, args }) => {
-    if (address !== IMPORT_ADDRESS) return
-    const state = assembler.add(args)
-    if (state.error) settle({ success: false, error: state.error })
-    else if (state.done) settle({ success: true, dump: state.dump })
+  const stopListening = api.onOscReceived((message) => {
+    if (message.address !== address || message.args?.[0] !== token) return
+    const result = onMessage(message.args)
+    if (result) settle(result)
   })
-  const timer = setTimeout(() => settle({
-    success: false,
-    error: `No complete answer from the console (${assembler.progress()}). `
-      + `It was asked to answer to ${host}:${IMPORT_PORT}; check that address and any firewall, then run the import again.`,
-  }), timeoutMs)
+  const timer = setTimeout(() => settle({ success: false, error: onTimeout(host) }), timeoutMs)
 
-  const sent = await oscClient.runScript(buildReaderCommands({ host, token }), { intervalMs: 60 })
+  const sent = await send(host, token)
   if (!sent.success) settle({ success: false, error: sent.error || 'Could not send to the console.' })
   const result = await answer
   clearTimeout(timer)
   stopListening?.()
   return { ...result, replyHost: host }
+}
+
+/** Does grandMA3 itself answer? Resolves `{ success, version }` within `timeoutMs`. */
+export function pingConsole({ timeoutMs = 2000, replyHost } = {}) {
+  return ask({
+    address: PING_ADDRESS,
+    timeoutMs,
+    replyHost,
+    send: (host, token) => oscClient.sendCmd(buildPingCommand({ host, token }), { action: 'test' }),
+    onMessage: (args) => ({ success: true, version: String(args[1] ?? '') }),
+    onTimeout: () => 'grandMA3 did not answer.',
+  })
+}
+
+export function importShow({ timeoutMs = 8000, replyHost } = {}) {
+  let assembler
+  return ask({
+    address: IMPORT_ADDRESS,
+    timeoutMs,
+    replyHost,
+    send: (host, token) => {
+      assembler = createAssembler(token)
+      return oscClient.runScript(buildReaderCommands({ host, token }), { intervalMs: 60 })
+    },
+    onMessage: (args) => {
+      const state = assembler.add(args)
+      if (state.error) return { success: false, error: state.error }
+      return state.done ? { success: true, dump: state.dump } : null
+    },
+    onTimeout: (host) => `No complete answer from the console (${assembler?.progress() || 'nothing arrived'}). `
+      + `It was asked to answer to ${host}:${IMPORT_PORT}; check that address and any firewall, then run the import again.`,
+  })
 }

@@ -2,6 +2,7 @@ import React, { useState } from 'react'
 import useStore from '../store/appState.js'
 import * as oscClient from '../osc/client.js'
 import styles from './Wizard.module.css'
+import { pingConsole } from '../ma3/importShow.js'
 
 export const TEST_COMMAND = `Lua "Printf('Disco Pilot connected')"`
 
@@ -21,16 +22,24 @@ export default function ConsoleConnection({ compact = false }) {
       return
     }
     const sent = await oscClient.sendCmd(TEST_COMMAND, { action: 'test' })
-    updateOsc({ ready: true, reachable: res.reachable ?? null, lastError: res.warning || null })
     const mine = (res.localAddresses || []).join(', ')
     if (!sent.success) {
+      updateOsc({ ready: true, reachable: false, lastError: sent.error })
       setResult({ tone: 'bad', msg: `Socket opened but sending failed: ${sent.error}` })
+      setBusy(false)
+      return
+    }
+    // UDP gives no delivery confirmation, so ask grandMA3 to answer.
+    const ping = await pingConsole()
+    updateOsc({ ready: true, reachable: ping.success, lastError: ping.success ? null : 'grandMA3 did not answer' })
+    if (ping.success) {
+      setResult({ tone: 'ok', msg: `grandMA3 ${ping.version} answered. Its Command Line History shows "Disco Pilot connected".` })
     } else if (res.reachable === false) {
-      setResult({ tone: 'warn', msg: `Test message sent, but ${osc.host} does not answer ping. This computer: ${mine || 'no network address'}.` })
+      setResult({ tone: 'bad', msg: `Nothing answers at ${osc.host}. Check the address and that both machines are on the same network. This computer: ${mine || 'no network address'}.` })
     } else {
       setResult({
-        tone: 'ok',
-        msg: 'Test message sent. Look at the console\'s Command Line History: it should show "Disco Pilot connected".',
+        tone: 'bad',
+        msg: `No answer from grandMA3 at ${osc.host}:${osc.port}. Check that grandMA3 is running, OSC input is enabled with Receive Command on, and that the port and prefix here match the OSC line${osc.prefix ? ` (prefix "${osc.prefix}")` : ' (no prefix)'}.`,
       })
     }
     setBusy(false)
