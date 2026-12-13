@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Disco Pilot section labels</title>
+<style>
+  :root { color-scheme: dark; --verse: #5b6472; --build: #e0a030; --drop: #e5484d; --breakdown: #3b82f6; }
+  body { margin: 0; font: 14px/1.4 -apple-system, system-ui, sans-serif; background: #111418; color: #e6e8eb; display: grid; grid-template-columns: 260px 1fr; height: 100vh; }
+  nav { overflow-y: auto; border-right: 1px solid #262b33; }
+  nav button { display: block; width: 100%; text-align: left; padding: 8px 12px; background: none; border: 0; border-bottom: 1px solid #1c2026; color: inherit; font: inherit; cursor: pointer; }
+  nav button[aria-current=true] { background: #1f2630; }
+  nav button.done::before { content: "✓ "; color: #4ade80; }
+  main { padding: 16px 20px; overflow: auto; }
+  h1 { font-size: 18px; margin: 0 0 12px; }
+  canvas { width: 100%; height: 260px; display: block; background: #0b0d10; border-radius: 6px; cursor: crosshair; }
+  .row { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; margin: 12px 0; }
+  label { display: flex; gap: 6px; align-items: center; }
+  input[type=number] { width: 70px; } input, select, button { font: inherit; }
+  .sec button { border: 0; border-radius: 4px; padding: 6px 12px; color: #fff; cursor: pointer; }
+  kbd { background: #262b33; border-radius: 3px; padding: 1px 5px; font: 12px ui-monospace, monospace; }
+  #help { color: #9aa3af; max-width: 900px; } #saved { color: #9aa3af; }
+  audio { width: 100%; }
+</style>
+<nav id="list"></nav>
+<main>
+  <h1 id="title">Loading…</h1>
+  <canvas id="c" aria-label="Track overview: loudness, bass and section marks"></canvas>
+  <audio id="a" controls preload="auto"></audio>
+  <div class="row sec">
+    <span>Mark from the playhead on:</span>
+    <button data-s="verse" style="background:var(--verse)">1 Verse</button>
+    <button data-s="build" style="background:var(--build)">2 Build</button>
+    <button data-s="drop" style="background:var(--drop)">3 Drop</button>
+    <button data-s="breakdown" style="background:var(--breakdown)">4 Breakdown</button>
+    <button id="del" style="background:#333">Delete nearest mark</button>
+  </div>
+  <div class="row">
+    <label>Tempo <input id="bpm" type="number" step="0.1" min="40" max="220"> BPM</label>
+    <button id="tap">Tap tempo (T)</button>
+    <span id="livebpm"></span>
+    <label>Genre <select id="genre"><option value="">not set</option></select></label>
+    <label><input id="reviewed" type="checkbox"> I have checked this track (R)</label>
+    <span id="saved"></span>
+  </div>
+  <p id="help">
+    Coloured bands are the sections; my first guess is already filled in. Grey curve is loudness, white curve is bass.
+    White ticks along the top are where the app fires a drop today.<br>
+    <kbd>Space</kbd> play/pause · click to jump · drag a mark to move it · <kbd>1</kbd>–<kbd>4</kbd> set the section from the playhead on ·
+    <kbd>Backspace</kbd> delete nearest mark · <kbd>←</kbd><kbd>→</kbd> one beat (<kbd>Shift</kbd> one bar) · scroll to zoom, <kbd>0</kbd> to zoom out ·
+    <kbd>N</kbd>/<kbd>P</kbd> next/previous track. Changes save by themselves.
+  </p>
+</main>
+<script type="module">
+const GENRES = ['techno', 'edm', 'hiphop', 'pop', 'eighties', 'latin', 'rock', 'corporate']
+const COLORS = Object.fromEntries(['verse', 'build', 'drop', 'breakdown'].map((s) => [s, getComputedStyle(document.documentElement).getPropertyValue(`--${s}`).trim()]))
+const $ = (id) => document.getElementById(id)
+const canvas = $('c'), audio = $('a'), ctx = canvas.getContext('2d')
+const index = await (await fetch('/data/index.json')).json()
+const labels = await (await fetch('/data/labels.json')).json()
+let cur = 0, an = null, view = [0, 1], drag = null, taps = [], saveTimer = null
+const track = () => labels.tracks[index[cur].id]
+for (const g of GENRES) $('genre').add(new Option(g, g))
+
+function save() {
+  $('saved').textContent = 'Saving…'
+  clearTimeout(saveTimer)
+  saveTimer = setTimeout(async () => {
+    const r = await fetch('/data/labels.json', { method: 'PUT', body: JSON.stringify(labels, null, 1) })
+    $('saved').textContent = r.ok ? 'Saved' : 'NOT SAVED: is the server still running?'
+  }, 400)
+  renderList(); draw()
+}
+function renderList() {
+  $('list').replaceChildren(...index.map((t, i) => {
+    const b = document.createElement('button')
+    b.textContent = `${t.id}  ${t.name}`
+    b.className = labels.tracks[t.id].reviewed ? 'done' : ''
+    b.setAttribute('aria-current', i === cur)
+    b.onclick = () => load(i)
+    return b
+  }))
+}
+async function load(i) {
+  cur = (i + index.length) % index.length
+  const { id, name } = index[cur]
+  an = await (await fetch(`/data/analysis/${id}.json`)).json()
+  view = [0, an.duration]
+  audio.src = `/data/audio/${id}.m4a`
+  $('title').textContent = `${id}  ${name}`
+  $('bpm').value = track().bpm ?? ''
+  $('genre').value = track().genre ?? ''
+  $('reviewed').checked = track().reviewed
+  const sorted = an.live.bpm.slice().sort((a, b) => a - b)
+  $('livebpm').textContent = `App reads ${sorted[sorted.length >> 1]} BPM · whole-track estimate ${an.offlineBpm ?? '?'}`
+  renderList(); draw()
+}
+const x = (t) => ((t - view[0]) / (view[1] - view[0])) * canvas.width
+const tAt = (px) => view[0] + (px / canvas.clientWidth) * (view[1] - view[0])
+function draw() {
+  if (!an) return
+  const dpr = devicePixelRatio || 1
+  canvas.width = canvas.clientWidth * dpr; canvas.height = canvas.clientHeight * dpr
+  const W = canvas.width, H = canvas.height, marks = track().markers
+  ctx.clearRect(0, 0, W, H)
+  marks.forEach((m, k) => {
+    const end = marks[k + 1]?.t ?? an.duration
+    ctx.fillStyle = COLORS[m.section] + '55'
+    ctx.fillRect(x(m.t), 0, x(end) - x(m.t), H)
+    ctx.fillStyle = COLORS[m.section]
+    ctx.fillRect(x(m.t) - dpr, 0, 2 * dpr, H)
+    ctx.font = `${12 * dpr}px system-ui`
+    ctx.fillText(m.section, x(m.t) + 4 * dpr, H - 6 * dpr)
+  })
+  const curve = (arr, color) => {
+    const max = Math.max(...arr) || 1
+    ctx.strokeStyle = color; ctx.lineWidth = dpr; ctx.beginPath()
+    for (let i = Math.max(0, Math.floor(view[0] / an.dt)); i < arr.length && i * an.dt <= view[1]; i++) ctx.lineTo(x(i * an.dt), H - 20 * dpr - (arr[i] / max) * (H - 50 * dpr))
+    ctx.stroke()
+  }
+  curve(an.rms, '#8b93a1'); curve(an.low, '#ffffff')
+  ctx.fillStyle = '#fff'
+  for (const d of an.live.drops) ctx.fillRect(x(d) - dpr, 0, 2 * dpr, 14 * dpr)
+  ctx.fillStyle = '#4ade80'
+  ctx.fillRect(x(audio.currentTime), 0, dpr, H)
+}
+function setSection(section) {
+  const t = Number(audio.currentTime.toFixed(2)), marks = track().markers
+  const near = marks.find((m) => Math.abs(m.t - t) < 0.3)
+  if (near) near.section = section
+  else { marks.push({ t, section }); marks.sort((a, b) => a.t - b.t) }
+  save()
+}
+function deleteNearest() {
+  const marks = track().markers, t = audio.currentTime
+  const k = marks.reduce((best, m, i) => (i > 0 && Math.abs(m.t - t) < Math.abs(marks[best]?.t - t || Infinity) ? i : best), -1)
+  if (k > 0) { marks.splice(k, 1); save() }
+}
+function tap() {
+  const now = performance.now()
+  taps = taps.filter((x) => now - x < 3000).concat(now)
+  if (taps.length >= 4) { $('bpm').value = track().bpm = Number((60000 / ((taps.at(-1) - taps[0]) / (taps.length - 1))).toFixed(1)); save() }
+}
+const beat = () => 60 / (track().bpm || 120)
+document.querySelectorAll('.sec [data-s]').forEach((b) => { b.onclick = () => setSection(b.dataset.s) })
+$('del').onclick = deleteNearest
+$('tap').onclick = tap
+$('bpm').onchange = (e) => { track().bpm = Number(e.target.value) || null; save() }
+$('genre').onchange = (e) => { track().genre = e.target.value || null; save() }
+$('reviewed').onchange = (e) => { track().reviewed = e.target.checked; save() }
+canvas.onmousedown = (e) => {
+  const marks = track().markers, t = tAt(e.offsetX), tol = (view[1] - view[0]) * 6 / canvas.clientWidth
+  const k = marks.findIndex((m, i) => i > 0 && Math.abs(m.t - t) < tol)
+  if (k > 0) drag = marks[k]; else audio.currentTime = t
+}
+canvas.onmousemove = (e) => { if (drag) { drag.t = Number(Math.max(0.01, tAt(e.offsetX)).toFixed(2)); draw() } }
+window.onmouseup = () => { if (drag) { track().markers.sort((a, b) => a.t - b.t); drag = null; save() } }
+canvas.onwheel = (e) => {
+  e.preventDefault()
+  const t = tAt(e.offsetX), f = e.deltaY > 0 ? 1.25 : 0.8
+  const span = Math.min(an.duration, Math.max(4, (view[1] - view[0]) * f))
+  const a = Math.max(0, Math.min(an.duration - span, t - ((t - view[0]) / (view[1] - view[0])) * span))
+  view = [a, a + span]; draw()
+}
+window.onkeydown = (e) => {
+  if (e.target.matches('input[type=number], select') || e.metaKey || e.ctrlKey) return
+  const k = e.key.toLowerCase()
+  const section = { 1: 'verse', 2: 'build', 3: 'drop', 4: 'breakdown' }[k]
+  if (section) setSection(section)
+  else if (k === ' ') { audio.paused ? audio.play() : audio.pause() }
+  else if (k === 'backspace') deleteNearest()
+  else if (k === 'arrowleft' || k === 'arrowright') audio.currentTime += (k === 'arrowleft' ? -1 : 1) * beat() * (e.shiftKey ? 4 : 1)
+  else if (k === 't') tap()
+  else if (k === 'r') { track().reviewed = $('reviewed').checked = !track().reviewed; save() }
+  else if (k === 'n') load(cur + 1)
+  else if (k === 'p') load(cur - 1)
+  else if (k === '0') { view = [0, an.duration]; draw() }
+  else return
+  e.preventDefault()
+}
+;(function tick() {
+  // keep the playhead in view while zoomed in
+  if (an && !audio.paused && (audio.currentTime > view[1] || audio.currentTime < view[0])) { const s = view[1] - view[0]; view = [audio.currentTime, audio.currentTime + s] }
+  draw(); requestAnimationFrame(tick)
+})()
+window.onresize = draw
+load(0)
+</script>
+</html>

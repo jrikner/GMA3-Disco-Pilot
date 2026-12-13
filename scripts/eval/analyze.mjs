@@ -1,0 +1,142 @@
+/**
+ * Runs the LIVE detectors over real tracks, offline, and writes what they said.
+ *
+ *   node scripts/eval/analyze.mjs
+ *
+ * Reads $DP_EVAL_DIR/tracks.txt (default ~/DiscoPilotEval): one audio path per
+ * line; append a tab and "L" or "R" to use one channel only (timecode on the
+ * other). Audio, labels and results stay in that folder, never in the repo.
+ *
+ * Writes audio/NN.m4a (playback), analysis/NN.json (curves + detector output)
+ * and, only where a track has no labels yet, a proposed entry in labels.json.
+ */
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { execFileSync } from 'node:child_process'
+import { startOfflineBPMDetector, feedBPMDetector, stopBPMDetector } from '../../src/audio/bpmDetector.js'
+import { createDropDetector } from '../../src/audio/dropDetector.js'
+import { analyzeOfflineTempo } from '../../src/audio/tempoAnalysis.js'
+
+export const DIR = process.env.DP_EVAL_DIR || path.join(os.homedir(), 'DiscoPilotEval')
+const SR = 44100
+const DROP_BEATS = 16 // how long the engine treats the music as "in the drop"
+
+function decode(file, channel) {
+  const pan = channel === 'L' ? ['-af', 'pan=mono|c0=c0'] : channel === 'R' ? ['-af', 'pan=mono|c0=c1'] : []
+  const raw = execFileSync('ffmpeg', ['-v', 'error', '-i', file, ...pan, '-ac', '1', '-ar', String(SR), '-f', 'f32le', '-'], { maxBuffer: 2 ** 31 - 1 })
+  return { pan, samples: new Float32Array(raw.buffer, raw.byteOffset, Math.floor(raw.byteLength / 4)) }
+}
+
+/** Feed the live tempo detector and the drop detector exactly as the app does. */
+export function runDetectors(samples) {
+  let fed = 0
+  const realNow = performance.now
+  performance.now = () => 1000 + (fed / SR) * 1000
+  const frames = []
+  const drops = []
+  const dropDetector = createDropDetector()
+  startOfflineBPMDetector(SR, (f) => {
+    const t = fed / SR
+    frames.push({ t, bpm: f.bpm, rms: f.rms, low: f.lowBandEnergy })
+    const r = dropDetector.update({
+      nowMs: t * 1000, bpm: f.bpm, energy: f.energy, lowBandEnergy: f.lowBandEnergy ?? 0, isOnset: f.isOnset ?? false,
+      onsetStrength: f.onsetStrength ?? 0, onsetThreshold: f.onsetThreshold ?? 0,
+      beatLockStrength: f.beatLockStrength ?? 0, tempoLocked: f.tempoLocked ?? false,
+    })
+    if (r.triggered) drops.push({ t, bpm: f.bpm })
+  })
+  for (let i = 0; i + 128 <= samples.length; i += 128) {
+    fed = i + 128
+    feedBPMDetector(samples.subarray(i, i + 128))
+  }
+  stopBPMDetector()
+  performance.now = realNow
+  // The app only knows "in the drop for 16 beats" and "not". Everything else is verse.
+  const sections = [{ t: 0, section: 'verse' }]
+  for (const d of drops) {
+    const end = d.t + (60 / (d.bpm || 120)) * DROP_BEATS
+    if (sections.at(-1).t >= d.t) sections.pop()
+    sections.push({ t: d.t, section: 'drop' }, { t: end, section: 'verse' })
+  }
+  return { frames, drops: drops.map((d) => d.t), sections }
+}
+
+const smooth = (a, n) => a.map((_, i) => {
+  let s = 0, c = 0
+  for (let j = Math.max(0, i - n); j <= Math.min(a.length - 1, i + n); j++) { s += a[j]; c++ }
+  return s / c
+})
+const mean = (a, from, to) => { let s = 0; for (let i = from; i < to; i++) s += a[i]; return s / Math.max(1, to - from) }
+
+/**
+ * First guess at the sections, from the whole track at once (the live detector
+ * never sees the future). A starting point for a human to correct, nothing more.
+ * ponytail: low-band threshold heuristic; replace with a trained labeller if hand-correcting gets slow.
+ */
+export function proposeSections(frames, bpm) {
+  const dt = frames[1].t - frames[0].t
+  const n = Math.round(1 / dt) // ±1 s
+  const low = smooth(frames.map((f) => f.low), n)
+  const rms = smooth(frames.map((f) => f.rms), n)
+  const p90 = low.slice().sort((a, b) => a - b)[Math.floor(low.length * 0.9)] || 1
+  const bar = (60 / (bpm || 120)) * 4
+  const quiet = low.map((v) => v < 0.35 * p90)
+  const marks = [{ t: 0, section: quiet[0] ? 'breakdown' : 'verse' }]
+  let i = 0
+  while (i < frames.length) {
+    if (!quiet[i]) { i++; continue }
+    let j = i
+    while (j < frames.length && quiet[j]) j++
+    const len = (j - i) * dt
+    if (len >= 4) {
+      if (i > 0) marks.push({ t: frames[i].t, section: 'breakdown' })
+      const q = Math.floor((j - i) / 4)
+      const rising = mean(rms, j - q, j) > mean(rms, i, i + q) * 1.15
+      if (j < frames.length) {
+        if (rising) marks.push({ t: Math.max(frames[i].t + 1, frames[j - 1].t - Math.min(len / 2, 8 * bar)), section: 'build' })
+        const back = Math.min(frames.length - 1, j + Math.round(2 / dt))
+        const isDrop = low[back] > 0.7 * p90
+        marks.push({ t: frames[j].t, section: isDrop ? 'drop' : 'verse' })
+        if (isDrop && frames[j].t + 16 * bar < frames.at(-1).t) marks.push({ t: frames[j].t + 16 * bar, section: 'verse' })
+      }
+    }
+    i = j
+  }
+  marks.sort((a, b) => a.t - b.t)
+  // a later breakdown may start inside the 16 bars: drop the "back to verse" mark that falls after it
+  return marks.filter((m, k) => !(m.section === 'verse' && k > 0 && marks[k - 1].section === 'breakdown'))
+    .map((m) => ({ t: Number(m.t.toFixed(2)), section: m.section }))
+}
+
+function main() {
+  const lines = fs.readFileSync(path.join(DIR, 'tracks.txt'), 'utf8').split('\n').map((l) => l.trimEnd()).filter(Boolean)
+  for (const d of ['audio', 'analysis']) fs.mkdirSync(path.join(DIR, d), { recursive: true })
+  const labelsFile = path.join(DIR, 'labels.json')
+  const labels = fs.existsSync(labelsFile) ? JSON.parse(fs.readFileSync(labelsFile, 'utf8')) : { tracks: {} }
+  const index = []
+  lines.forEach((line, k) => {
+    const [file, channel] = line.split('\t')
+    const id = String(k + 1).padStart(2, '0')
+    const { pan, samples } = decode(file, channel)
+    const m4a = path.join(DIR, 'audio', `${id}.m4a`)
+    if (!fs.existsSync(m4a)) execFileSync('ffmpeg', ['-v', 'error', '-y', '-i', file, ...pan, '-vn', '-c:a', 'aac', '-b:a', '128k', m4a])
+    const live = runDetectors(samples)
+    const offline = analyzeOfflineTempo(samples, SR)
+    const offlineBpm = Number.isFinite(offline?.bpm) ? Number(offline.bpm.toFixed(1)) : null
+    const r3 = (v) => Number(v.toFixed(4))
+    fs.writeFileSync(path.join(DIR, 'analysis', `${id}.json`), JSON.stringify({
+      id, duration: samples.length / SR, dt: live.frames[1].t - live.frames[0].t,
+      rms: live.frames.map((f) => r3(f.rms)), low: live.frames.map((f) => r3(f.low)),
+      live: { bpm: live.frames.map((f) => Math.round(f.bpm * 10) / 10), drops: live.drops, sections: live.sections },
+      offlineBpm,
+    }))
+    labels.tracks[id] ??= { reviewed: false, bpm: offlineBpm, genre: null, markers: proposeSections(live.frames, offlineBpm) }
+    index.push({ id, name: path.basename(file).replace(/\.[^.]+$/, '') })
+    console.log(id, `${(samples.length / SR).toFixed(0)}s`, `offline ${offlineBpm}`, `live drops ${live.drops.length}`, `proposed marks ${labels.tracks[id].markers.length}`)
+  })
+  fs.writeFileSync(path.join(DIR, 'index.json'), JSON.stringify(index))
+  fs.writeFileSync(labelsFile, JSON.stringify(labels, null, 1))
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) main()
