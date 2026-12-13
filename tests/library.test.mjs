@@ -7,7 +7,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import crypto from 'node:crypto'
 import {
-  BEAM_POOL, COLOUR_POOL, DIMMER_POOL, MATRICKS_POOL, MOVEMENT_POOL, chooseSongIdentity, effectCue, moveSize, poolCue,
+  BEAM_POOL, COLOUR_POOL, DIMMER_POOL, MATRICKS_POOL, MOVEMENT_POOL, chooseSongIdentity, effectCue, moveSize, poolCue, sectionState,
 } from '../src/engine/looks.js'
 import {
   buildShowPlan, colourEntryColors, colourIndex, hslToRgbPercent, nearestNamedColor, parseScriptText, scriptToText,
@@ -20,7 +20,7 @@ const BANDS = ['calm', 'medium', 'wild']
 const seeded = (seed) => () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32)
 const LAYERS = { colour: COLOUR_POOL, movement: MOVEMENT_POOL, dimmer: DIMMER_POOL, beam: BEAM_POOL }
 // The layers grown so far (issues 112–116 one at a time).
-const GROWN = ['colour', 'movement', 'dimmer']
+const GROWN = ['colour', 'movement', 'dimmer', 'beam']
 
 const movers = { maGroupName: 'Movers', attributes: { pt: true, rgb: true, zoom: true } }
 const pars = { maGroupName: 'Pars', attributes: { rgb: true } }
@@ -105,9 +105,10 @@ test('layered builds pass the clobber check and have no ClearAll', () => {
   }
 })
 
-test('the full build stays under about 6,000 commands on the reference rig', () => {
+test('the full build stays at about 6,000 commands on the reference rig (about 8 minutes)', () => {
+  // ~6,050 now. Each MAtricks variant costs (movement + dimmer forms) × ~20 commands, each form 9 × ~20.
   const n = commandsOf({ fixtureGroups: REFERENCE_RIG, show: { positionPreset: '2.1, 2.2, 2.3' } }).length
-  assert.ok(n <= 6000, `${n} commands`)
+  assert.ok(n <= 6100, `${n} commands`)
 })
 
 test('movement: at least 12 forms, each on every MAtricks arrangement, inside the safe range', () => {
@@ -153,4 +154,50 @@ test('dimmer: at least 10 effects on the beat master at musical rates; the hit o
   const dimmerStores = cmds.filter((c) => c.startsWith(`Store Sequence ${plan.sequences.dimmer} Cue`))
   assert.equal(dimmerStores.length, DIMMER_POOL.length * MATRICKS_POOL.length)
   assert.ok(!cmds.some((c) => /At SpeedMaster (?!1$)/.test(c) && c.startsWith('Attribute "Dimmer"')), 'every dimmer effect follows the beat master')
+})
+
+test('beam: each attribute only on groups whose fixture type has it, every entry sets them all', () => {
+  const spot = { maGroupName: 'Spots', attributes: { pt: true, zoom: true, gobo: true, prism: true, iris: true, frost: true } }
+  const wash = { maGroupName: 'Wash', attributes: { pt: true, rgb: true, zoom: true } }
+  const gobos = { maGroupName: 'Gobos', attributes: { pt: true, gobo: true } }
+  const plan = buildShowPlan({ fixtureGroups: [spot, wash, gobos, pars] })
+  const cmds = plan.script.filter((l) => l.type === 'cmd').map((l) => l.text)
+  assert.deepEqual(scriptProblems(['Preview On', ...cmds.slice(1, -1), 'Preview Off']), [])
+  const seq = plan.sequences.beam
+  const chunks = {}
+  cmds.forEach((c, i) => {
+    const m = c.match(new RegExp(`^Store Sequence ${seq} Cue (\\d+) `))
+    if (m) chunks[BEAM_POOL[Number(m[1]) - 1].id] = cmds.slice(cmds.lastIndexOf('ClearActive', i), i)
+  })
+  assert.equal(Object.keys(chunks).length, BEAM_POOL.length)
+  /** attribute lines set while a group is selected */
+  const byGroup = (chunk) => {
+    const out = {}
+    let current = null
+    for (const c of chunk) {
+      const g = c.match(/^Group "(.*)"$/)
+      if (g) current = g[1]
+      else if (c === 'ClearSelection') current = null
+      else if (current && c.startsWith('Attribute')) (out[current] ??= []).push(c.match(/^Attribute "([^"]+)"/)[1])
+    }
+    return out
+  }
+  for (const entry of BEAM_POOL.slice(2)) {
+    const set = byGroup(chunks[entry.id])
+    assert.ok(!set.Pars, `${entry.id}: the pars have no beam attributes`)
+    assert.deepEqual([...new Set(set.Gobos)], ['Gobo1'], `${entry.id}: only the gobo on a gobo-only group`)
+    assert.ok(!set.Wash.some((a) => a !== 'Zoom'), `${entry.id}: zoom only on the wash`)
+    assert.deepEqual([...new Set(set.Spots)].sort(), ['Frost1', 'Gobo1', 'Iris', 'Prism1', 'Zoom'], `${entry.id}: every attribute on the spot`)
+  }
+  assert.ok(chunks.prism.includes('Attribute "Prism1" At ChannelSet 2'))
+  assert.ok(chunks['zoom-pulse'].includes('Attribute "Zoom" At SpeedMaster 1') && chunks['zoom-pulse'].includes('Step 2'))
+  assert.equal(buildShowPlan({ fixtureGroups: [pars, { maGroupName: 'Gobos', attributes: { gobo: true } }] }).sequences.beam, 906, 'a gobo group alone has a beam layer')
+})
+
+test('beam: drops and later verses wear the song\'s beam; builds stay tight and breakdowns wide where the table says', () => {
+  const identity = chooseSongIdentity('edm', 0.9, null, seeded(9))
+  assert.ok(BEAM_POOL.some((e) => e.id === identity.beam))
+  assert.equal(sectionState(identity, 'edm', 'drop', 0, 8, 1).beam, identity.beam)
+  assert.equal(sectionState(identity, 'edm', 'build', 0.5, 0, 1).beam, 'tight')
+  assert.equal(sectionState(identity, 'edm', 'breakdown', 0, 0, 1).beam, 'wide')
 })

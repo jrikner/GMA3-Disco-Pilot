@@ -10,7 +10,7 @@
  *   +2 DP Position    one cue per position preset              (movers with presets only)
  *   +3 DP Movement    relative pan/tilt phasers, cue = form×100 + MAtricks variant (movers only)
  *   +4 DP Dimmer FX   dimmer phasers, cue = effect×100 + MAtricks variant
- *   +5 DP Beam        one cue per BEAM_POOL entry               (zoom groups only)
+ *   +5 DP Beam        one cue per BEAM_POOL entry   (groups with zoom, iris, gobo, prism or frost)
  *   +6 DP Strobe      fast dimmer phaser, priority High
  *   +7 DP Hit         everything full + white, flashed on a drop
  *
@@ -42,7 +42,7 @@ import { buildCueFriendlyPalette } from '../profiles/paletteAdapter.js'
 import { GENRES, groupRef, quote } from './commands.js'
 import { isOwnName } from './clobber.js'
 import {
-  BEAM_POOL, COLOUR_POOL, DIMMER_POOL, MATRICKS_POOL, MOVEMENT_POOL, STROBE, effectCue,
+  BEAM_DEFAULTS, BEAM_FLAGS, BEAM_POOL, COLOUR_POOL, DIMMER_POOL, MATRICKS_POOL, MOVEMENT_POOL, STROBE, effectCue,
 } from '../engine/looks.js'
 
 export const LOOK_VARIANTS = 3
@@ -158,6 +158,9 @@ export function positionList(text) {
 function usableGroups(fixtureGroups = []) {
   return fixtureGroups.filter((g) => String(g?.maGroupName ?? '').trim())
 }
+
+const beamValue = (attr, value) => `Attribute "${attr}" At ${typeof value === 'object' ? `ChannelSet ${value.set}` : value}`
+const hasBeam = (group) => Object.values(BEAM_FLAGS).some((flag) => group.attributes?.[flag])
 
 function hasColor(group) {
   return Boolean(group.attributes?.rgb || group.attributes?.colorWheel)
@@ -275,7 +278,7 @@ export function buildShowPlan(session = {}) {
     if (!positions.length) sequences.position = null
     if (!movers.length || !config.buildPhasers) sequences.movement = null
     if (!config.buildPhasers) { sequences.dimmer = null; sequences.strobe = null }
-    if (!groups.some((g) => g.attributes?.zoom)) sequences.beam = null
+    if (!groups.some(hasBeam)) sequences.beam = null
     if (sequences.movement != null || sequences.dimmer != null) {
       MATRICKS_POOL.forEach((variant, i) => { matricks[variant.id] = seqStart + i })
     }
@@ -571,10 +574,23 @@ export function buildShowPlan(session = {}) {
       comment('')
       comment(`${sequences.beam} DP Beam — one cue per beam entry`)
       BEAM_POOL.forEach((entry, i) => {
-        const list = groups.filter((g) => g.attributes?.[entry.needs])
         fresh()
-        select(list)
-        for (const [attr, value] of Object.entries(entry.values)) cmd(`Attribute "${attr}" At ${value}`)
+        if (entry.needs) {
+          select(groups.filter((g) => g.attributes?.[entry.needs]))
+          for (const [attr, value] of Object.entries(entry.values)) cmd(beamValue(attr, value))
+        } else {
+          // every beam attribute, per group, only where the fixture type has it
+          for (const group of groups.filter(hasBeam)) {
+            const has = (attr) => group.attributes?.[BEAM_FLAGS[attr]]
+            cmd(groupRef(group.maGroupName))
+            const phased = entry.steps && Object.keys(entry.steps[0]).every(has)
+            if (phased) phaserLines(entry, { speedMaster: beat }).forEach(cmd)
+            for (const [attr, value] of Object.entries({ ...BEAM_DEFAULTS, ...entry.values })) {
+              if (has(attr) && !(phased && attr in entry.steps[0])) cmd(beamValue(attr, value))
+            }
+            cmd('ClearSelection')
+          }
+        }
         store('beam', i + 1)
         labelCue('beam', i + 1, entry.label)
       })

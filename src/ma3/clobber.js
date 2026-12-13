@@ -38,7 +38,7 @@ const ALLOWED = [
   'ClearSelection',
   'ClearActive',
   `(?:Off )?Group (?:${NAME}|\\d+(?:\\.\\d+)?)`,
-  `Attribute ${NAME} At (?:${NUMBER}|Relative ${NUMBER}|Phase ${NUMBER}(?: Thru ${NUMBER})?|Measure ${NUMBER}|SpeedMaster \\d+)`,
+  `Attribute ${NAME} At (?:${NUMBER}|Relative ${NUMBER}|Phase ${NUMBER}(?: Thru ${NUMBER})?|Measure ${NUMBER}|SpeedMaster \\d+|ChannelSet \\d+)`,
   'At Preset \\d+\\.\\d+',
   'Step \\d+',
   'Store Sequence \\d+ Cue \\d+ /Overwrite',

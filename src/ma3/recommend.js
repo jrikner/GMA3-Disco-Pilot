@@ -42,8 +42,11 @@ export function classifyType(type) {
     colorWheel: has('Color1') || has('Color2') || (cmy && !rgb),
     strobe: has('Shutter'),
     dimmer: attrs.includes('Dimmer'),
-    zoom: attrs.includes('Zoom') || attrs.includes('Iris'),
+    zoom: attrs.includes('Zoom'),
+    iris: attrs.includes('Iris'),
     gobo: has('Gobo'),
+    prism: has('Prism'),
+    frost: has('Frost'),
   }
   const name = `${type.name} ${type.mode}`
   let fixtureType = 'Other'

@@ -119,15 +119,32 @@ export const DIMMER_POOL = [
 ]
 
 /**
- * Beam: `values` are absolute attribute values for groups that have the attribute
- * (`needs`, a group attribute flag). Strobe is its own entry with `strobe: true`:
- * a fast dimmer phaser above every other layer but the hit.
+ * Beam: `values` are absolute attribute values. The first two (`needs`) go to the
+ * groups with that flag. The rest set every beam attribute in BEAM_DEFAULTS (a cue
+ * tracks into the next, so one left out would keep the previous entry's), each only on
+ * groups whose flag (BEAM_FLAGS) says the fixture type has it. A value is a number, or
+ * { set: n } for the attribute's channel set n (a gobo or prism slot: `At ChannelSet n`).
+ * `steps` + `measure` make a phaser on the beat master (zoom pulse).
  * Zoom is in degrees: onPC 2.5.1.1 stored `Zoom At 10` as 10° and `At 60` as each type's widest
- * (35.3° and 55°). Gobo, focus, iris, texture and a real shutter strobe come with issue 116.
+ * (35.3° and 55°). Gobo, prism, frost and iris are not yet tried on a console.
+ * Strobe is its own entry, a fast dimmer phaser above every other layer but the hit.
  */
+export const BEAM_FLAGS = { Zoom: 'zoom', Iris: 'iris', Gobo1: 'gobo', Prism1: 'prism', Frost1: 'frost' }
+// ponytail: channel set 1 is taken as "open" on gobo and prism wheels (the usual GDTF order); read the
+// fixture type's channel sets if a rig shows otherwise.
+export const BEAM_DEFAULTS = { Zoom: 25, Iris: 100, Gobo1: { set: 1 }, Prism1: { set: 1 }, Frost1: 0 }
 export const BEAM_POOL = [
   { id: 'tight', label: 'Tight beam', genres: ANY, energy: ['medium', 'wild'], needs: 'zoom', values: { Zoom: 10 } },
   { id: 'wide', label: 'Wide beam', genres: ANY, energy: ['calm', 'medium'], needs: 'zoom', values: { Zoom: 60 } },
+  { id: 'mid', label: 'Mid beam', genres: ANY, energy: ['calm', 'medium', 'wild'], values: { Zoom: 25 } },
+  { id: 'zoom-pulse', label: 'Zoom pulse', genres: ANY, energy: ['medium', 'wild'], values: {}, steps: [{ Zoom: 10 }, { Zoom: 40 }], measure: 1 },
+  { id: 'gobo', label: 'Gobo', genres: ANY, energy: ['calm', 'medium'], values: { Gobo1: { set: 2 }, Zoom: 20 } },
+  { id: 'gobo-alt', label: 'Second gobo', genres: ['techno', 'edm', 'rock', 'hiphop', 'eighties'], energy: ['medium', 'wild'], values: { Gobo1: { set: 3 }, Zoom: 30 } },
+  { id: 'prism', label: 'Prism', genres: ['edm', 'pop', 'eighties', 'latin', 'hiphop', 'rock'], energy: ['medium', 'wild'], values: { Prism1: { set: 2 }, Zoom: 15 } },
+  { id: 'pin', label: 'Iris pinspot', genres: ['techno', 'edm', 'rock', 'corporate'], energy: ['calm', 'medium', 'wild'], values: { Iris: 20, Zoom: 10 } },
+  { id: 'frost-wash', label: 'Frosted wash', genres: ANY, energy: ['calm', 'medium'], values: { Frost1: 100, Zoom: 60 } },
+  { id: 'gobo-frost', label: 'Soft gobo texture', genres: ['hiphop', 'corporate', 'latin', 'pop', 'eighties'], energy: ['calm', 'medium'], values: { Gobo1: { set: 2 }, Frost1: 40, Zoom: 40 } },
+  { id: 'prism-gobo', label: 'Prism through a gobo', genres: ['techno', 'edm', 'rock'], energy: ['wild'], values: { Prism1: { set: 2 }, Gobo1: { set: 3 }, Zoom: 25 } },
 ]
 export const STROBE = { id: 'strobe', label: 'Strobe', steps: [{ Dimmer: 100 }, { Dimmer: 0 }], measure: 0.25 }
 
@@ -157,7 +174,7 @@ export const MATRICKS_POOL = [
  *   dimmer     null = off, or { rate, intensity, effect? }   rate × the beat; intensity 0–100
  *              (`effect` overrides the song's dimmer effect, e.g. a slow one in a breakdown)
  *   strobeBars strobe for this many bars from the start of the section
- *   beam       a BEAM_POOL id, or null for none
+ *   beam       a BEAM_POOL id, 'song' for the song's own beam, or null for none
  * `verse` is a list indexed by the drops the song has had so far (the last entry
  * for every drop after): verses start nearly still and step up after the first drop.
  * A [from, to] pair ramps with buildProgress: rates double in musical steps, intensities rise linearly.
@@ -171,73 +188,73 @@ export const SECTION_TABLE = {
   edm: {
     verse: [
       { movement: { rate: 0.5 }, dimmer: { rate: 0.5, intensity: 40 }, strobeBars: 0, beam: null },
-      { movement: { rate: 1 }, dimmer: { rate: 0.5, intensity: 60 }, strobeBars: 0, beam: null },
+      { movement: { rate: 1 }, dimmer: { rate: 0.5, intensity: 60 }, strobeBars: 0, beam: 'song' },
     ],
     build: { movement: { rate: [1, 2] }, dimmer: { rate: [0.5, 2], intensity: [60, 100] }, strobeBars: 0, beam: 'tight' },
-    drop: { movement: { rate: 2 }, dimmer: { rate: 1, intensity: 100 }, strobeBars: 4, beam: 'tight' },
+    drop: { movement: { rate: 2 }, dimmer: { rate: 1, intensity: 100 }, strobeBars: 4, beam: 'song' },
     breakdown: BREAKDOWN,
   },
   techno: {
     verse: [
       { movement: { rate: 0.5 }, dimmer: { rate: 0.5, intensity: 40 }, strobeBars: 0, beam: 'tight' },
-      { movement: { rate: 1 }, dimmer: { rate: 0.5, intensity: 70 }, strobeBars: 0, beam: 'tight' },
+      { movement: { rate: 1 }, dimmer: { rate: 0.5, intensity: 70 }, strobeBars: 0, beam: 'song' },
     ],
     build: { movement: { rate: [1, 2] }, dimmer: { rate: [0.5, 2], intensity: [70, 100] }, strobeBars: 0, beam: 'tight' },
-    drop: { movement: { rate: 2 }, dimmer: { rate: 1, intensity: 100 }, strobeBars: 2, beam: 'tight' },
+    drop: { movement: { rate: 2 }, dimmer: { rate: 1, intensity: 100 }, strobeBars: 2, beam: 'song' },
     breakdown: BREAKDOWN,
   },
   rock: {
     verse: [
       { movement: { rate: 0.5 }, dimmer: null, strobeBars: 0, beam: null },
-      { movement: { rate: 1 }, dimmer: { rate: 0.5, intensity: 50 }, strobeBars: 0, beam: null },
+      { movement: { rate: 1 }, dimmer: { rate: 0.5, intensity: 50 }, strobeBars: 0, beam: 'song' },
     ],
     build: { movement: { rate: [1, 2] }, dimmer: { rate: [1, 2], intensity: [50, 100] }, strobeBars: 0, beam: 'tight' },
-    drop: { movement: { rate: 2 }, dimmer: { rate: 1, intensity: 100 }, strobeBars: 1, beam: 'tight' },
+    drop: { movement: { rate: 2 }, dimmer: { rate: 1, intensity: 100 }, strobeBars: 1, beam: 'song' },
     breakdown: STILL_BREAKDOWN,
   },
   pop: {
     verse: [
       { movement: null, dimmer: null, strobeBars: 0, beam: null },
-      { movement: { rate: 1 }, dimmer: { rate: 1, intensity: 50 }, strobeBars: 0, beam: null },
+      { movement: { rate: 1 }, dimmer: { rate: 1, intensity: 50 }, strobeBars: 0, beam: 'song' },
     ],
     build: { movement: { rate: [1, 2] }, dimmer: { rate: [1, 2], intensity: [40, 90] }, strobeBars: 0, beam: null },
-    drop: { movement: { rate: 2 }, dimmer: { rate: 1, intensity: 90 }, strobeBars: 0, beam: 'wide' },
+    drop: { movement: { rate: 2 }, dimmer: { rate: 1, intensity: 90 }, strobeBars: 0, beam: 'song' },
     breakdown: STILL_BREAKDOWN,
   },
   hiphop: {
     verse: [
       { movement: { rate: 0.25 }, dimmer: null, strobeBars: 0, beam: null },
-      { movement: { rate: 0.5 }, dimmer: { rate: 1, intensity: 50 }, strobeBars: 0, beam: null },
+      { movement: { rate: 0.5 }, dimmer: { rate: 1, intensity: 50 }, strobeBars: 0, beam: 'song' },
     ],
     build: { movement: { rate: [0.5, 1] }, dimmer: { rate: [1, 2], intensity: [40, 80] }, strobeBars: 0, beam: null },
-    drop: { movement: { rate: 1 }, dimmer: { rate: 1, intensity: 80 }, strobeBars: 0, beam: null },
+    drop: { movement: { rate: 1 }, dimmer: { rate: 1, intensity: 80 }, strobeBars: 0, beam: 'song' },
     breakdown: STILL_BREAKDOWN,
   },
   eighties: {
     verse: [
       { movement: null, dimmer: { rate: 0.5, intensity: 30 }, strobeBars: 0, beam: null },
-      { movement: { rate: 1 }, dimmer: { rate: 1, intensity: 50 }, strobeBars: 0, beam: null },
+      { movement: { rate: 1 }, dimmer: { rate: 1, intensity: 50 }, strobeBars: 0, beam: 'song' },
     ],
     build: { movement: { rate: [1, 2] }, dimmer: { rate: [1, 2], intensity: [50, 90] }, strobeBars: 0, beam: null },
-    drop: { movement: { rate: 2 }, dimmer: { rate: 1, intensity: 90 }, strobeBars: 0, beam: 'wide' },
+    drop: { movement: { rate: 2 }, dimmer: { rate: 1, intensity: 90 }, strobeBars: 0, beam: 'song' },
     breakdown: BREAKDOWN,
   },
   latin: {
     verse: [
       { movement: { rate: 0.5 }, dimmer: null, strobeBars: 0, beam: null },
-      { movement: { rate: 1 }, dimmer: { rate: 1, intensity: 40 }, strobeBars: 0, beam: null },
+      { movement: { rate: 1 }, dimmer: { rate: 1, intensity: 40 }, strobeBars: 0, beam: 'song' },
     ],
     build: { movement: { rate: [1, 2] }, dimmer: { rate: [1, 2], intensity: [40, 80] }, strobeBars: 0, beam: null },
-    drop: { movement: { rate: 2 }, dimmer: { rate: 1, intensity: 80 }, strobeBars: 0, beam: 'wide' },
+    drop: { movement: { rate: 2 }, dimmer: { rate: 1, intensity: 80 }, strobeBars: 0, beam: 'song' },
     breakdown: STILL_BREAKDOWN,
   },
   corporate: {
     verse: [
       { movement: null, dimmer: null, strobeBars: 0, beam: null },
-      { movement: { rate: 0.25 }, dimmer: null, strobeBars: 0, beam: null },
+      { movement: { rate: 0.25 }, dimmer: null, strobeBars: 0, beam: 'song' },
     ],
     build: { movement: null, dimmer: { rate: 0.5, intensity: [30, 60], effect: 'breathe' }, strobeBars: 0, beam: null },
-    drop: { movement: { rate: 0.5 }, dimmer: { rate: 0.5, intensity: 60, effect: 'breathe' }, strobeBars: 0, beam: 'wide' },
+    drop: { movement: { rate: 0.5 }, dimmer: { rate: 0.5, intensity: 60, effect: 'breathe' }, strobeBars: 0, beam: 'song' },
     breakdown: STILL_BREAKDOWN,
   },
 }
@@ -288,7 +305,7 @@ function pickIndex(count, avoid, rng) {
 }
 
 /**
- * A new song's identity: palette, form (position index + movement) and its dimmer effect.
+ * A new song's identity: palette, form (position index + movement), its dimmer effect and beam.
  * Palette, movement and position each differ from `previous` whenever the pool allows.
  * `positions` is how many position cues the console has (0 = no position layer).
  * `size` (the genre's effectSize, 0–1) prefers movement forms no bigger than it.
@@ -301,6 +318,7 @@ export function chooseSongIdentity(genre, energy, previous = null, rng = Math.ra
     position: pickIndex(positions, previous?.position, rng),
     movement: pick(MOVEMENT_POOL, { genre, band, avoid: previous?.movement, fits: (e) => moveSize(e) <= Math.max(size, MIN_MOVE_SIZE) }, rng),
     dimmer: pick(DIMMER_POOL.filter((e) => e.id !== 'breathe' || band === 'calm'), { genre, band, avoid: previous?.dimmer }, rng),
+    beam: pick(BEAM_POOL, { genre, band, avoid: previous?.beam }, rng),
   }
 }
 
@@ -350,7 +368,7 @@ export function sectionState(identity, genre, section, buildProgress = 0, barsIn
       rate: ramp(row.dimmer.rate, p, { musical: true }),
       intensity: ramp(row.dimmer.intensity, p),
     } : null,
-    beam: row.beam ?? null,
+    beam: (row.beam === 'song' ? identity.beam : row.beam) ?? null,
     strobe: barsIntoSection < (row.strobeBars || 0),
   }
 }
