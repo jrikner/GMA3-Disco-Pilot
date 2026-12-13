@@ -48,8 +48,6 @@ function readWavMono(file) {
 function detectorFrames() {
   const { samples, sampleRate } = readWavMono(new URL('bpm125-drop-validation.wav', audio))
   let fed = 0
-  const realNow = performance.now
-  performance.now = () => 1000 + (fed / sampleRate) * 1000
   const frames = []
   startOfflineBPMDetector(sampleRate, (frame) => frames.push({ t: fed / sampleRate, frame }))
   for (let i = 0; i + 128 <= samples.length; i += 128) {
@@ -57,7 +55,6 @@ function detectorFrames() {
     feedBPMDetector(samples.subarray(i, i + 128))
   }
   stopBPMDetector()
-  performance.now = realNow
   return frames
 }
 

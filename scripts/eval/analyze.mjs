@@ -42,8 +42,6 @@ function decode(file, channel) {
  */
 export function runDetectors(samples, { genre, old = process.env.DP_EVAL_OLD === '1' } = {}) {
   let fed = 0
-  const realNow = performance.now
-  performance.now = () => 1000 + (fed / SR) * 1000
   const frames = []
   const drops = []
   const bars = new Set(), phrases = new Set() // start times, s
@@ -70,7 +68,6 @@ export function runDetectors(samples, { genre, old = process.env.DP_EVAL_OLD ===
     feedBPMDetector(samples.subarray(i, i + 128))
   }
   stopBPMDetector()
-  performance.now = realNow
   const result = { frames, drops: sectionDrops, sections, bars: [...bars], phrases: [...phrases] }
   if (!old) return result
   // The old engine only knows "in the drop for 16 beats" and "not". Everything else is verse.
