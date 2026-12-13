@@ -16,13 +16,19 @@
 export const DEFAULT_CHECKED_RANGE = [901, 1200]
 
 const DEFAULT_SPEED_NAME = /^speed\s*\d+$/i
+
+/** The app's label, or that label with the `#2` grandMA3 adds when another object already has the name. */
+export function isOwnName(name, label) {
+  return Boolean(label) && (name === label || (typeof name === 'string' && name.startsWith(`${label}#`) && /^\d+$/.test(name.slice(label.length + 1))))
+}
+
 const NAME = '"[^"]*"'
 const NUMBER = '-?\\d+(?:\\.\\d+)?'
 // Every command shape buildShowPlan writes between Preview On and Preview Off.
 const ALLOWED = [
   'ClearSelection',
   'ClearActive',
-  `Group (?:${NAME}|\\d+(?:\\.\\d+)?)`,
+  `(?:Off )?Group (?:${NAME}|\\d+(?:\\.\\d+)?)`,
   `Attribute ${NAME} At (?:${NUMBER}|Relative ${NUMBER}|Phase ${NUMBER}(?: Thru ${NUMBER})?|Measure ${NUMBER}|SpeedMaster \\d+)`,
   'At Preset \\d+\\.\\d+',
   'Step \\d+',
@@ -77,6 +83,8 @@ export function targetsKey(targets) {
  */
 export function checkTargets(dump, targets) {
   if (!dump) return { status: 'not-checked', problems: ['The console has not been read.'] }
+  // Build would store with the operator's preview programmer and then leave them in live.
+  if (dump.preview) return { status: 'failed', problems: ['The console is in Preview. Leave Preview on the console, then check again.'] }
   const [first, last] = dump.seqRange || DEFAULT_CHECKED_RANGE
   const used = new Set(dump.seqUsed || [])
   const names = new Map((dump.seq || []).map((s) => [s.no, s.name]))
@@ -84,14 +92,14 @@ export function checkTargets(dump, targets) {
   const unknown = []
   for (const { no, label } of targets.sequences) {
     if (no < first || no > last) unknown.push(`Sequence ${no} is outside the checked block ${first}–${last}.`)
-    else if (used.has(no) && !(label && names.get(no) === label)) {
+    else if (used.has(no) && !isOwnName(names.get(no), label)) {
       failed.push(`Sequence ${no} already holds ${names.has(no) ? `"${names.get(no)}"` : 'something'}.`)
     }
   }
   for (const { no, label } of targets.speedMasters) {
     const master = (dump.speed || []).find((m) => m.no === no)
     if (!master) unknown.push(`Speed master ${no} could not be read.`)
-    else if (!(label && master.name === label) && !(master.refs === 0 && DEFAULT_SPEED_NAME.test(master.name))) {
+    else if (!isOwnName(master.name, label) && !(master.refs === 0 && DEFAULT_SPEED_NAME.test(master.name))) {
       failed.push(`Speed master ${no} is in use (${master.name}, used ${master.refs} times).`)
     }
   }
@@ -122,4 +130,19 @@ export function buildGate({ commands = [], check = null, host = '' }) {
     return { ok: false, reason: (check.result?.problems || ['The console check did not pass.']).join(' ') }
   }
   return { ok: true, reason: '' }
+}
+
+/**
+ * Send a build: Preview On, then the rest only once the console says it is in
+ * Preview, so a lost or refused Preview On never lets the stores reach the live
+ * programmer. `run(list, offset)` sends commands; `inPreview()` asks the console.
+ */
+export async function runBuild(commands, { run, inPreview }) {
+  const first = await run(commands.slice(0, 1), 0)
+  if (!first.success) return first
+  if (await inPreview() !== true) {
+    return { success: false, sent: 1, error: 'The console did not confirm Preview, so nothing was stored. Check the console and send again.' }
+  }
+  const rest = await run(commands.slice(1), 1)
+  return { ...rest, sent: 1 + rest.sent }
 }

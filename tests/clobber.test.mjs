@@ -10,7 +10,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { buildShowPlan, parseScriptText, removalCommands, scriptToText, SEQUENCE_SLOTS } from '../src/ma3/showPlan.js'
-import { buildGate, checkTargets, scriptProblems, scriptTargets, targetsKey } from '../src/ma3/clobber.js'
+import { buildGate, checkTargets, isOwnName, runBuild, scriptProblems, scriptTargets, targetsKey } from '../src/ma3/clobber.js'
 import { generateLuaPlugin } from '../src/ma3/luaExport.js'
 
 const dump = JSON.parse(fs.readFileSync(new URL('./fixtures/show-dump.json', import.meta.url)))
@@ -47,6 +47,26 @@ test('no generated command list contains ClearAll; stores happen in Preview only
   }
 })
 
+test('every store starts from a programmer with our groups knocked out', () => {
+  // ClearActive alone left the circle's Tilt in DP Move Pan on onPC 2.5.1.1:
+  // setting Pan re-activates a deactivated Tilt (same activation group).
+  for (const session of sessions) {
+    const commands = commandsOf(session)
+    const groups = session.fixtureGroups.map((g) => `Off Group "${g.maGroupName}"`)
+    let chunk = []
+    for (const command of commands) {
+      if (command.startsWith('Store ')) {
+        const firstValue = chunk.findIndex((c) => /^(Attribute|At |Step)/.test(c))
+        for (const off of groups) {
+          const at = chunk.lastIndexOf(off)
+          assert.ok(at >= 0 && at < firstValue, `${off} before ${command}`)
+        }
+        chunk = []
+      } else chunk.push(command)
+    }
+  }
+})
+
 test('targets are read from the commands themselves', () => {
   const targets = scriptTargets(commandsOf({ fixtureGroups: [movers, pars] }))
   assert.deepEqual(targets.sequences.map((s) => s.no), [901, 902, 903, 904, 905, 906, 907])
@@ -74,6 +94,28 @@ test('clobber check against a real show dump', () => {
     speed: dump.speed.map((m) => (m.no === 4 ? { ...m, name: 'DP Beat', refs: 3 } : m.no === 5 ? { ...m, name: 'DP Move', refs: 6 } : m)),
   }
   assert.equal(checkTargets(built, scriptTargets(commandsOf(free))).status, 'passed')
+  // grandMA3 names a copy "DP Looks#2" when "DP Looks" is taken elsewhere (seen on onPC).
+  const suffixed = { ...built, seq: built.seq.map((s) => ({ ...s, name: `${s.name}#2` })) }
+  assert.equal(checkTargets(suffixed, scriptTargets(commandsOf(free))).status, 'passed')
+  assert.ok(isOwnName('DP Hit#12', 'DP Hit'))
+  for (const name of ['DP Hit #2', 'DP Hit#', 'DP Hit#2x', 'DP Hitter', 'X DP Hit', undefined]) assert.ok(!isOwnName(name, 'DP Hit'), name)
+  // A console in Preview fails the check: Build would use the operator's preview programmer.
+  const preview = checkTargets({ ...dump, preview: true }, scriptTargets(commandsOf(free)))
+  assert.equal(preview.status, 'failed')
+  assert.match(preview.problems.join(' '), /Preview/)
+})
+
+test('the build stops after Preview On unless the console confirms Preview', async () => {
+  const commands = commandsOf({ fixtureGroups: [movers, pars] })
+  for (const [answer, expected] of [[false, 1], [null, 1], [true, commands.length]]) {
+    const sent = []
+    const run = async (part) => { sent.push(...part); return { success: true, sent: part.length } }
+    const result = await runBuild(commands, { run, inPreview: async () => answer })
+    assert.equal(sent.length, expected, String(answer))
+    assert.equal(result.sent, expected)
+    assert.equal(result.success, answer === true)
+    assert.equal(sent[0], 'Preview On')
+  }
 })
 
 test('build gate: only a passed check for exactly these numbers and this console', () => {
@@ -115,7 +157,7 @@ test('removal deletes only sequences the console names as the app\'s own', () =>
   // In this show 901 and 902 are the operator's: nothing may be deleted.
   assert.deepEqual(removalCommands(plan, dump).filter((c) => c.startsWith('Delete')), [])
   assert.deepEqual(removalCommands(plan, null), [])
-  const ours = { ...dump, seq: [{ no: 901, name: 'Song A' }, { no: 903, name: 'DP Move Circle' }, { no: 907, name: 'DP Hit' }, { no: 905, name: 'DP Hit' }] }
+  const ours = { ...dump, seq: [{ no: 901, name: 'Song A' }, { no: 903, name: 'DP Move Circle' }, { no: 907, name: 'DP Hit#2' }, { no: 905, name: 'DP Hit' }] }
   const commands = removalCommands(plan, ours)
   assert.deepEqual(commands.filter((c) => c.startsWith('Delete')), [
     'Delete Sequence 903 /NoConfirmation', 'Delete Sequence 907 /NoConfirmation',
@@ -129,14 +171,19 @@ test('the Lua plugin runs the same check and refuses on a clash', { skip: !hasLu
   const free = { fixtureGroups: [movers, pars], show: { seqStart: 903, beatSpeedMaster: 4, moveSpeedMaster: 5 } }
   const lua = generateLuaPlugin(commandsOf(free))
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dp-lua-'))
-  const run = (sequences, speed) => {
+  const run = (sequences, speed, { startInPreview = false, previewWorks = true } = {}) => {
     const fake = `
+      local env = '${startInPreview ? 'Preview' : 'Normal'}'
+      function Programmer() return { Parent = function() return { Name = env } end } end
       local seqs = {${sequences.map(([no, name]) => `[${no}] = { Name = '${name}' }`).join(', ')}}
       local speed = {${speed.map(([no, name, refs]) => `[${no}] = { Name = '${name}', GetReferences = function() return {${Array(refs).fill('1').join(',')}} end }`).join(', ')}}
       function DataPool() return { Sequences = seqs } end
       function ShowData() return { Masters = { Speed = speed } } end
       sent = 0
-      function Cmd() sent = sent + 1 end
+      function Cmd(c)
+        sent = sent + 1
+        if c == 'Preview On' and ${previewWorks} then env = 'Preview' elseif c == 'Preview Off' then env = 'Normal' end
+      end
       function Printf(s) print(s) end
       local main = dofile('${path.join(dir, 'plugin.lua')}')
       main()
@@ -151,5 +198,10 @@ test('the Lua plugin runs the same check and refuses on a clash', { skip: !hasLu
   assert.match(clash, /SENT 0/)
   assert.match(clash, /905/)
   assert.match(run([], [[4, 'Speed4', 2], [5, 'Speed5', 0]]), /SENT 0/)
-  assert.match(run([[903, 'DP Looks'], [904, 'DP Base']], [[4, 'DP Beat', 9], [5, 'DP Move', 4]]), /SENT [1-9]\d*/)
+  assert.match(run([[903, 'DP Looks#2'], [904, 'DP Base']], [[4, 'DP Beat', 9], [5, 'DP Move', 4]]), /SENT [1-9]\d*/)
+  const inPreview = run([], defaults, { startInPreview: true })
+  assert.match(inPreview, /SENT 0/)
+  assert.match(inPreview, /Preview/)
+  // Preview On did not take: only that one command went out.
+  assert.match(run([], defaults, { previewWorks: false }), /Preview did not start[\s\S]*SENT 1\b/)
 })

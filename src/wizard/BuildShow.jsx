@@ -5,8 +5,8 @@ import {
   buildShowPlan, NAMED_COLORS, SEQUENCE_SLOTS, parseScriptText, removalCommands, scriptToText,
 } from '../ma3/showPlan.js'
 import { generateLuaPlugin, generatePluginXml } from '../ma3/luaExport.js'
-import { importShow, pickReplyAddress } from '../ma3/importShow.js'
-import { buildGate, checkTargets, scriptTargets, targetsKey } from '../ma3/clobber.js'
+import { importShow, pickReplyAddress, pingConsole } from '../ma3/importShow.js'
+import { buildGate, checkTargets, runBuild, scriptTargets, targetsKey } from '../ma3/clobber.js'
 import {
   BUILT_ADDRESS, LIVE_PORT, PLUGIN_NAME, TILES, buildCommand, installCommands, liveConfig, parseBuilt,
   pluginSource, pluginXml, removeCommand,
@@ -59,10 +59,11 @@ export default function BuildShow() {
   const push = async (list) => {
     stopRef.current = false
     setProgress({ sent: 0, total: list.length, done: false })
-    const result = await oscClient.runScript(list, {
-      onProgress: (sent, total) => setProgress({ sent, total, done: false }),
+    const run = (part, offset) => oscClient.runScript(part, {
+      onProgress: (sent) => setProgress({ sent: offset + sent, total: list.length, done: false }),
       shouldStop: () => stopRef.current,
     })
+    const result = await runBuild(list, { run, inPreview: async () => (await pingConsole({ action: 'build' })).preview })
     // A build cut short must not leave the console in Preview.
     if (!result.success && list[0] === 'Preview On') await oscClient.sendCmd('Preview Off', { action: 'build' })
     setProgress({ sent: result.sent, total: list.length, done: true, error: result.error || (stopRef.current ? 'Stopped' : null) })

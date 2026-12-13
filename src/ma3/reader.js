@@ -168,9 +168,10 @@ local function read()
       if m then push(speed, { no = i, name = m.Name, refs = rawlen(m:GetReferences() or {}) }) end
     end)
   end
-  local show = ''
+  local show, preview = '', false
   pcall(function() show = Root().ManetSocket.Showfile end)
-  return { v = 1, show = show, version = Version(), types = types, groups = groups, color = color, pos = pos, seqUsed = seqUsed, seq = seq, seqRange = { seqLo, seqHi }, speed = speed }
+  pcall(function() preview = Programmer():Parent().Name == 'Preview' end)
+  return { v = 1, show = show, preview = preview, version = Version(), types = types, groups = groups, color = color, pos = pos, seqUsed = seqUsed, seq = seq, seqRange = { seqLo, seqHi }, speed = speed }
 end
 local ok, result = pcall(read)
 if not ok then
@@ -210,12 +211,13 @@ export function buildReaderCommands({ host, port = IMPORT_PORT, token, seqFrom =
   return commands
 }
 
-/** One command that makes the console answer `/dp/ping  token, softwareVersion`. */
+/** One command that makes the console answer `/dp/ping  token, softwareVersion, inPreview ('true'/'false')`. */
 export function buildPingCommand({ host, port = IMPORT_PORT, token }) {
   if (!/^[\w.:-]+$/.test(String(host)) || !/^\w+$/.test(String(token))) {
     throw new Error('Reply address and token must be plain text.')
   }
   return `Lua "local u=require('socket').udp() local z=string.char(0) `
     + `local function p(s) return s..string.rep(z,4-s:len()%4) end `
-    + `u:sendto(p('${PING_ADDRESS}')..p(',ss')..p('${token}')..p(Version()),'${host}',${Number(port)}) u:close()"`
+    + `local v=false pcall(function() v=Programmer():Parent().Name=='Preview' end) `
+    + `u:sendto(p('${PING_ADDRESS}')..p(',sss')..p('${token}')..p(Version())..p(tostring(v)),'${host}',${Number(port)}) u:close()"`
 }

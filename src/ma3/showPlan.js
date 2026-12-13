@@ -23,6 +23,7 @@
 import { GENRE_PROFILES } from '../profiles/genreProfiles.js'
 import { buildCueFriendlyPalette } from '../profiles/paletteAdapter.js'
 import { GENRES, groupRef, quote } from './commands.js'
+import { isOwnName } from './clobber.js'
 
 export const LOOK_VARIANTS = 3
 
@@ -185,11 +186,18 @@ export function buildShowPlan(session = {}) {
   const comment = (text) => script.push({ type: 'comment', text })
   const cmd = (text) => script.push({ type: 'cmd', text })
   // Values for the next store, without touching the operator's programmer: the
-  // build runs in Preview, which has its own programmer. Deactivated values are
-  // not stored, so ClearActive is enough between stores.
-  // ponytail: assumes the operator was not already in Preview (Preview Off at the
-  // end leaves them in live); checked against the manual, not yet on a console.
-  const fresh = () => { cmd('ClearSelection'); cmd('ClearActive') }
+  // build runs in Preview, which has its own programmer. ClearActive alone is not
+  // enough: setting Pan re-activates a deactivated Tilt (same activation group),
+  // so DP Move Pan stored the circle's Tilt (seen on onPC 2.5.1.1). Knocking our
+  // groups out removes their values; ClearActive keeps anything else out of the store.
+  // ponytail: Pan still brings Tilt along at relative 0 (and Tilt brings Pan), which
+  // KnockOut does not remove (ClearAll builds presumably did the same); not checked whether
+  // it cancels the other axis when DP Move Pan and Tilt run together ("both" mode).
+  const fresh = () => {
+    cmd('ClearSelection')
+    groups.forEach((g) => cmd(`Off ${groupRef(g.maGroupName)}`))
+    cmd('ClearActive')
+  }
   const select = (list) => list.forEach((g) => cmd(groupRef(g.maGroupName)))
   const store = (key, cue = 1) => cmd(`Store Sequence ${sequences[key]} Cue ${cue} /Overwrite`)
   const label = (key) => {
@@ -390,12 +398,13 @@ export function parseScriptText(text = '') {
 
 /**
  * Commands that take the Disco Pilot sequences off the console again: only the
- * ones the console names with the app's own label (`dump` from the show reader),
+ * ones the console names with the app's own label (or that label with the `#2`
+ * grandMA3 adds when the name is taken) (`dump` from the show reader),
  * one number at a time.
  */
 export function removalCommands(plan, dump) {
   const names = new Map((dump?.seq || []).map((s) => [s.no, s.name]))
   return SEQUENCE_SLOTS
-    .filter((slot) => plan.sequences[slot.key] != null && names.get(plan.sequences[slot.key]) === slot.label)
+    .filter((slot) => plan.sequences[slot.key] != null && isOwnName(names.get(plan.sequences[slot.key]), slot.label))
     .flatMap((slot) => [`Off Sequence ${plan.sequences[slot.key]}`, `Delete Sequence ${plan.sequences[slot.key]} /NoConfirmation`])
 }
