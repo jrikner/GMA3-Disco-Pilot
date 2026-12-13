@@ -15,6 +15,7 @@
 import { GENRES } from '../ma3/commands.js'
 
 const ANY = ['*']
+const INTENSITY_STEP = 10 // a rising intensity moves in steps this big, so a build sends a handful of levels, not one a frame
 
 /**
  * Colour: per-group colours, group i gets colours[i % n].
@@ -209,7 +210,7 @@ function ramp(value, progress, { musical = false } = {}) {
   if (!Array.isArray(value)) return value
   const [from, to] = value
   const p = Math.max(0, Math.min(1, progress || 0))
-  if (!musical) return Math.round(from + (to - from) * p)
+  if (!musical) return Math.round((from + (to - from) * p) / INTENSITY_STEP) * INTENSITY_STEP
   const steps = [from]
   while (steps[steps.length - 1] * 2 <= to) steps.push(steps[steps.length - 1] * 2)
   return steps[Math.min(steps.length - 1, Math.floor(p * steps.length))]

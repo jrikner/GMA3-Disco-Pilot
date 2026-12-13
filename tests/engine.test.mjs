@@ -13,7 +13,7 @@ const plan = buildShowPlan({
   show: { looks: 'cues' },
 })
 
-function rig(config = {}) {
+function rig({ random = () => 0, ...config } = {}) {
   let t = 1_000_000
   const sent = []
   const timers = []
@@ -22,7 +22,7 @@ function rig(config = {}) {
     now: () => t,
     setTimer: (fn, ms) => { const timer = { fn, at: t + ms }; timers.push(timer); return timer },
     clearTimer: (timer) => { const i = timers.indexOf(timer); if (i >= 0) timers.splice(i, 1) },
-    random: () => 0,
+    random,
   })
   engine.configure({ plan, fallbackGenre: 'pop', ...config })
   const advance = (ms) => {
@@ -421,4 +421,244 @@ test('looks: a section change moves the look at once', () => {
   for (const at of later) {
     assert.ok(looks.some((t) => t <= at && at - t < bar), `look change by ${at.toFixed(1)}s: ${looks.map((t) => t.toFixed(1))}`)
   }
+})
+
+// ── Layered looks (the default layout) ────────────────────────────────────────
+
+const layeredPlan = buildShowPlan({
+  fixtureGroups: [
+    { maGroupName: 'Movers', attributes: { pt: true, rgb: true, zoom: true } },
+    { maGroupName: 'Pars', attributes: { rgb: true } },
+  ],
+  show: { positionPreset: '2.1, 2.2, 2.3' },
+})
+
+function layeredRig(seed = 3) {
+  return rig({ plan: layeredPlan, random: seeded(seed) })
+}
+
+/** Plays the planted song through a layered engine; returns what was sent with the state at each frame. */
+function playLayered(genre, { seed = 3 } = {}) {
+  const r = layeredRig(seed)
+  r.engine.start()
+  r.engine.lockGenre(genre)
+  const start = r.now()
+  r.sent.length = 0
+  const frames = []
+  playSong(r.engine, r.advance, plantedSong(), (f) => {
+    const s = r.engine.getState()
+    frames.push({ t: f.t, section: s.section, identity: s.identity, matricks: s.matricks, layers: s.layers, active: { ...s.active }, bpmSent: r.sent.length })
+  })
+  const at = (x) => (x.t - start) / 1000
+  return { ...r, frames, at }
+}
+
+const ids = (sent, prefix) => sent.filter((s) => s.action.startsWith(prefix))
+
+test('layered: start sends the whole layer state once; resync sends it all again', () => {
+  const { engine, take } = layeredRig()
+  engine.start()
+  const cmds = take()
+  assert.ok(cmds.includes('On Sequence 902'), 'base')
+  assert.ok(cmds.some((c) => /^Goto Sequence 901 Cue \d+ Fade/.test(c)), 'colour')
+  assert.ok(cmds.some((c) => /^Goto Sequence 903 Cue [1-3]$/.test(c)), 'position')
+  assert.ok(cmds.includes('Off Sequence 908'), 'hit off')
+  assert.ok(cmds.some((c) => c.startsWith('Master 3.1 At BPM')))
+  assert.equal(new Set(cmds).size, cmds.length, 'nothing twice')
+  engine.onFrame(frame())
+  engine.onFrame(frame())
+  assert.ok(!take().some((c) => c.startsWith('Goto Sequence 901')), 'colour is not re-sent while it holds')
+  engine.resync()
+  const again = take()
+  assert.ok(again.includes('On Sequence 902') && again.some((c) => c.startsWith('Goto Sequence 901')) && again.some((c) => c.startsWith('Goto Sequence 903')))
+  const state = engine.getState()
+  assert.ok(state.identity.colour && state.identity.movement && state.layers)
+})
+
+test('layered: a labelled song keeps its palette and form from start to end', () => {
+  const { sent, frames } = playLayered('edm')
+  assert.equal(new Set(frames.map((f) => f.identity.colour)).size, 1, 'one palette')
+  assert.equal(new Set(frames.map((f) => `${f.identity.movement}/${f.identity.position}`)).size, 1, 'one form')
+  assert.deepEqual(ids(sent, 'colour:'), [], 'no colour change inside the song')
+  assert.deepEqual(ids(sent, 'position:'), [], 'no position change inside the song')
+  const forms = new Set(ids(sent, 'movement:').map((s) => s.action.split(':')[1]))
+  assert.equal(forms.size, 1, [...forms].join(', '))
+  assert.equal([...forms][0], frames[0].identity.movement)
+})
+
+test('layered: a breakdown emits no movement and no strobe', () => {
+  const { sent, frames, at } = playLayered('edm')
+  const breakdown = frames.filter((f) => f.section === 'breakdown' && f.t > 20)
+  assert.ok(breakdown.length > 20, `${breakdown.length} breakdown frames`)
+  for (const f of breakdown) {
+    assert.equal(f.active.movement, false, `movement at ${f.t}`)
+    assert.ok(!f.active.strobe, `strobe at ${f.t}`)
+    if (f.layers.dimmer) assert.equal(f.layers.dimmer.effect, 'breathe')
+  }
+  const [from, to] = [breakdown[0].t, breakdown.at(-1).t]
+  const during = sent.filter((s) => at(s) > from + 0.01 && at(s) <= to)
+  assert.ok(!during.some((s) => s.action.startsWith('movement:') || s.action === 'on:strobe'), during.map((s) => s.command).join(' · '))
+  assert.ok(sent.some((s) => s.action === 'off:movement' && Math.abs(at(s) - from) < 0.2), 'movement goes off as the breakdown starts')
+})
+
+test('layered: the build ramps rate and level monotonically toward the drop', () => {
+  const r = layeredRig()
+  r.engine.start()
+  r.engine.lockGenre('edm')
+  // a scripted build: drive the section state through the detector's outputs by a long riser
+  const seen = []
+  playSong(r.engine, r.advance, plantedSong(), () => {
+    const s = r.engine.getState()
+    if (s.section === 'build') seen.push(s.layers)
+  })
+  assert.ok(seen.length > 10, `${seen.length} build frames`)
+  for (let i = 1; i < seen.length; i++) {
+    assert.ok(seen[i].movement.rate >= seen[i - 1].movement.rate, 'movement rate')
+    assert.ok(seen[i].dimmer.rate >= seen[i - 1].dimmer.rate, 'dimmer rate')
+    assert.ok(seen[i].dimmer.intensity >= seen[i - 1].dimmer.intensity, 'level')
+  }
+  assert.ok(seen.at(-1).dimmer.intensity > seen[0].dimmer.intensity, 'the level rose')
+})
+
+test('layered: the speed masters follow the section rate', () => {
+  const r = layeredRig()
+  r.engine.start()
+  r.engine.lockGenre('edm')
+  r.engine.setManualBpm(120)
+  r.take()
+  r.engine.triggerDrop() // a manual drop holds the drop row for its 16 beats
+  const drop = r.take()
+  assert.ok(drop.includes('Master 3.2 At BPM 60'), drop.join(' · ')) // edm drop: movement at twice its rate (120/4 × 2)
+  r.advance(16 * 500 + 100)
+  r.engine.onFrame(frame({ bpm: 120, lowBandEnergy: 1, energy: 0.3 }))
+  assert.ok(r.take().includes('Master 3.2 At BPM 30'), 'back to the verse rate')
+})
+
+test('layered: an EDM drop strobes for exactly 4 bars, then keeps moving without strobe', () => {
+  const { sent, frames, at } = playLayered('edm')
+  const on = sent.filter((s) => s.action === 'on:strobe')
+  const off = sent.filter((s) => s.action === 'off:strobe')
+  assert.equal(on.length, 1, `strobe on at ${on.map(at)}`)
+  const dropAt = frames.find((f) => f.section === 'drop').t
+  assert.ok(Math.abs(at(on[0]) - dropAt) < 0.1, `strobe on at ${at(on[0])}, drop at ${dropAt}`)
+  const bars = (at(off.at(-1)) - at(on[0])) / (4 * 60 / 128)
+  assert.ok(bars >= 4 && bars < 4 + 0.1 / 1.875 + 0.06, `strobe lasted ${bars.toFixed(3)} bars`)
+  const after = frames.filter((f) => f.section === 'drop' && f.t > at(off.at(-1)))
+  assert.ok(after.length > 10, 'the drop goes on after the strobe')
+  assert.ok(after.every((f) => f.active.movement && !f.active.strobe))
+})
+
+test('layered: a pop or hip-hop drop does not strobe; the genre row decides', () => {
+  for (const genre of ['pop', 'hiphop']) {
+    const { sent, frames } = playLayered(genre)
+    assert.ok(frames.some((f) => f.section === 'drop'), `${genre} has a drop`)
+    assert.ok(!sent.some((s) => s.action === 'on:strobe'), `${genre} strobed`)
+  }
+  // pop has no movement in its verse, edm does
+  const pop = playLayered('pop').frames.filter((f) => f.section === 'verse' && f.t > 10)
+  const edm = playLayered('edm').frames.filter((f) => f.section === 'verse' && f.t > 10)
+  assert.ok(pop.every((f) => !f.active.movement) && edm.every((f) => f.active.movement))
+})
+
+test('layered: the MAtricks variant changes on section changes, never repeats, palette and form stay', () => {
+  const { sent, frames } = playLayered('edm')
+  const changes = []
+  for (let i = 1; i < frames.length; i++) {
+    if (frames[i].section !== frames[i - 1].section) changes.push({ from: frames[i - 1].matricks, to: frames[i].matricks, t: frames[i].t })
+  }
+  const real = changes.filter((c) => c.t > 20)
+  assert.ok(real.length >= 3, `${real.length} section changes`)
+  for (const c of real) assert.notEqual(c.to, c.from, `variant held at ${c.t}`)
+  assert.ok(new Set(ids(sent, 'movement:').map((s) => s.action.split(':')[2])).size >= 3, 'the running movement was re-spread')
+  assert.equal(new Set(frames.map((f) => f.identity.colour)).size, 1)
+})
+
+test('layered: a trusted phrase start switches the variant; an untrusted one does not', () => {
+  for (const [confidence, expectChanges] of [[0.9, true], [0.3, false]]) {
+    const { engine, sent, advance } = layeredRig()
+    engine.start()
+    engine.lockGenre('techno')
+    sent.length = 0
+    for (const f of beatClockFrames({ seconds: 120, downbeatConfidence: confidence })) {
+      advance(100)
+      engine.onFrame(f)
+    }
+    const switches = sent.filter((s) => /^(movement|dimmer):/.test(s.action)).length
+    assert.equal(switches > 1, expectChanges, `confidence ${confidence}: ${switches} switches`)
+    assert.deepEqual(ids(sent, 'colour:'), [])
+  }
+})
+
+test('layered: a tempo jump that holds is a new song with a new palette and form', () => {
+  const { engine, sent, advance } = layeredRig()
+  engine.start()
+  engine.lockGenre('edm')
+  for (let i = 0; i < 100; i++) { advance(100); engine.onFrame(frame({ bpm: 128 })) }
+  const before = engine.getState().identity
+  sent.length = 0
+  for (let i = 0; i < 100; i++) { advance(100); engine.onFrame(frame({ bpm: 140 })) }
+  const after = engine.getState().identity
+  assert.notEqual(after.colour, before.colour)
+  assert.notEqual(after.movement, before.movement)
+  assert.equal(ids(sent, 'colour:').length, 1, 'the new palette goes out once')
+  // silence alone sends nothing; the next sound is a new song
+  sent.length = 0
+  for (let i = 0; i < 50; i++) { advance(100); engine.onFrame(frame({ isSilent: true })) }
+  assert.deepEqual(sent, [])
+  advance(100)
+  engine.onFrame(frame({ bpm: 140 }))
+  assert.notEqual(engine.getState().identity.colour, after.colour)
+})
+
+test('layered: manual controls — next look, drop, blackout and restore', () => {
+  const { engine, take, advance } = layeredRig()
+  engine.start()
+  engine.lockGenre('edm')
+  take()
+  const first = engine.getState().identity
+  engine.nextLook()
+  assert.notEqual(engine.getState().identity.colour, first.colour)
+  assert.ok(take().some((c) => c.startsWith('Goto Sequence 901')))
+  engine.setManualBpm(120)
+  take()
+  engine.triggerDrop()
+  const drop = take()
+  assert.equal(drop[0], 'On Sequence 908')
+  assert.ok(drop.includes('On Sequence 907'), 'edm drop strobes')
+  advance(500)
+  assert.ok(take().includes('Off Sequence 908'))
+  engine.setBlackout(true)
+  const off = take()
+  for (let n = 901; n <= 908; n++) assert.ok(off.includes(`Off Sequence ${n}`), `Off ${n}`)
+  engine.onFrame(frame())
+  engine.nextLook()
+  assert.ok(!take().some((c) => !c.startsWith('Off')))
+  engine.setBlackout(false)
+  const on = take()
+  assert.ok(on.includes('On Sequence 902') && on.some((c) => c.startsWith('Goto Sequence 901')))
+  engine.setDisabled('movement', true)
+  assert.ok(!engine.getState().active.movement)
+})
+
+test('layered: the action list covers every command a busy run sent', () => {
+  const { engine, sent, advance } = layeredRig()
+  engine.start()
+  for (const g of ['techno', 'edm', 'hiphop', 'pop', 'eighties', 'latin', 'rock', 'corporate']) {
+    engine.lockGenre(g)
+    playSong(engine, advance, plantedSong().filter((f) => f.t < 60))
+    engine.triggerDrop()
+    engine.nextLook()
+    advance(1000)
+  }
+  engine.setBlackout(true)
+  const known = new Set(listActions(layeredPlan).map((a) => a.id))
+  for (const s of sent) assert.ok(known.has(s.action), `unlisted action ${s.action}`)
+})
+
+test('layered: the old 24-cue path is still one setting away', () => {
+  assert.equal(layeredPlan.mode, 'layers')
+  assert.equal(plan.mode, 'cues')
+  const { engine, take } = rig()
+  engine.start()
+  assert.equal(take()[0], 'Goto Sequence 901 Cue 41 Fade 1.5')
 })

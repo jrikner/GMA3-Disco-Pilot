@@ -9,6 +9,7 @@
  *   Goto Sequence 6 Cue 4 Fade 2        (sequence first: with the cue first, Fade is ignored on onPC 2.5.1)
  *   On Sequence 5 · Off Sequence 5      (On / Off keywords)
  *   Master 3.1 At BPM 42                (speed masters live in Master pool 3)
+ *   FaderMaster Sequence 5 At 70        (a sequence's master level)
  */
 
 export const GENRES = ['techno', 'edm', 'hiphop', 'pop', 'eighties', 'latin', 'rock', 'corporate']
@@ -59,4 +60,9 @@ export function fillTemplate(template, values = {}) {
   return String(template ?? '').replace(/\{(\w+)\}/g, (match, key) => (
     Object.prototype.hasOwnProperty.call(values, key) ? String(values[key]) : match
   ))
+}
+
+/** A sequence's master level, 0–100 (manual: keyword_fadermaster). */
+export function sequenceLevel(sequence, level) {
+  return `FaderMaster Sequence ${sequence} At ${Math.round(Math.max(0, Math.min(100, Number(level))))}`
 }

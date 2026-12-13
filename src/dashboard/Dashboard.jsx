@@ -23,7 +23,12 @@ import { pingConsole } from '../ma3/importShow.js'
 import { createConsoleWatch, PING_TIMEOUT_MS } from '../osc/heartbeat.js'
 import styles from './Dashboard.module.css'
 
+// Layered and 24-cue layouts have different effect sequences; only the plan's own are shown.
 const EFFECTS = [
+  { key: 'movement', label: 'Movement' },
+  { key: 'dimmer', label: 'Dimmer effect' },
+  { key: 'strobe', label: 'Strobe' },
+  { key: 'beam', label: 'Beam' },
   { key: 'pulse', label: 'Dimmer pulse' },
   { key: 'circle', label: 'Movers: circle' },
   { key: 'pan', label: 'Movers: pan' },
@@ -448,10 +453,12 @@ export default function Dashboard() {
           </div>
         )}
         <div className={styles.stageLook} style={{ color: stage.blackout ? 'var(--red)' : (genreColors[stage.genre] || 'var(--label-2)') }}>
-          {stage.blackout ? 'Blackout' : stage.genre ? `${stageProfile.label} · look ${stage.variant + 1}` : '—'}
+          {stage.blackout ? 'Blackout'
+            : stage.identity ? `${stageProfile.label} · ${stage.identity.colour} · ${stage.identity.movement}`
+              : stage.genre ? `${stageProfile.label} · look ${stage.variant + 1}` : '—'}
         </div>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, margin: '10px 0 16px' }}>
-          {[{ key: 'base', label: 'Base' }, ...EFFECTS, { key: 'hit', label: 'Flash' }].map((item) => (
+          {[{ key: 'base', label: 'Base' }, ...EFFECTS.filter((e) => plan.sequences[e.key] != null), { key: 'hit', label: 'Flash' }].map((item) => (
             <span key={item.key} className={`${styles.pill} ${stage.active[item.key] ? styles.pillOn : ''}`}>
               {item.label}
             </span>

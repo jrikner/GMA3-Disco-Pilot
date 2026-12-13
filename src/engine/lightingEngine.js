@@ -4,6 +4,13 @@
  * Pure logic: the clock, the timers and the command sender are injected, so the
  * whole show can be replayed in a test without audio, a window or a console.
  *
+ * Two ways to choose looks, following the plan's layout (showPlan.js):
+ *   'layers' — a song keeps one identity (palette and form, looks.js), chosen
+ *              again on a song change; sections set intensity from the section
+ *              table; MAtricks variants change on section changes and trusted
+ *              phrase starts. Only the layer commands that change are sent.
+ *   'cues'   — the old path: step through a genre's three look cues.
+ *
  * Every command the engine emits belongs to a named action. The operator can
  * replace the command behind any action (see `actions` in the config), which is
  * how the app drives a show the operator programmed themselves.
@@ -13,9 +20,14 @@ import { getProfile } from '../profiles/genreProfiles.js'
 import { createDropDetector } from '../audio/dropDetector.js'
 import { createSectionDetector } from '../audio/sectionDetector.js'
 import {
-  GENRES, fillTemplate, gotoCue, sequenceOff, sequenceOn, speedMasterBpm,
+  GENRES, fillTemplate, gotoCue, sequenceLevel, sequenceOff, sequenceOn, speedMasterBpm,
 } from '../ma3/commands.js'
 import { LOOK_VARIANTS, lookCue } from '../ma3/showPlan.js'
+import {
+  BEAM_POOL, COLOUR_POOL, DIMMER_POOL, MATRICKS_POOL, MOVEMENT_POOL,
+  chooseSongIdentity, effectCue, nextMatricks, poolCue, sectionState,
+} from './looks.js'
+import { createSongChangeDetector } from './songChange.js'
 
 // Which genres fire the hit and the drop pulse on an automatic drop. Every genre tracks sections.
 const DROP_GENRES = { edm: true, techno: true, pop: true, rock: true, hiphop: true, eighties: false, latin: false, corporate: false }
@@ -70,6 +82,7 @@ export function createLightingEngine({
   // ponytail: two drop sources. The section detector misses the short-dip drops of the bundled
   // test clip that the old drop detector catches; drop the old one once the section detector does.
   const dropDetector = createDropDetector()
+  const songDetector = createSongChangeDetector()
   let sectionDetector = null // made on the first non-silent frame, for the genre on stage
   let sectionGenre = null
 
@@ -99,6 +112,15 @@ export function createLightingEngine({
     sectionConfidence: 0,
     lastBuildProgressAt: -Infinity,
     lastPhraseStartMs: null,
+    // layered looks
+    identity: null, // { genre, colour, position, movement, dimmer } held for the song
+    matricks: MATRICKS_POOL[0].id,
+    sectionSince: 0, // when the detector's section began
+    buildPeak: 0, // buildProgress only rises within a build
+    layerSection: undefined, // the section the layers were last shaped for
+    layerSent: {}, // layer key → what was last sent for it
+    layers: null, // the last section state
+    rates: { beat: 1, move: 1 },
   }
   let hitTimer = null
   let bpmWindow = [] // [{ t, bpm }] of recent non-silent frames
@@ -152,8 +174,9 @@ export function createLightingEngine({
       if (!changed && !due) return
       if (since < BPM_MIN_INTERVAL_MS) return
     }
-    const beat = Math.round(bpm)
-    const move = movementBpm(bpm, profile)
+    const rates = layered() ? state.rates : { beat: 1, move: 1 }
+    const beat = Math.round(bpm * rates.beat)
+    const move = Math.round(movementBpm(bpm, profile) * rates.move * 10) / 10
     if (profile.bpmTracking !== false || force) {
       emit('bpm', plan ? speedMasterBpm(plan.speedMasters.beat, beat) : '', { bpm: beat })
     }
@@ -163,6 +186,10 @@ export function createLightingEngine({
     state.lastBpmSent = bpm
     state.lastMoveBpmSent = move
     state.lastBpmSentAt = t
+  }
+
+  function layered() {
+    return plan?.mode === 'layers'
   }
 
   function effectiveBpm() {
@@ -221,6 +248,84 @@ export function createLightingEngine({
     state.lastMoverRotateAt = now()
   }
 
+  // ── Layered looks ───────────────────────────────────────────────────────────
+
+  function newSong(reason) {
+    const genre = state.genre || fallbackGenre
+    // ponytail: the genre's movement speed stands in for live energy until energy is calibrated.
+    const energy = getProfile(genre).movementSpeed ?? 0.5
+    state.identity = chooseSongIdentity(genre, energy, state.identity, random, { positions: plan?.positions ?? 0 })
+    state.matricks = nextMatricks(state.matricks, random)
+    onEvent({ type: 'song', reason, identity: state.identity })
+  }
+
+  /** The section the layers follow: a manual (or old-detector) drop holds 'drop' for its pulse. */
+  function currentSection() {
+    if (now() < state.dropUntil) return { section: 'drop', since: state.lastDropAt }
+    return { section: state.section, since: state.sectionSince }
+  }
+
+  /** Send the layer commands that differ from what was sent; `force` sends them all. */
+  function applyLayers({ force = false, fade = null } = {}) {
+    if (state.blackout || !state.running) return
+    if (!state.identity) newSong('start')
+    const seq = plan.sequences
+    const { section, since } = currentSection()
+    if (section !== state.layerSection) {
+      // MAtricks is the variation inside a song: a new section gets a new variant
+      // (at most once a bar, against a detector that flaps between sections)
+      if (state.layerSection !== undefined && now() - state.lastLookAt >= SECTION_LOOK_MIN_BARS * 4 * beatMs()) {
+        state.matricks = nextMatricks(state.matricks, random)
+        state.lastLookAt = now()
+      }
+      state.layerSection = section
+    }
+    const genre = state.genre || fallbackGenre
+    const s = sectionState(state.identity, genre, section, state.buildPeak, (now() - since) / (4 * beatMs()))
+    state.layers = s
+
+    const layer = (key, on, action, command, values = {}) => {
+      const sig = on ? `${action} ${values.level ?? ''}` : 'off' // a different fade alone is not a change
+      if (!force && state.layerSent[key] === sig) return
+      state.layerSent[key] = sig
+      state.active[key] = on
+      if (on) emit(action, command, values)
+      else emit(`off:${key}`, seq[key] == null ? '' : sequenceOff(seq[key]))
+    }
+    const goto = (key, cue, fadeSeconds) => (seq[key] == null || cue == null ? '' : gotoCue(seq[key], cue, fadeSeconds))
+    const allowed = (key) => !state.disabled.has(key)
+
+    const movement = Boolean(s.movement) && allowed('movement')
+    const dimmer = Boolean(s.dimmer) && allowed('dimmer')
+    const beam = Boolean(s.beam) && allowed('beam')
+    const strobe = s.strobe && allowed('strobe')
+    // Off first, so nothing new is overridden by what is about to go.
+    if (!strobe) setSequence('strobe', false, { force })
+    if (!movement) layer('movement', false)
+    if (!dimmer) layer('dimmer', false)
+    if (!beam) layer('beam', false)
+
+    setSequence('base', true, { force })
+    const colourFade = fade ?? getProfile(genre).transitionTime
+    layer('colour', true, `colour:${s.colour}`, goto('colour', poolCue(COLOUR_POOL, s.colour), colourFade), { fade: colourFade })
+    if (s.position != null) layer('position', true, `position:${s.position + 1}`, goto('position', s.position + 1))
+    if (movement) {
+      layer('movement', true, `movement:${s.movement.form}:${state.matricks}`, goto('movement', effectCue(MOVEMENT_POOL, s.movement.form, state.matricks)))
+    }
+    if (dimmer) {
+      layer('level', true, 'level:dimmer', seq.dimmer == null ? '' : sequenceLevel(seq.dimmer, s.dimmer.intensity), { level: s.dimmer.intensity })
+      layer('dimmer', true, `dimmer:${s.dimmer.effect}:${state.matricks}`, goto('dimmer', effectCue(DIMMER_POOL, s.dimmer.effect, state.matricks)))
+    }
+    if (beam) layer('beam', true, `beam:${s.beam}`, goto('beam', poolCue(BEAM_POOL, s.beam)))
+    if (strobe) setSequence('strobe', true, { force })
+
+    const rates = { beat: s.dimmer?.rate ?? 1, move: s.movement?.rate ?? 1 }
+    if (rates.beat !== state.rates.beat || rates.move !== state.rates.move) {
+      state.rates = rates
+      if (!force) sendBpm({ force: true })
+    }
+  }
+
   // ── Genre / look ────────────────────────────────────────────────────────────
 
   function showGenre(genre, { fade } = {}) {
@@ -230,8 +335,13 @@ export function createLightingEngine({
     if (changed) state.variant = 0
     if (state.blackout) return changed
     const profile = getProfile(target)
-    sendLook(fade ?? profile.transitionTime)
-    applySequences()
+    if (layered()) {
+      if (changed || !state.identity) newSong('genre')
+      applyLayers({ fade: fade ?? profile.transitionTime })
+    } else {
+      sendLook(fade ?? profile.transitionTime)
+      applySequences()
+    }
     sendBpm({ force: changed })
     if (changed) onEvent({ type: 'genre', genre: target })
     return changed
@@ -239,6 +349,12 @@ export function createLightingEngine({
 
   function nextLook({ fade } = {}) {
     if (!state.genre || state.blackout) return
+    if (layered()) { // the manual "next look" starts a new song identity
+      newSong('manual')
+      applyLayers({ fade: fade ?? Math.min(2, (beatMs() * 2) / 1000) })
+      state.lastLookAt = now()
+      return
+    }
     state.variant = (state.variant + 1) % (plan?.variants || LOOK_VARIANTS)
     sendLook(fade ?? Math.min(2, (beatMs() * 2) / 1000))
   }
@@ -260,6 +376,7 @@ export function createLightingEngine({
     }, hitMs)
 
     emit('drop', '', { bpm: Math.round(effectiveBpm()) })
+    if (layered()) { applyLayers(); return }
     rotateMoverMode()
     state.variant = (state.variant + 1) % (plan?.variants || LOOK_VARIANTS)
     sendLook(0)
@@ -289,6 +406,7 @@ export function createLightingEngine({
       state.running = false
       if (hitTimer) { clearTimer(hitTimer); hitTimer = null }
       dropDetector.reset()
+      songDetector.reset()
       resetSections()
     },
 
@@ -299,8 +417,11 @@ export function createLightingEngine({
       state.genre = GENRES.includes(genre) ? genre : fallbackGenre
       state.lastBpmSent = null
       state.lastMoveBpmSent = null
-      sendLook(getProfile(state.genre).transitionTime)
-      applySequences({ force: true })
+      if (layered()) applyLayers({ force: true })
+      else {
+        sendLook(getProfile(state.genre).transitionTime)
+        applySequences({ force: true })
+      }
       setSequence('hit', false, { force: true })
       sendBpm({ force: true })
     },
@@ -330,6 +451,7 @@ export function createLightingEngine({
         dropDetector.reset()
         resetSections()
         bpmWindow = []
+        songDetector.update({ nowMs: now(), isSilent: true })
         return
       }
       const t = now()
@@ -341,6 +463,8 @@ export function createLightingEngine({
         const sorted = bpmWindow.map((x) => x.bpm).sort((a, b) => a - b)
         state.bpm = sorted[Math.floor((sorted.length - 1) / 2)]
       }
+      const song = songDetector.update({ nowMs: t, bpm: state.bpm })
+      if (song.changed && layered() && !state.blackout) newSong(song.reason)
 
       // The detector always listens, so its history is warm the moment a drop
       // genre comes on stage; only drop genres act on what it hears.
@@ -363,8 +487,10 @@ export function createLightingEngine({
         sectionGenre = state.genre
       }
       const section = sectionDetector.update({ ...frame, bpm: effectiveBpm(), nowMs: t })
+      if (section.changed) state.sectionSince = t
       state.section = section.section
       state.buildProgress = section.buildProgress
+      state.buildPeak = section.section === 'build' ? Math.max(section.changed ? 0 : state.buildPeak, section.buildProgress) : 0
       state.sectionConfidence = section.confidence
 
       if (state.blackout) return
@@ -372,14 +498,28 @@ export function createLightingEngine({
         emit('sectionChanged', '', { section: section.section })
         onEvent({ type: 'sectionChanged', section: section.section, confidence: section.confidence })
         if (section.section === 'drop' && dropActs()) triggerDrop({ auto: true, pulse: false })
-        // a new section is a new look (a drop that fired has already moved it)
-        if (t - state.lastLookAt >= SECTION_LOOK_MIN_BARS * 4 * beatMs()) nextLook()
+        // a new section is a new look (a drop that fired has already moved it); layered: a new MAtricks variant
+        if (!layered() && t - state.lastLookAt >= SECTION_LOOK_MIN_BARS * 4 * beatMs()) nextLook()
       }
       if (section.section === 'build' && t - state.lastBuildProgressAt >= BUILD_PROGRESS_MS) {
         state.lastBuildProgressAt = t
         const progress = Math.round(section.buildProgress * 100) / 100
         emit('buildProgress', '', { progress })
         onEvent({ type: 'buildProgress', buildProgress: progress })
+      }
+      if (layered()) {
+        // A trusted phrase start re-spreads the running effects; untrusted, the variant waits for a section.
+        const phraseStarted = frame.phraseStartMs != null && frame.phraseStartMs !== state.lastPhraseStartMs
+        state.lastPhraseStartMs = frame.phraseStartMs ?? null
+        const holdMs = lookHoldBeats(getProfile(state.genre || fallbackGenre)) * beatMs()
+        if ((frame.downbeatConfidence ?? 0) > DOWNBEAT_CONFIDENT && phraseStarted
+          && t - state.lastLookAt >= holdMs - PHRASE_SLACK_BEATS * beatMs()) {
+          state.matricks = nextMatricks(state.matricks, random)
+          state.lastLookAt = t
+        }
+        applyLayers() // sends only what changed: section, build ramp, the end of the strobe bars
+        sendBpm()
+        return
       }
       sendBpm()
 
@@ -425,13 +565,13 @@ export function createLightingEngine({
     setDisabled(key, disabled) {
       if (disabled) state.disabled.add(key)
       else state.disabled.delete(key)
-      if (state.running) applySequences()
+      if (state.running) layered() ? applyLayers() : applySequences()
     },
 
     setDropDetection(enabled) {
       state.dropDetection = Boolean(enabled)
       if (!enabled) dropDetector.reset()
-      if (state.running && !state.blackout) applySequences()
+      if (state.running && !state.blackout) layered() ? applyLayers() : applySequences()
     },
 
     setFrozen(frozen) {
@@ -444,11 +584,18 @@ export function createLightingEngine({
       if (next) {
         state.blackout = true
         if (hitTimer) { clearTimer(hitTimer); hitTimer = null }
-        for (const key of ['hit', 'pulse', 'circle', 'pan', 'tilt', 'base']) {
-          setSequence(key, false, { force: true })
+        if (layered()) {
+          state.layerSent = {}
+          for (const key of ['hit', 'strobe', 'beam', 'dimmer', 'movement', 'position', 'colour', 'base']) {
+            setSequence(key, false, { force: true })
+          }
+        } else {
+          for (const key of ['hit', 'pulse', 'circle', 'pan', 'tilt', 'base']) {
+            setSequence(key, false, { force: true })
+          }
+          const looks = sequenceNumber('looks')
+          emit('off:looks', looks == null ? '' : sequenceOff(looks))
         }
-        const looks = sequenceNumber('looks')
-        emit('off:looks', looks == null ? '' : sequenceOff(looks))
         emit('blackout', '')
       } else {
         state.blackout = false
@@ -473,14 +620,63 @@ export function createLightingEngine({
         section: state.section,
         buildProgress: state.buildProgress,
         confidence: state.sectionConfidence,
+        identity: layered() ? state.identity : null,
+        matricks: layered() ? state.matricks : null,
+        layers: layered() ? state.layers : null,
       }
     },
   }
 }
 
+function listLayerActions(plan) {
+  const seq = plan.sequences
+  const rows = []
+  const goto = (key, cue) => (seq[key] == null ? '' : gotoCue(seq[key], cue))
+  COLOUR_POOL.forEach((entry, i) => rows.push({ id: `colour:${entry.id}`, label: `Colour: ${entry.label}`, command: seq.colour == null ? '' : gotoCue(seq.colour, i + 1).concat(' Fade {fade}'), group: 'Colour' }))
+  for (let i = 0; i < (plan.positions || 0); i++) rows.push({ id: `position:${i + 1}`, label: `Position ${i + 1}`, command: goto('position', i + 1), group: 'Position' })
+  for (const [key, pool, group] of [['movement', MOVEMENT_POOL, 'Movement'], ['dimmer', DIMMER_POOL, 'Dimmer effects']]) {
+    for (const entry of pool) {
+      for (const variant of MATRICKS_POOL) {
+        rows.push({ id: `${key}:${entry.id}:${variant.id}`, label: `${entry.label}, ${variant.label}`, command: goto(key, effectCue(pool, entry.id, variant.id)), group })
+      }
+    }
+  }
+  rows.push({ id: 'level:dimmer', label: 'Dimmer effect level ({level})', command: seq.dimmer == null ? '' : `FaderMaster Sequence ${seq.dimmer} At {level}`, group: 'Dimmer effects' })
+  BEAM_POOL.forEach((entry, i) => rows.push({ id: `beam:${entry.id}`, label: `Beam: ${entry.label}`, command: goto('beam', i + 1), group: 'Beam' }))
+  const labels = { base: 'Base intensity', strobe: 'Strobe', hit: 'Drop flash' }
+  for (const [key, label] of Object.entries(labels)) {
+    rows.push({ id: `on:${key}`, label: `${label} on`, command: seq[key] == null ? '' : sequenceOn(seq[key]), group: 'Effects' })
+  }
+  const offLabels = { ...labels, colour: 'Colour', position: 'Position', movement: 'Movement', dimmer: 'Dimmer effect', beam: 'Beam' }
+  for (const [key, label] of Object.entries(offLabels)) {
+    rows.push({ id: `off:${key}`, label: `${label} off`, command: seq[key] == null ? '' : sequenceOff(seq[key]), group: 'Effects' })
+  }
+  return rows
+}
+
 /** Every action the engine can emit, with the command it sends by default. */
 export function listActions(plan) {
   if (!plan) return []
+  const rows = []
+  const seq = plan.sequences
+  if (plan.mode === 'layers') rows.push(...listLayerActions(plan))
+  else rows.push(...listCueActions(plan))
+  rows.push(
+    { id: 'bpm', label: 'Beat tempo ({bpm})', command: speedMasterBpm(plan.speedMasters.beat, 128).replace('128', '{bpm}'), group: 'Tempo' },
+    { id: 'bpm:move', label: 'Movement tempo ({bpm})', command: speedMasterBpm(plan.speedMasters.move, 16).replace('16', '{bpm}'), group: 'Tempo' },
+    { id: 'drop', label: 'Extra command on a drop', command: '', group: 'Moments' },
+    { id: 'sectionChanged', label: 'Extra command on a section change ({section})', command: '', group: 'Moments' },
+    { id: 'buildProgress', label: 'Extra command as a build rises ({progress}, 0 to 1)', command: '', group: 'Moments' },
+  )
+  if (plan.mode !== 'layers') rows.push({ id: 'off:looks', label: 'Looks off (blackout)', command: seq.looks == null ? '' : sequenceOff(seq.looks), group: 'Moments' })
+  rows.push(
+    { id: 'blackout', label: 'Extra command on blackout', command: '', group: 'Moments' },
+    { id: 'restore', label: 'Extra command when blackout ends', command: '', group: 'Moments' },
+  )
+  return rows
+}
+
+function listCueActions(plan) {
   const rows = []
   const seq = plan.sequences
   for (const genre of GENRES) {
@@ -501,15 +697,5 @@ export function listActions(plan) {
     rows.push({ id: `on:${key}`, label: `${label} on`, command: seq[key] == null ? '' : sequenceOn(seq[key]), group: 'Effects' })
     rows.push({ id: `off:${key}`, label: `${label} off`, command: seq[key] == null ? '' : sequenceOff(seq[key]), group: 'Effects' })
   }
-  rows.push(
-    { id: 'bpm', label: 'Beat tempo ({bpm})', command: speedMasterBpm(plan.speedMasters.beat, 128).replace('128', '{bpm}'), group: 'Tempo' },
-    { id: 'bpm:move', label: 'Movement tempo ({bpm})', command: speedMasterBpm(plan.speedMasters.move, 16).replace('16', '{bpm}'), group: 'Tempo' },
-    { id: 'drop', label: 'Extra command on a drop', command: '', group: 'Moments' },
-    { id: 'sectionChanged', label: 'Extra command on a section change ({section})', command: '', group: 'Moments' },
-    { id: 'buildProgress', label: 'Extra command as a build rises ({progress}, 0 to 1)', command: '', group: 'Moments' },
-    { id: 'off:looks', label: 'Looks off (blackout)', command: seq.looks == null ? '' : sequenceOff(seq.looks), group: 'Moments' },
-    { id: 'blackout', label: 'Extra command on blackout', command: '', group: 'Moments' },
-    { id: 'restore', label: 'Extra command when blackout ends', command: '', group: 'Moments' },
-  )
   return rows
 }
