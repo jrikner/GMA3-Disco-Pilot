@@ -326,10 +326,13 @@ export default function Dashboard() {
         style={dropFlash ? { boxShadow: 'inset 0 0 0 2px var(--orange)' } : {}}
       >
         <div className={styles.panelHead}>
-          <h2 className={styles.panelTitle}>
-            Tempo
-            {dropFlash && <span className={`${styles.badge} ${styles.badgeOrange}`} style={{ marginLeft: 8 }}>Drop</span>}
-          </h2>
+          <div style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
+            <h2 className={styles.panelTitle}>
+              Tempo
+              {dropFlash && <span className={`${styles.badge} ${styles.badgeOrange}`} style={{ marginLeft: 8 }}>Drop</span>}
+            </h2>
+            <span className={styles.footnote} aria-live="polite">{stage.section && `Section: ${stage.section}`}</span>
+          </div>
           <button
             className={`${styles.btnSmall} ${live.isCapturing ? styles.btnOn : styles.btnAccent}`}
             onClick={() => (live.isCapturing

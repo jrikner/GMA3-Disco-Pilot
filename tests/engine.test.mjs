@@ -249,3 +249,107 @@ test('action list covers every command the engine sent in a busy run', () => {
   for (const s of sent) assert.ok(known.has(s.action), `unlisted action ${s.action}`)
   assert.equal(movementBpm(128, getProfile('hiphop')), 8)
 })
+
+// ── Sections ──────────────────────────────────────────────────────────────────
+
+const FRAME_MS = 4096 / 44.1 // the tempo detector's frame rate
+const seeded = (seed) => () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32)
+
+/** 8 s without bass, a verse to 30 s, a breakdown that turns into a build, the drop at 46 s, then 34 s of drop and verse. */
+function plantedSong() {
+  const r = seeded(7), frames = []
+  for (let t = 0; t < 80; t += FRAME_MS / 1000) {
+    let low = 1, rms = 0.3
+    if (t < 8) { low = 0.08; rms = 0.12 }
+    if (t >= 30 && t < 46) { low = 0.08; rms = t < 38 ? 0.12 : Math.min(0.3, 0.12 * 1.12 ** (t - 38)) }
+    frames.push(frame({
+      t, energy: rms, rms, lowBandEnergy: low * (0.9 + 0.2 * r()), midBandEnergy: 0.2, spectralFlux: rms * 10 * (0.9 + 0.2 * r()),
+    }))
+  }
+  return frames
+}
+
+function playSong(engine, advance, frames, onEach = () => {}) {
+  let last = frames[0].t
+  for (const f of frames) {
+    advance((f.t - last) * 1000)
+    last = f.t
+    engine.onFrame(f)
+    onEach(f)
+  }
+}
+
+test('sections: breakdown, build and drop set state and fire their actions; the drop lasts while the section does', () => {
+  const { engine, sent, advance, now } = rig({
+    actions: { sectionChanged: 'Section {section}', buildProgress: 'Build {progress}' },
+  })
+  engine.start()
+  engine.lockGenre('hiphop') // no dimmer pulse of its own; acts on drops now
+  const start = now()
+  sent.length = 0
+  const seen = {}
+  playSong(engine, advance, plantedSong(), (f) => {
+    const s = engine.getState()
+    if (Math.abs(f.t - 44) < 0.05) seen.build = s
+    if (Math.abs(f.t - 50) < 0.05) seen.drop = s
+    if (Math.abs(f.t - 79) < 0.05) seen.after = s
+  })
+  const at = (s) => (s.t - start) / 1000
+  const sections = sent.filter((s) => s.action === 'sectionChanged').map((s) => `${s.command}@${at(s).toFixed(1)}`)
+  const order = sections.map((s) => s.split('@')[0].split(' ')[1])
+  // (the detector may call the bass coming in a build for a frame before the first verse)
+  assert.deepEqual(order.slice(order.indexOf('verse')), ['verse', 'breakdown', 'build', 'drop', 'verse'], sections.join(', '))
+
+  assert.equal(seen.build.section, 'build')
+  assert.ok(seen.build.buildProgress > 0 && seen.build.buildProgress <= 1)
+  assert.equal(typeof seen.build.confidence, 'number')
+  assert.equal(seen.drop.section, 'drop')
+  assert.equal(seen.drop.inDrop, true)
+  assert.equal(seen.drop.active.pulse, true, 'pulse on in the drop')
+  assert.equal(seen.after.section, 'verse')
+  assert.equal(seen.after.inDrop, false)
+  assert.equal(seen.after.active.pulse, false, 'pulse off once the drop is over')
+
+  // one hit for the one drop, at the drop
+  const hits = sent.filter((s) => s.action === 'on:hit').map(at)
+  assert.equal(hits.length, 1, `hits at ${hits}`)
+  assert.ok(hits[0] >= 46 && hits[0] < 47, `hit at ${hits[0]}`)
+
+  // build progress goes out during the build, at most 4 times a second
+  const progress = sent.filter((s) => s.action === 'buildProgress')
+  assert.ok(progress.filter((s) => at(s) > 38 && at(s) < 47).length >= 4, `${progress.length} build updates`)
+  for (let i = 1; i < progress.length; i++) assert.ok(progress[i].t - progress[i - 1].t >= 250)
+  assert.ok(progress.every((s) => at(s) < 47), 'none after the drop')
+})
+
+test('sections: a genre that does not act on drops tracks the section but fires no hit', () => {
+  const { engine, sent, advance } = rig()
+  engine.start()
+  engine.lockGenre('latin')
+  sent.length = 0
+  let inDrop = false
+  playSong(engine, advance, plantedSong(), () => { inDrop ||= engine.getState().inDrop })
+  assert.ok(!sent.some((s) => s.action === 'on:hit'))
+  assert.equal(inDrop, false)
+})
+
+test('sections: silent frames send nothing and clear the section', () => {
+  const { engine, sent, advance } = rig({ actions: { sectionChanged: 'Section {section}', buildProgress: 'Build {progress}' } })
+  engine.start()
+  engine.lockGenre('hiphop')
+  playSong(engine, advance, plantedSong().filter((f) => f.t < 20))
+  assert.equal(engine.getState().section, 'verse')
+  sent.length = 0
+  const r = seeded(3)
+  for (let i = 0; i < 300; i++) {
+    advance(FRAME_MS)
+    engine.onFrame(frame({ isSilent: true, lowBandEnergy: r(), midBandEnergy: r(), spectralFlux: r() * 5 }))
+  }
+  assert.deepEqual(sent, [])
+  assert.equal(engine.getState().section, null)
+})
+
+test('the action list names the section actions', () => {
+  const ids = listActions(plan).map((a) => a.id)
+  assert.ok(ids.includes('sectionChanged') && ids.includes('buildProgress'))
+})

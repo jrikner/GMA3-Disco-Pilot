@@ -11,12 +11,17 @@
 
 import { getProfile } from '../profiles/genreProfiles.js'
 import { createDropDetector } from '../audio/dropDetector.js'
+import { createSectionDetector } from '../audio/sectionDetector.js'
 import {
   GENRES, fillTemplate, gotoCue, sequenceOff, sequenceOn, speedMasterBpm,
 } from '../ma3/commands.js'
 import { LOOK_VARIANTS, lookCue } from '../ma3/showPlan.js'
 
-const DROP_GENRES = new Set(['edm', 'techno', 'pop', 'rock'])
+// Which genres fire the hit and the drop pulse on an automatic drop. Every genre tracks sections.
+const DROP_GENRES = { edm: true, techno: true, pop: true, rock: true, hiphop: true, eighties: false, latin: false, corporate: false }
+const DROP_GENRE_DEFAULT = false // a genre missing from the table
+const DROP_DEDUPE_BEATS = 8 // both detectors can report the same drop: one hit per this many beats
+const BUILD_PROGRESS_MS = 250 // buildProgress goes out at most 4 times a second
 const MOVER_ROTATE_MS = 180000
 const BPM_MIN_INTERVAL_MS = 500
 const BPM_CHANGE_MIN = 2 // BPM of change worth telling the console about
@@ -53,7 +58,11 @@ export function createLightingEngine({
   let actions = {}
   let fallbackGenre = 'edm'
 
+  // ponytail: two drop sources. The section detector misses the short-dip drops of the bundled
+  // test clip that the old drop detector catches; drop the old one once the section detector does.
   const dropDetector = createDropDetector()
+  let sectionDetector = null // made on the first non-silent frame, for the genre on stage
+  let sectionGenre = null
 
   const state = {
     running: false,
@@ -72,8 +81,14 @@ export function createLightingEngine({
     disabled: new Set(),
     blackout: false,
     frozen: false,
-    dropUntil: 0,
+    dropUntil: 0, // the pulse of a manual or old-detector drop
+    lastDropAt: -Infinity,
+    pulseForDrop: false,
     dropDetection: true,
+    section: null, // verse | build | drop | breakdown; null while stopped or silent
+    buildProgress: 0,
+    sectionConfidence: 0,
+    lastBuildProgressAt: -Infinity,
   }
   let hitTimer = null
   let bpmWindow = [] // [{ t, bpm }] of recent non-silent frames
@@ -150,13 +165,29 @@ export function createLightingEngine({
 
   // ── Phasers ─────────────────────────────────────────────────────────────────
 
+  function dropActs() {
+    return state.dropDetection && (DROP_GENRES[state.genre] ?? DROP_GENRE_DEFAULT)
+  }
+
+  function inDrop() {
+    return (state.section === 'drop' && dropActs()) || now() < state.dropUntil
+  }
+
+  function resetSections() {
+    sectionDetector = null
+    state.section = null
+    state.buildProgress = 0
+    state.sectionConfidence = 0
+  }
+
   function wantedSequences() {
     const profile = getProfile(state.genre || fallbackGenre)
-    const inDrop = now() < state.dropUntil
+    const inDrop_ = inDrop()
+    state.pulseForDrop = inDrop_
     const movers = Boolean(profile.phasers?.ptSlow)
     const wanted = {
       base: true,
-      pulse: Boolean(profile.phasers?.dimPulse) || inDrop,
+      pulse: Boolean(profile.phasers?.dimPulse) || inDrop_,
       circle: movers && state.moverMode === 'circle',
       pan: movers && (state.moverMode === 'pan' || state.moverMode === 'both'),
       tilt: movers && (state.moverMode === 'tilt' || state.moverMode === 'both'),
@@ -202,10 +233,13 @@ export function createLightingEngine({
     sendLook(fade ?? Math.min(2, (beatMs() * 2) / 1000))
   }
 
-  function triggerDrop({ auto = false } = {}) {
+  /** pulse: hold the drop pulse for DROP_PULSE_BEATS; a section drop holds it while the section lasts. */
+  function triggerDrop({ auto = false, pulse = true } = {}) {
     if (state.blackout || !state.running) return
+    if (auto && now() - state.lastDropAt < DROP_DEDUPE_BEATS * beatMs()) return
+    state.lastDropAt = now()
     const hitMs = Math.max(HIT_MIN_MS, beatMs())
-    state.dropUntil = now() + beatMs() * DROP_PULSE_BEATS
+    if (pulse) state.dropUntil = now() + beatMs() * DROP_PULSE_BEATS
     onEvent({ type: 'drop', auto, bpm: Math.round(effectiveBpm()) })
 
     setSequence('hit', true, { force: true })
@@ -245,6 +279,7 @@ export function createLightingEngine({
       state.running = false
       if (hitTimer) { clearTimer(hitTimer); hitTimer = null }
       dropDetector.reset()
+      resetSections()
     },
 
     /** Re-assert the complete state — after a console restart or a lost packet. */
@@ -281,7 +316,9 @@ export function createLightingEngine({
     onFrame(frame = {}) {
       if (!state.running || state.frozen) return
       if (frame.isSilent) {
+        // silence would read as an endless breakdown: start the sections afresh after it
         dropDetector.reset()
+        resetSections()
         bpmWindow = []
         return
       }
@@ -309,17 +346,34 @@ export function createLightingEngine({
           beatLockStrength: frame.beatLockStrength ?? 0,
           tempoLocked: frame.tempoLocked ?? false,
         })
-        if (result.triggered && DROP_GENRES.has(state.genre)) triggerDrop({ auto: true })
+        if (result.triggered && state.section !== 'drop' && dropActs()) triggerDrop({ auto: true })
       }
+
+      if (!sectionDetector || sectionGenre !== state.genre) {
+        sectionDetector = createSectionDetector({ genre: state.genre })
+        sectionGenre = state.genre
+      }
+      const section = sectionDetector.update({ ...frame, bpm: effectiveBpm(), nowMs: t })
+      state.section = section.section
+      state.buildProgress = section.buildProgress
+      state.sectionConfidence = section.confidence
 
       if (state.blackout) return
+      if (section.changed) {
+        emit('sectionChanged', '', { section: section.section })
+        onEvent({ type: 'sectionChanged', section: section.section, confidence: section.confidence })
+        if (section.section === 'drop' && dropActs()) triggerDrop({ auto: true, pulse: false })
+      }
+      if (section.section === 'build' && t - state.lastBuildProgressAt >= BUILD_PROGRESS_MS) {
+        state.lastBuildProgressAt = t
+        const progress = Math.round(section.buildProgress * 100) / 100
+        emit('buildProgress', '', { progress })
+        onEvent({ type: 'buildProgress', buildProgress: progress })
+      }
       sendBpm()
 
-      // The drop's extra pulse has run out.
-      if (state.dropUntil && t >= state.dropUntil) {
-        state.dropUntil = 0
-        applySequences()
-      }
+      // The drop pulse started or ran out.
+      if (inDrop() !== state.pulseForDrop) applySequences()
 
       const profile = getProfile(state.genre || fallbackGenre)
       if (state.genre && (t - state.lastLookAt) >= lookHoldBeats(profile) * beatMs()) {
@@ -358,6 +412,7 @@ export function createLightingEngine({
     setDropDetection(enabled) {
       state.dropDetection = Boolean(enabled)
       if (!enabled) dropDetector.reset()
+      if (state.running && !state.blackout) applySequences()
     },
 
     setFrozen(frozen) {
@@ -395,7 +450,10 @@ export function createLightingEngine({
         active: { ...state.active },
         blackout: state.blackout,
         frozen: state.frozen,
-        inDrop: now() < state.dropUntil,
+        inDrop: inDrop(),
+        section: state.section,
+        buildProgress: state.buildProgress,
+        confidence: state.sectionConfidence,
       }
     },
   }
@@ -428,6 +486,8 @@ export function listActions(plan) {
     { id: 'bpm', label: 'Beat tempo ({bpm})', command: speedMasterBpm(plan.speedMasters.beat, 128).replace('128', '{bpm}'), group: 'Tempo' },
     { id: 'bpm:move', label: 'Movement tempo ({bpm})', command: speedMasterBpm(plan.speedMasters.move, 16).replace('16', '{bpm}'), group: 'Tempo' },
     { id: 'drop', label: 'Extra command on a drop', command: '', group: 'Moments' },
+    { id: 'sectionChanged', label: 'Extra command on a section change ({section})', command: '', group: 'Moments' },
+    { id: 'buildProgress', label: 'Extra command as a build rises ({progress}, 0 to 1)', command: '', group: 'Moments' },
     { id: 'off:looks', label: 'Looks off (blackout)', command: seq.looks == null ? '' : sequenceOff(seq.looks), group: 'Moments' },
     { id: 'blackout', label: 'Extra command on blackout', command: '', group: 'Moments' },
     { id: 'restore', label: 'Extra command when blackout ends', command: '', group: 'Moments' },
