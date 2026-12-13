@@ -131,9 +131,11 @@ test('layered plan: one sequence per layer, effect cues per MAtricks variant, MA
   })
   assert.ok(cmds.includes('Set Selection MAtricks "XWings" 2'))
   const wings = cmds.indexOf(`Store Sequence 904 Cue ${effectCue(MOVEMENT_POOL, 'pan', 'wings2')} /Overwrite`)
-  const call = cmds.lastIndexOf(`Call MAtricks ${plan.matricks.wings2}`, wings)
+  // `MAtricks n` applies the pool object; `Call MAtricks n` left the selection unchanged on onPC 2.5.1.1
+  assert.ok(!cmds.some((c) => c.startsWith('Call ')))
+  const call = cmds.lastIndexOf(`MAtricks ${plan.matricks.wings2}`, wings)
   assert.ok(call > 0 && cmds.slice(call, wings).includes('Attribute "Pan" At Phase 0 Thru 360'))
-  assert.ok(!cmds.slice(call + 1, wings).some((c) => c.startsWith('Store ') || c.startsWith('Call ')), 'call belongs to this store')
+  assert.ok(!cmds.slice(call + 1, wings).some((c) => c.startsWith('Store ') || /^MAtricks \d/.test(c)), 'call belongs to this store')
   // movement on the move master, dimmer and strobe on the beat master; strobe and hit outrank the effects
   assert.ok(cmds.includes('Attribute "Pan" At SpeedMaster 2'))
   assert.ok(cmds.includes('Attribute "Dimmer" At SpeedMaster 1'))

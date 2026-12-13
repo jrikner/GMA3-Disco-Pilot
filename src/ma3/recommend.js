@@ -4,7 +4,7 @@
  * operator reviews before anything is applied.
  */
 
-import { DEFAULT_SHOW_CONFIG, NAMED_COLORS, SEQUENCE_SLOTS, hslToRgbPercent } from './showPlan.js'
+import { DEFAULT_SHOW_CONFIG, MATRICKS_POOL_SIZE, NAMED_COLORS, SEQUENCE_SLOTS, hslToRgbPercent } from './showPlan.js'
 import { DEFAULT_CHECKED_RANGE } from './clobber.js'
 
 // Groups that are a slice of another group make poor default picks.
@@ -156,7 +156,9 @@ function recommendNumbers(dump, show) {
   // Past the block the reader checked nothing is known, so a start there is not free.
   const [first, last] = dump.seqRange || DEFAULT_CHECKED_RANGE
   const checked = (start) => start >= first && start + size - 1 <= last
-  const free = (start) => checked(start) && Array.from({ length: size }, (_, i) => start + i).every((n) => !used.has(n))
+  // The MAtricks pool ends long before the sequence pool: a block past its end is never free.
+  const fits = (start) => start + size - 1 <= (dump.matSize ?? MATRICKS_POOL_SIZE)
+  const free = (start) => checked(start) && fits(start) && Array.from({ length: size }, (_, i) => start + i).every((n) => !used.has(n))
   let seqStart = null
   for (const start of [show.seqStart, ...Array.from({ length: 300 - size }, (_, i) => 901 + i)]) {
     if (free(start)) { seqStart = start; break }

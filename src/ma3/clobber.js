@@ -41,7 +41,7 @@ const ALLOWED = [
   `Set Selection MAtricks ${NAME} ${NUMBER}`,
   'Store MAtricks \\d+ /Overwrite',
   `Label MAtricks \\d+ ${NAME}`,
-  'Call MAtricks \\d+',
+  'MAtricks \\d+',
 ].map((shape) => new RegExp(`^${shape}$`))
 
 /** Why a command list may not be sent or exported, or [] when it may. */
@@ -110,6 +110,9 @@ export function checkTargets(dump, targets) {
   const mats = dump.mat ? new Map(dump.mat.map((m) => [m.no, m.name])) : null
   for (const { no, label } of targets.matricks || []) {
     if (!mats) unknown.push(`MAtricks ${no} could not be read.`)
+    // The pool has a fixed number of slots: a store past it fails, and the reader sees nothing there.
+    else if (!dump.matSize) unknown.push(`The size of the MAtricks pool was not read, so MAtricks ${no} is not known to exist.`)
+    else if (no > dump.matSize) failed.push(`MAtricks ${no} cannot exist: the MAtricks pool ends at ${dump.matSize}.`)
     else if (no < first || no > last) unknown.push(`MAtricks ${no} is outside the checked block ${first}–${last}.`)
     else if (mats.has(no) && !isOwnName(mats.get(no), label)) failed.push(`MAtricks ${no} already holds "${mats.get(no)}".`)
   }

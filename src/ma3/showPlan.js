@@ -74,6 +74,9 @@ export const CUE_SLOTS = [
 /** The bigger of the two layouts: the block the console check and the recommendations size for. */
 export const SEQUENCE_SLOTS = LAYER_SLOTS
 
+/** The MAtricks pool has this many slots (grandMA3 2.5); sequences go to 9999. */
+export const MATRICKS_POOL_SIZE = 1000
+
 export const matricksLabel = (variant) => `DP MAtricks ${variant.label}`
 
 /** Named colours the operator can map to their own colour presets. */
@@ -285,7 +288,7 @@ export function buildShowPlan(session = {}) {
   const fresh = () => {
     cmd('ClearSelection')
     // MAtricks belong to the selection: start every layered store without them.
-    // ponytail: unproven whether Preview keeps the selection's MAtricks apart from the operator's.
+    // Preview has its own selection and MAtricks; the operator's stay as they are (onPC 2.5.1.1).
     if (mode === 'layers') cmd('Reset Selection MAtricks')
     groups.forEach((g) => cmd(`Off ${groupRef(g.maGroupName)}`))
     cmd('ClearActive')
@@ -321,6 +324,9 @@ export function buildShowPlan(session = {}) {
 
   const lastSeq = seqStart + slots.length - 1
   const matricksNos = Object.values(matricks)
+  if (matricksNos.some((no) => no > MATRICKS_POOL_SIZE)) {
+    warnings.push(`MAtricks ${matricksNos[0]}–${matricksNos[matricksNos.length - 1]} do not exist: the MAtricks pool ends at ${MATRICKS_POOL_SIZE}. Start the sequences at ${MATRICKS_POOL_SIZE - MATRICKS_POOL.length + 1} or lower.`)
+  }
   const matricksText = matricksNos.length ? `, MAtricks ${matricksNos[0]}–${matricksNos[matricksNos.length - 1]}` : ''
   warnings.push(`Building overwrites sequences ${seqStart}–${lastSeq}${matricksText} and speed masters ${config.beatSpeedMaster} and ${config.moveSpeedMaster}. It runs only after the console check shows they are free.`)
   comment(`Disco Pilot show — sequences ${seqStart}–${lastSeq}${matricksText}`)
@@ -524,7 +530,8 @@ export function buildShowPlan(session = {}) {
           const cue = effectCue(pool, entry.id, variant.id)
           fresh()
           select(list)
-          cmd(`Call MAtricks ${matricks[variant.id]}`)
+          // `MAtricks n` applies the pool object to the selection; `Call MAtricks n` left it unchanged on onPC 2.5.1.1.
+          cmd(`MAtricks ${matricks[variant.id]}`)
           phaserLines(entry, { variant, speedMaster, relative }).forEach(cmd)
           store(key, cue)
           labelCue(key, cue, `${entry.label} ${variant.label}`)

@@ -15,8 +15,8 @@ import { buildGate, checkTargets, isOwnName, runBuild, scriptProblems, scriptTar
 import { generateLuaPlugin } from '../src/ma3/luaExport.js'
 
 const shown = JSON.parse(fs.readFileSync(new URL('./fixtures/show-dump.json', import.meta.url)))
-// The fixture predates the MAtricks read: this show has none in the block.
-const dump = { ...shown, mat: [] }
+// The fixture predates the MAtricks read: this show has none in the block, in a pool of 1000 (onPC 2.5.1.1).
+const dump = { ...shown, mat: [], matSize: 1000 }
 const movers = { maGroupName: 'Movers', attributes: { pt: true, rgb: true } }
 const pars = { maGroupName: 'Pars', attributes: { rgb: true } }
 const commandsOf = (session) => parseScriptText(scriptToText(buildShowPlan(session).script))
@@ -94,8 +94,8 @@ test('clobber check against a real show dump', () => {
   assert.ok(blind.problems.some((p) => /Speed master 1/.test(p)))
   const free = { fixtureGroups: [movers, pars], show: { seqStart: 903, beatSpeedMaster: 4, moveSpeedMaster: 5 } }
   assert.equal(checkTargets(dump, scriptTargets(commandsOf(free))).status, 'passed')
-  // Outside the block the reader looked at nothing is known.
-  const far = { fixtureGroups: [movers, pars], show: { seqStart: 1301, beatSpeedMaster: 4, moveSpeedMaster: 5 } }
+  // Outside the block the reader looked at nothing is known (the old layout: no MAtricks past the pool's end).
+  const far = { fixtureGroups: [movers, pars], show: { seqStart: 1301, beatSpeedMaster: 4, moveSpeedMaster: 5, looks: 'cues' } }
   assert.equal(checkTargets(dump, scriptTargets(commandsOf(far))).status, 'not-checked')
   // A rebuild: the slots hold the app's own sequences and labelled speed masters.
   const built = {
@@ -118,6 +118,14 @@ test('clobber check against a real show dump', () => {
   assert.match(theirs.problems.join(' '), /MAtricks 905/)
   assert.equal(checkTargets(shown, scriptTargets(commandsOf(free))).status, 'not-checked')
   assert.equal(checkTargets(shown, scriptTargets(commandsOf({ ...free, show: { ...free.show, looks: 'cues' } }))).status, 'passed', 'the old layout writes no MAtricks')
+  // The MAtricks pool ends at 1000 while sequences go on: past it a MAtricks cannot be stored, so the check fails.
+  const high = { fixtureGroups: [movers, pars], show: { seqStart: 995, beatSpeedMaster: 4, moveSpeedMaster: 5 } }
+  const past = checkTargets(dump, scriptTargets(commandsOf(high)))
+  assert.equal(past.status, 'failed')
+  assert.match(past.problems.join(' '), /MAtricks 1001 cannot exist/)
+  assert.ok(!/MAtricks 1000 /.test(past.problems.join(' ')))
+  assert.match(buildShowPlan(high).warnings.join(' '), /pool ends at 1000/)
+  assert.equal(checkTargets({ ...dump, matSize: undefined }, scriptTargets(commandsOf(free))).status, 'not-checked', 'pool size unread: nothing known')
   const preview = checkTargets({ ...dump, preview: true }, scriptTargets(commandsOf(free)))
   assert.equal(preview.status, 'failed')
   assert.match(preview.problems.join(' '), /Preview/)
@@ -213,7 +221,7 @@ test('the Lua plugin runs the same check and refuses on a clash', { skip: !hasLu
   const free = { fixtureGroups: [movers, pars], show: { seqStart: 903, beatSpeedMaster: 4, moveSpeedMaster: 5 } }
   const lua = generateLuaPlugin(commandsOf(free))
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dp-lua-'))
-  const run = (sequences, speed, { startInPreview = false, previewWorks = true, mats = '{}' } = {}) => {
+  const run = (sequences, speed, { startInPreview = false, previewWorks = true, mats = '{}', plugin = lua } = {}) => {
     const fake = `
       local env = '${startInPreview ? 'Preview' : 'Normal'}'
       function Programmer() return { Parent = function() return { Name = env } end } end
@@ -230,7 +238,7 @@ test('the Lua plugin runs the same check and refuses on a clash', { skip: !hasLu
       local main = dofile('${path.join(dir, 'plugin.lua')}')
       main()
       print('SENT ' .. sent)`
-    fs.writeFileSync(path.join(dir, 'plugin.lua'), lua)
+    fs.writeFileSync(path.join(dir, 'plugin.lua'), plugin)
     fs.writeFileSync(path.join(dir, 'run.lua'), fake)
     return execFileSync('lua', [path.join(dir, 'run.lua')], { encoding: 'utf8' })
   }
@@ -246,6 +254,9 @@ test('the Lua plugin runs the same check and refuses on a clash', { skip: !hasLu
   assert.match(matClash, /SENT 0/)
   assert.match(run([], defaults, { mats: "{ [904] = { Name = 'DP MAtricks Unison' } }" }), /SENT [1-9]\d*/)
   assert.match(run([], defaults, { mats: 'nil' }), /SENT 0/)
+  const pastEnd = run([], defaults, { plugin: generateLuaPlugin(commandsOf({ ...free, show: { ...free.show, seqStart: 995 } })) })
+  assert.match(pastEnd, /MAtricks 1001 is past the end/)
+  assert.match(pastEnd, /SENT 0/)
   const inPreview = run([], defaults, { startInPreview: true })
   assert.match(inPreview, /SENT 0/)
   assert.match(inPreview, /Preview/)

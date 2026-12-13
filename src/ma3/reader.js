@@ -161,14 +161,15 @@ local function read()
       push(seq, { no = i, name = s.Name })
     end
   end
-  local mat = nil
+  local mat, matSize = nil, nil
   pcall(function()
     local pool, found = DataPool().MAtricks, {}
-    for i = seqLo, seqHi do
+    local size = pool:Count()
+    for i = seqLo, math.min(seqHi, size) do
       local m = pool[i]
       if m then push(found, { no = i, name = m.Name }) end
     end
-    mat = found
+    mat, matSize = found, size
   end)
   local speed = {}
   for i = 1, 16 do
@@ -180,7 +181,7 @@ local function read()
   local show, preview = '', false
   pcall(function() show = Root().ManetSocket.Showfile end)
   pcall(function() preview = Programmer():Parent().Name == 'Preview' end)
-  return { v = 1, show = show, preview = preview, version = Version(), types = types, groups = groups, color = color, pos = pos, seqUsed = seqUsed, seq = seq, seqRange = { seqLo, seqHi }, mat = mat, speed = speed }
+  return { v = 1, show = show, preview = preview, version = Version(), types = types, groups = groups, color = color, pos = pos, seqUsed = seqUsed, seq = seq, seqRange = { seqLo, seqHi }, mat = mat, matSize = matSize, speed = speed }
 end
 local ok, result = pcall(read)
 if not ok then

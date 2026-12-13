@@ -124,8 +124,12 @@ test('a sequence start outside the checked block is "not checked", never free', 
   assert.match(reader.at(-1), /f\('192\.168\.1\.20',9124,'abc',1301,1308\)/)
   assert.throws(() => buildReaderCommands({ host: '1.2.3.4', token: 'abc', seqFrom: '1); os.exit(' }))
   const checked = { ...dump, seqRange: [901, 1308] }
-  assert.equal(recommend(checked, { seqStart: 1301 }).numbers.seqConflict, false)
-  assert.equal(recommend({ ...checked, seqUsed: [...dump.seqUsed, 1303] }, { seqStart: 1301 }).numbers.seqConflict, true)
+  assert.equal(recommend({ ...checked, seqRange: [800, 1200] }, { seqStart: 801 }).numbers.seqConflict, false)
+  assert.equal(recommend({ ...checked, seqRange: [800, 1200], seqUsed: [...dump.seqUsed, 803] }, { seqStart: 801 }).numbers.seqConflict, true)
+  // The MAtricks pool ends at 1000 (onPC 2.5.1.1): a checked, empty block past it is still not free.
+  const past = recommend(checked, { seqStart: 1301 }).numbers
+  assert.equal(past.seqConflict, true)
+  assert.ok(past.seqStart + 7 <= 1000, `suggests ${past.seqStart}`)
 })
 
 test('a block whose MAtricks numbers are taken is not recommended', () => {
