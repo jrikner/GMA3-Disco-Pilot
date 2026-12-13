@@ -12,7 +12,7 @@ const { scoreTrack, main } = await import('../scripts/eval/score.mjs')
 
 const dt = 0.1
 const analysis = (bpm) => ({
-  dt, duration: 60, live: { bpm: Array(600).fill(bpm), drops: [30.4], sections: [{ t: 0, section: 'verse' }, { t: 30.4, section: 'drop' }] },
+  dt, duration: 60, live: { bpm: Array(600).fill(bpm), drops: [30.4], sections: [{ t: 0, section: 'verse' }, { t: 30.4, section: 'drop' }], bars: [30.1], phrases: [29] },
 })
 const label = (bpm, genre) => ({ reviewed: true, bpm, genre, markers: [{ t: 0, section: 'verse' }, { t: 20, section: 'build' }, { t: 30, section: 'drop' }] })
 
@@ -23,6 +23,9 @@ test('scoreTrack: exact tempo, a drop inside the window, section seconds', () =>
   assert.deepEqual([r.drops.wanted, r.drops.hit, r.drops.extra], [1, 1, 0])
   assert.ok(Math.abs(r.confusion.build.verse - 10) < 0.2) // the build is never called
   assert.ok(Math.abs(r.confusion.drop.drop - 29.6) < 0.2)
+  // of the two section starts after 15 s, the drop at 30 s is within a beat of the bar start at 30.1
+  // and within a bar of the phrase boundary at 29; the build at 20 s is near neither
+  assert.deepEqual(r.bars, { starts: 2, onBar: 1, onPhrase: 1 })
 })
 
 test('scoreTrack: half tempo is wrong exactly, right octave-tolerantly', () => {

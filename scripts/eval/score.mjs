@@ -16,6 +16,7 @@ import { DIR } from './analyze.mjs'
 
 export const SECTIONS = ['verse', 'build', 'drop', 'breakdown']
 const BPM_TOL = 1.5
+const SETTLE = 15 // seconds the detectors get before they are judged
 const DROP_EARLY = 0.5 // a detected drop counts if it lands from 0.5 s before
 const DROP_LATE = 1.5 //  to 1.5 s after the labelled one
 
@@ -25,7 +26,7 @@ const median = (a) => (a.length ? a.slice().sort((x, y) => x - y)[Math.floor(a.l
 export function scoreTrack(label, analysis) {
   const { live, dt, duration } = analysis
   // tempo: share of frames after 15 s that read the labelled tempo
-  const settled = live.bpm.slice(Math.round(15 / dt))
+  const settled = live.bpm.slice(Math.round(SETTLE / dt))
   const liveBpm = median(settled)
   const ratio = label.bpm ? liveBpm / label.bpm : null
   const tempo = label.bpm ? {
@@ -47,7 +48,13 @@ export function scoreTrack(label, analysis) {
   // sections: seconds of each labelled section, and how many of them the detector called the same
   const confusion = Object.fromEntries(SECTIONS.map((a) => [a, Object.fromEntries(SECTIONS.map((b) => [b, 0]))]))
   for (let t = 0; t < duration; t += 0.1) confusion[sectionAt(label.markers, t)][sectionAt(live.sections, t)] += 0.1
-  return { tempo, drops: { wanted: wanted.length, hit: latency.length, extra: free.length, latency }, confusion }
+  // bars: section starts are downbeats and phrase boundaries. Marks in the first 15 s are
+  // left out (no tempo yet). A random bar grid scores about 50 %, a random 8-bar grid 25 %.
+  const beat = 60 / (label.bpm || 120)
+  const starts = label.markers.map((m) => m.t).filter((t) => t >= SETTLE)
+  const near = (list, tol) => starts.filter((t) => (list ?? []).some((x) => Math.abs(x - t) <= tol)).length
+  const bars = { starts: starts.length, onBar: near(live.bars, beat), onPhrase: near(live.phrases, 4 * beat) }
+  return { tempo, drops: { wanted: wanted.length, hit: latency.length, extra: free.length, latency }, bars, confusion }
 }
 
 export function summarize(rows) {
@@ -73,12 +80,14 @@ export function summarize(rows) {
       meanOnTarget: share((t) => t.onTarget), meanOnTargetOctave: share((t) => t.onTargetOctave),
     },
     drops: { wanted, hit, extra, recall: wanted ? hit / wanted : null, precision: hit + extra ? hit / (hit + extra) : null, medianLatency: median(rows.flatMap((r) => r.drops.latency)) },
+    bars: { starts: sum((r) => r.bars.starts), onBar: sum((r) => r.bars.onBar), onPhrase: sum((r) => r.bars.onPhrase) },
     sections, sectionAccuracy: total ? right / total : null,
   }
 }
 
 const pct = (v) => (v == null ? '  n/a' : `${(v * 100).toFixed(0).padStart(4)}%`)
 const tempoLine = (t) => `right on ${t.tracksRight}/${t.of} tracks (${t.tracksRightOctave}/${t.of} allowing half/double), ${t.octaveErrors} half/double/triplet errors, on target ${pct(t.meanOnTarget)} of the time (${pct(t.meanOnTargetOctave)} allowing half/double)`
+const barsLine = (b) => `of ${b.starts} section starts, ${pct(b.starts ? b.onBar / b.starts : null).trim()} within a beat of a detected bar start, ${pct(b.starts ? b.onPhrase / b.starts : null).trim()} within a bar of a detected phrase boundary`
 const dropsLine = (d) => `${d.hit}/${d.wanted} found (recall ${pct(d.recall)}), ${d.extra} false, precision ${pct(d.precision)}, median latency ${d.medianLatency?.toFixed(2) ?? 'n/a'} s`
 
 export function main(argv = process.argv.slice(2)) {
@@ -94,6 +103,7 @@ export function main(argv = process.argv.slice(2)) {
   console.log(`${summary.tracks} tracks${summary.set === 'all' ? '' : ` (${summary.set})`}${summary.provisional ? ' (PROVISIONAL: includes unreviewed labels)' : ''}`)
   console.log(`Tempo     ${tempoLine(summary.tempo)}`)
   console.log(`Drops     ${dropsLine(summary.drops)}`)
+  console.log(`Bars      ${barsLine(summary.bars)}`)
   console.log(`Sections  ${pct(summary.sectionAccuracy)} of the time correct`)
   for (const s of SECTIONS) console.log(`  ${s.padEnd(10)} ${String(sections[s].seconds).padStart(5)} s  recall ${pct(sections[s].recall)}  precision ${pct(sections[s].precision)}`)
   fs.mkdirSync(path.join(DIR, 'results'), { recursive: true })
@@ -105,6 +115,7 @@ export function main(argv = process.argv.slice(2)) {
     console.log(`${g} (${s.tracks})`)
     console.log(`  tempo     ${tempoLine(s.tempo)}`)
     console.log(`  drops     ${dropsLine(s.drops)}`)
+    console.log(`  bars      ${barsLine(s.bars)}`)
     console.log(`  sections  ${pct(s.sectionAccuracy)} correct; recall ${SECTIONS.map((x) => `${x} ${pct(s.sections[x].recall).trim()}`).join(', ')}`)
   }
   for (const r of rows) console.log(`  ${r.id}  tempo ${r.tempo ? `${r.tempo.live} vs ${r.tempo.label}` : 'n/a'}  drops ${r.drops.hit}/${r.drops.wanted} +${r.drops.extra} false`)

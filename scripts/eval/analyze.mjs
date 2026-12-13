@@ -40,10 +40,13 @@ export function runDetectors(samples) {
   performance.now = () => 1000 + (fed / SR) * 1000
   const frames = []
   const drops = []
+  const bars = new Set(), phrases = new Set() // start times, s
   const dropDetector = createDropDetector()
   startOfflineBPMDetector(SR, (f) => {
     const t = fed / SR
     frames.push({ t, bpm: f.bpm, rms: f.rms, low: f.lowBandEnergy })
+    if (f.barStartMs != null) bars.add(Math.round(f.barStartMs / 10) / 100)
+    if (f.phraseStartMs != null) phrases.add(Math.round(f.phraseStartMs / 10) / 100)
     const r = dropDetector.update({
       nowMs: t * 1000, bpm: f.bpm, energy: f.energy, lowBandEnergy: f.lowBandEnergy ?? 0, isOnset: f.isOnset ?? false,
       onsetStrength: f.onsetStrength ?? 0, onsetThreshold: f.onsetThreshold ?? 0,
@@ -64,7 +67,7 @@ export function runDetectors(samples) {
     if (sections.at(-1).t >= d.t) sections.pop()
     sections.push({ t: d.t, section: 'drop' }, { t: end, section: 'verse' })
   }
-  return { frames, drops: drops.map((d) => d.t), sections }
+  return { frames, drops: drops.map((d) => d.t), sections, bars: [...bars], phrases: [...phrases] }
 }
 
 const smooth = (a, n) => a.map((_, i) => {
@@ -126,7 +129,7 @@ function analyzeOne(id, file, channel) {
   fs.writeFileSync(path.join(DIR, 'analysis', `${id}.json`), JSON.stringify({
     id, duration: samples.length / SR, dt: live.frames[1].t - live.frames[0].t,
     rms: live.frames.map((f) => r3(f.rms)), low: live.frames.map((f) => r3(f.low)),
-    live: { bpm: live.frames.map((f) => Math.round(f.bpm * 10) / 10), drops: live.drops, sections: live.sections },
+    live: { bpm: live.frames.map((f) => Math.round(f.bpm * 10) / 10), drops: live.drops, sections: live.sections, bars: live.bars, phrases: live.phrases },
     offlineBpm,
   }))
   console.log(JSON.stringify({ duration: samples.length / SR, offlineBpm, drops: live.drops.length, markers: proposeSections(live.frames, offlineBpm) }))

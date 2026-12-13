@@ -21,6 +21,7 @@ import Meyda from 'meyda'
 import { getAppAssetUrl } from '../utils/appAssetUrl.js'
 import { computeAdaptiveThreshold } from './tempoAnalysis.js'
 import { createTempoTracker } from './tempoTracker.js'
+import { createBarTracker } from './barTracker.js'
 
 const BUFFER_SIZE = 4096
 const DEFAULT_SAMPLE_RATE = 44100
@@ -78,6 +79,10 @@ let hopHighSum = 0
 let hopHighLowpassState = 0         // the high band is the signal minus this 3 kHz low-pass
 let hopHighLowpassAlpha = 0
 let tempoTracker = null
+let barTracker = null
+let barPosition = null              // where the latest beat sits: beat in bar, bar in phrase
+let barStartMs = null               // sample-clock time of the latest bar start
+let phraseStartMs = null            // and of the latest phrase boundary (8 bars or longer)
 let hopPrevEnergy = 0
 let hopPrevLow = 0
 let hopFluxHistory = []
@@ -93,6 +98,10 @@ function resetHopTracker(sampleRate) {
   hopHighLowpassState = 0
   hopHighLowpassAlpha = Math.exp(-(2 * Math.PI * 3000) / sampleRate)
   tempoTracker = createTempoTracker({ hopSeconds: HOP_SIZE / sampleRate })
+  barTracker = createBarTracker({ hopSeconds: HOP_SIZE / sampleRate })
+  barPosition = null
+  barStartMs = null
+  phraseStartMs = null
   hopPrevEnergy = 0
   hopPrevLow = 0
   hopFluxHistory = []
@@ -116,6 +125,13 @@ function finishHop() {
   else tempoTracker.push(0, 0, 0)
 
   const t = clockMs()
+  const level = Math.log(1 + energy / SILENCE_THRESHOLD) + Math.log(1 + low / SILENCE_THRESHOLD)
+  const beat = barTracker.push(tempoTracker.onset, level, tempoTracker.bpm)
+  if (beat) {
+    barPosition = beat
+    if (beat.beatInBar === 1) barStartMs = t
+    if (beat.phrase) phraseStartMs = t
+  }
   const flux = Math.max(0, energy - hopPrevEnergy) + Math.max(0, low - hopPrevLow) * 0.9
   hopPrevEnergy = energy
   hopPrevLow = low
@@ -406,6 +422,13 @@ function handleFrame(features, frameSamples = null) {
     beatLockStrength,
     tempoLocked,
     tempoConfidence: tempoTracker.confidence,
+    // Beat, bar and phrase (barTracker.js). Times are on the sample clock, in ms from the start.
+    beatPhase: barTracker.beatPhase,
+    beatInBar: barPosition?.beatInBar ?? null,
+    barInPhrase: barPosition?.barInPhrase ?? null,
+    barStartMs,
+    phraseStartMs,
+    downbeatConfidence: barTracker.confidence,
     isSilent,
   })
 }

@@ -160,6 +160,8 @@ export function createTempoTracker({ hopSeconds, minBpm = 60, maxBpm = 200 }) {
       if (filled < size) filled++
       if (++sinceUpdate >= every && filled >= firstAt) { sinceUpdate = 0; update() }
     },
+    /** Onset strength of the latest hop (for the bar tracker). */
+    get onset() { return onset1 },
     /** null until the first estimate, about 8 s in. */
     get bpm() { return bpm },
     /** 0..1: how periodic the music is at the reported tempo. */
