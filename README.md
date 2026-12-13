@@ -59,6 +59,19 @@ Without the genre model the app still runs: tempo, drops and looks work, and gen
 
 ---
 
+### Live layout on the console
+
+In **Setup → Build the show**, **Install Layout on Console** adds a layout called **Disco Pilot** to your show: tempo, genre, look and app status, plus tiles to lock a genre, go back to automatic, step the look, fire a drop, all white, black out, freeze, resync and switch each effect. Add a Layout window on the console and pick "Disco Pilot".
+
+- It installs one plugin (`DiscoPilot`), 19 macros and 23 appearances in free slots, and never overwrites anything. **Remove from Console** deletes exactly those.
+- A tile press goes from the console straight to this computer on UDP port 9124, so the console needs no OSC output line. Allow incoming connections for Disco Pilot if the macOS firewall asks.
+- The App tile turns red ("APP LOST") when the console has heard nothing from the app for about 25 seconds.
+- Console not reachable from the app? Use **Export Plugin Files** and import the `.xml` by hand.
+
+### Building the DMG
+
+`npm run build` writes `release/GMA3 Disco Pilot-<version>-arm64.dmg` (Apple Silicon), signed with your Developer ID certificate if one is in the keychain. To have it notarised as well, store credentials once with `xcrun notarytool store-credentials <profile>` and build with `APPLE_KEYCHAIN_PROFILE=<profile> npm run build`. The model files in `public/models/` must be in place first (`npm run check:models`), because they are packed into the app.
+
 ## 1. What you need
 
 - **Node.js 20+**, a microphone or line input carrying the music
