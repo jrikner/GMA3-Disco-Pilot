@@ -1,5 +1,6 @@
 /**
- * Genre path: the Discogs label table.
+ * Genre path: the Discogs label table, the detector's recovery and timing,
+ * and how tempo may (and may not) change a model verdict.
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -28,3 +29,50 @@ test('labels are not misfiled by words hidden inside other words', () => {
   assert.equal(mapDiscogsLabelToGenre('Jazz---Soul-Jazz'), 'corporate') // not hiphop
 })
 
+/** Starts the real detector with the audio graph and the interval stubbed out. */
+async function startDetector(g, { sampleRate = 8000 } = {}) {
+  let tick = null
+  let port = null
+  globalThis.window = { setInterval: (fn) => { tick = fn; return 1 }, clearInterval() {}, setTimeout }
+  globalThis.AudioWorkletNode = class { constructor() { port = this.port = { close() {} } } disconnect() {} }
+  const results = []
+  const node = await g.startGenreDetector({ sampleRate, audioWorklet: { addModule: async () => {} } }, (r) => results.push(r))
+  const feed = (seconds) => {
+    for (let i = 0; i < seconds * sampleRate; i += 4096) port.onmessage({ data: new Float32Array(4096).fill(0.1).buffer })
+  }
+  return { tick: () => tick(), feed, results, node }
+}
+
+test('one failed inference does not turn genre off: it is retried and later windows are analysed', async () => {
+  const g = await import('../src/audio/genreDetector.js')
+  let calls = 0
+  g.useGenreModelForTest({
+    labels: ['Electronic---Techno', 'Pop---Vocal'],
+    predict: async () => { calls += 1; if (calls === 1) throw new Error('injected failure'); return [0.9, 0.1] },
+  })
+  const { tick, feed, results } = await startDetector(g)
+  feed(30)
+  await tick()
+  assert.equal(calls, 1)
+  assert.notEqual(g.getGenreDetectorStatus().reason, 'ready', 'the failure is visible')
+  for (let i = 0; i < 6; i += 1) { feed(5); await tick() }
+  assert.ok(calls >= 4, `later windows analysed (${calls} inferences)`)
+  assert.equal(g.getGenreDetectorStatus().reason, 'ready', 'status recovers by itself')
+  assert.equal(results.at(-1).genre, 'techno')
+  // The verdict is repeated every window, not only on change, so the scores on screen stay fresh.
+  assert.ok(results.length >= 2, `callback fires every window (${results.length})`)
+  g.stopGenreDetector()
+})
+
+test('a capture restart while inference is being retried still starts the detector', async () => {
+  const g = await import('../src/audio/genreDetector.js')
+  g.useGenreModelForTest({ labels: ['Electronic---Techno'], predict: async () => { throw new Error('injected failure') } })
+  const first = await startDetector(g)
+  first.feed(30)
+  await first.tick()
+  assert.equal(g.getGenreDetectorStatus().reason, 'retrying')
+  g.stopGenreDetector()
+  const second = await startDetector(g)
+  assert.ok(second.node, 'detector started again')
+  g.stopGenreDetector()
+})

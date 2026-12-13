@@ -71,6 +71,7 @@ export default function useAudioPipeline() {
   const shouldRunRef = useRef(true)
   const retryTimerRef = useRef(null)
   const adjustedBpmRef = useRef(null)
+  const lastModelGenreRef = useRef(null)
   const lastSignalAtRef = useRef(0)
   const candidatesRef = useRef(newCandidates())
   const gainImmediateRef = useRef(true)
@@ -192,6 +193,13 @@ export default function useAudioPipeline() {
     const state = useStore.getState()
     if (state.overrides.holdFreeze) return
     const liveState = state.live || {}
+    // The detector repeats its verdict every window: an unchanged one only refreshes the scores,
+    // so it does not undo a tempo decision made in between.
+    if (result.genre === lastModelGenreRef.current) {
+      updateLive({ topGenres: (result.topGenres || []).slice(0, 3) })
+      return
+    }
+    lastModelGenreRef.current = result.genre
     const bpmHint = Number.isFinite(liveState.bpm) && liveState.bpm > 0 ? liveState.bpm : adjustedBpmRef.current
     const genre = resolveAmbiguousGenre(result, bpmHint, liveState.genre)
     const confidence = (result.topGenres || []).find((entry) => entry?.genre === genre)?.raw
@@ -199,7 +207,7 @@ export default function useAudioPipeline() {
       ?? result.confidence
       ?? 0
     applyGenre(genre, confidence, { topGenres: (result.topGenres || []).slice(0, 3) })
-  }, [applyGenre])
+  }, [applyGenre, updateLive])
 
   // ── Start / stop ──────────────────────────────────────────────────────────
 
@@ -223,6 +231,7 @@ export default function useAudioPipeline() {
     startInFlightRef.current = true
     setIsStarting(true)
     adjustedBpmRef.current = null
+    lastModelGenreRef.current = null
     candidatesRef.current = newCandidates()
     const token = ++startTokenRef.current
     const stale = () => token !== startTokenRef.current

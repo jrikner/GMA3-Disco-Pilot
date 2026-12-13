@@ -19,6 +19,7 @@ const CURRENT_GENRE_STICKINESS = 0.08
 const CANDIDATE_GENRE_STICKINESS = 0.05
 const MIN_CONFIDENCE = 0.18
 const MIN_MARGIN = 0.035
+const MAX_RETRY_SKIP_WINDOWS = 11 // after repeated failures, retry at least once a minute
 const DEFAULT_LABELS_URL = getAppAssetUrl('models/discogs_519labels.txt')
 const DEFAULT_METADATA_URL = getAppAssetUrl('models/maest-30s-pw/metadata.json')
 const DEFAULT_GRAPH_URL = getAppAssetUrl('models/maest-30s-pw/model.json')
@@ -55,6 +56,9 @@ let contextWeights = {}
 let processorNode = null
 let processorMessagePort = null
 let loadPromise = null
+let predictWindow = (samples) => predictMaest(samples)
+let failureCount = 0
+let windowsToSkip = 0
 const loadedWorkletContexts = new WeakSet()
 
 async function ensureTfBackend() {
@@ -281,6 +285,9 @@ function resetStreamingState() {
   currentGenre = 'unknown'
   candidateGenre = null
   candidateCount = 0
+  failureCount = 0
+  windowsToSkip = 0
+  if (detectorStatus.reason === 'retrying') detectorStatus = { mode: 'maest', reason: 'ready', detail: 'Genre detector restarted.' }
   smoothedScores = Object.fromEntries(APP_GENRES.map((genre) => [genre, 1 / APP_GENRES.length]))
 }
 
@@ -694,15 +701,20 @@ function aggregateDiscogsScores(logits) {
 }
 
 async function runAnalysis() {
-  if (isAnalysisRunning || detectorStatus.reason !== 'ready') return
+  if (isAnalysisRunning || !['ready', 'retrying'].includes(detectorStatus.reason)) return
 
   if (audioRingLength < audioRingCapacity) return
+
+  if (windowsToSkip > 0) {
+    windowsToSkip -= 1
+    return
+  }
 
   isAnalysisRunning = true
 
   try {
     const windowSamples = getRecentAudioSamples(audioRingCapacity)
-    const logits = await predictMaest(windowSamples)
+    const logits = await predictWindow(windowSamples)
     const aggregatedScores = aggregateDiscogsScores(logits)
     const selection = selectGenre(aggregatedScores)
 
@@ -713,25 +725,35 @@ async function runAnalysis() {
       candidateCount = 1
     }
 
-    if (candidateCount >= HYSTERESIS_WINDOWS && selection.genre !== currentGenre) {
-      currentGenre = selection.genre
+    if (candidateCount >= HYSTERESIS_WINDOWS) currentGenre = selection.genre
+
+    failureCount = 0
+    if (detectorStatus.reason === 'retrying') {
+      detectorStatus = { mode: 'maest', reason: 'ready', detail: 'Genre inference recovered.' }
+    }
+
+    // Every window, not only on change, so the scores on screen stay current.
+    if (currentGenre !== 'unknown') {
       callback?.({
-        genre: selection.genre,
-        confidence: selection.weightedConfidence,
-        rawConfidence: selection.rawConfidence,
-        weightedConfidence: selection.weightedConfidence,
+        genre: currentGenre,
+        confidence: selection.weightedScores[currentGenre] || 0,
+        rawConfidence: selection.rawScores[currentGenre] || 0,
+        weightedConfidence: selection.weightedScores[currentGenre] || 0,
         scores: selection.rawScores,
         weightedScores: selection.weightedScores,
         topGenres: selection.topGenres,
       })
     }
   } catch (error) {
+    // Retry with backoff: next window, then skip 1, 3, 7… windows, at most a minute apart.
+    failureCount += 1
+    windowsToSkip = Math.min(2 ** (failureCount - 1) - 1, MAX_RETRY_SKIP_WINDOWS)
     detectorStatus = {
-      mode: 'unavailable',
-      reason: 'inference_failed',
-      detail: formatErrorMessage(error),
+      mode: 'maest',
+      reason: 'retrying',
+      detail: `Genre inference failed (${formatErrorMessage(error)}); retrying.`,
     }
-    console.warn('[GenreDetector] MAEST inference failed:', error)
+    console.warn('[GenreDetector] MAEST inference failed, will retry:', error)
   } finally {
     isAnalysisRunning = false
   }
@@ -800,9 +822,7 @@ export async function startGenreDetector(audioContext, cb) {
 
   processorNode = processor
   processorMessagePort = processor.port
-  analysisInterval = window.setInterval(() => {
-    void runAnalysis()
-  }, ANALYSIS_INTERVAL_MS)
+  analysisInterval = window.setInterval(() => runAnalysis(), ANALYSIS_INTERVAL_MS)
 
   return processor
 }
@@ -836,6 +856,9 @@ export function getCurrentGenre() {
   return currentGenre
 }
 
-export function setGenreRealtimeHint() {
-  // Intentionally a no-op. The remodeled detector is driven directly by Essentia MAEST output.
+// ponytail: test seam so the detector's scheduling runs in node without the 337 MB model.
+export function useGenreModelForTest({ predict, labels }) {
+  predictWindow = predict
+  modelLabels = labels
+  detectorStatus = { mode: 'maest', reason: 'ready', detail: 'Test model.' }
 }
