@@ -58,7 +58,7 @@ export function runDetectors(samples, { genre, old = process.env.DP_EVAL_OLD ===
     const r = dropDetector.update({
       nowMs: t * 1000, bpm: f.bpm, energy: f.energy, lowBandEnergy: f.lowBandEnergy ?? 0, isOnset: f.isOnset ?? false,
       onsetStrength: f.onsetStrength ?? 0, onsetThreshold: f.onsetThreshold ?? 0,
-      beatLockStrength: f.beatLockStrength ?? 0, tempoLocked: f.tempoLocked ?? false,
+      beatLockStrength: f.beatLockStrength ?? 0,
     })
     if (r.triggered) drops.push({ t, bpm: f.bpm })
     const s = sectionDetector.update({ ...f, nowMs: t * 1000 })

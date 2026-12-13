@@ -48,9 +48,7 @@ let onsetHistory = []               // timestamps of detected onsets
 let lastOnsetTime = 0
 let smoothedEnergy = 0
 let smoothedCentroid = 0
-let smoothedFlux = 0                // EMA of spectral flux
 let smoothedLowBand = 0            // EMA of low-band energy
-let smoothedMidBand = 0            // EMA of mid-band energy
 let silenceFrames = 0
 let previousAmplitudeSpectrum = null // Prior spectrum for manual spectral flux calculation
 let fluxHistory = []                 // recent onset-strength values for adaptive thresholding
@@ -158,9 +156,7 @@ function resetDetectorState(sampleRate, cb) {
   lastOnsetTime = 0
   smoothedEnergy = 0
   smoothedCentroid = 0
-  smoothedFlux = 0
   smoothedLowBand = 0
-  smoothedMidBand = 0
   previousAmplitudeSpectrum = null
   fluxHistory = []
   previousFrame = null
@@ -382,9 +378,7 @@ function handleFrame(features, frameSamples = null) {
   // Smooth features (exponential moving average)
   smoothedEnergy = smoothedEnergy * 0.85 + (rms || 0) * 0.15
   smoothedCentroid = smoothedCentroid * 0.9 + (spectralCentroid || 5000) * 0.1
-  smoothedFlux = smoothedFlux * 0.82 + flux * 0.18
   smoothedLowBand = smoothedLowBand * 0.85 + bands.low * 0.15
-  smoothedMidBand = smoothedMidBand * 0.85 + bands.mid * 0.15
 
   // ── Onset detection ─────────────────────────────────────────────────
   // Adaptive thresholding inspired by Beat-and-Tempo-Tracking's moving mean/std-dev onset gate.
@@ -405,7 +399,6 @@ function handleFrame(features, frameSamples = null) {
   // 120 until the tracker has heard enough (about 8 s), then its tempo.
   const outputBpm = Math.round(tempoTracker.bpm ?? 120)
   const beatLockStrength = estimateBeatLockStrength(onsetHistory, outputBpm)
-  const tempoLocked = !isSilent && beatLockStrength > 0.62 && onsetHistory.length >= 8
 
   callback?.({
     bpm: outputBpm,
@@ -422,7 +415,6 @@ function handleFrame(features, frameSamples = null) {
     onsetStrength,
     onsetThreshold: fluxThreshold,
     beatLockStrength,
-    tempoLocked,
     tempoConfidence: tempoTracker.confidence,
     // Beat, bar and phrase (barTracker.js). Times are on the sample clock, in ms from the start.
     beatPhase: barTracker.beatPhase,

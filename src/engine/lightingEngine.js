@@ -352,7 +352,6 @@ export function createLightingEngine({
           onsetStrength: frame.onsetStrength ?? 0,
           onsetThreshold: frame.onsetThreshold ?? 0,
           beatLockStrength: frame.beatLockStrength ?? 0,
-          tempoLocked: frame.tempoLocked ?? false,
         })
         if (result.triggered && state.section !== 'drop' && dropActs()) triggerDrop({ auto: true })
       }
