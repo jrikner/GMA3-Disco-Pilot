@@ -12,7 +12,7 @@ const BAR_S = 240 / BPM
 const rng = (seed) => () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32)
 
 /**
- * An 8 s intro without bass, 22 s verse, then a 16 s breakdown whose level and flux rise over the last 8 s (a build), then
+ * An 8 s intro without bass, 22 s verse, then a 16 s breakdown whose level and flux rise over the last 12 s (a build), then
  * the drop at 46 s and 30 s of drop. withDrop false: the bass never comes back and the level falls away.
  */
 function planted({ withDrop = true } = {}) {
@@ -20,7 +20,7 @@ function planted({ withDrop = true } = {}) {
   for (let t = 0; t < 76; t += FRAME_MS / 1000) {
     let low = 1, rms = 0.3
     if (t < 8) { low = 0.08; rms = 0.12 }
-    if (t >= 30 && (t < 46 || !withDrop)) { low = 0.08; rms = t < 38 ? 0.12 : Math.min(0.3, 0.12 * 1.12 ** (t - 38)) }
+    if (t >= 30 && (t < 46 || !withDrop)) { low = 0.08; rms = t < 34 ? 0.12 : Math.min(0.3, 0.12 * 1.08 ** (t - 34)) }
     if (!withDrop && t >= 46) rms = 0.1
     frames.push({ nowMs: t * 1000, bpm: BPM, lowBandEnergy: low * (0.9 + 0.2 * r()), midBandEnergy: 0.2, rms, spectralFlux: rms * 10 * (0.9 + 0.2 * r()) })
   }
@@ -46,7 +46,7 @@ test('a planted breakdown, build and drop are found at the right times', () => {
   const later = changes.filter((c) => c.t > 9)
   const firstLater = (s) => later.find((c) => c.section === s)
   assert.ok(firstLater('breakdown') && firstLater('breakdown').t > 30 && firstLater('breakdown').t < 30 + 2 * BAR_S + 1, JSON.stringify(changes))
-  assert.ok(firstLater('build') && firstLater('build').t > 38 && firstLater('build').t < 46, JSON.stringify(changes))
+  assert.ok(firstLater('build') && firstLater('build').t > 34 && firstLater('build').t < 46, JSON.stringify(changes))
   const drops = changes.filter((c) => c.section === 'drop')
   assert.equal(drops.length, 1, JSON.stringify(changes))
   // the bass returns at 46 s: two frames to clear the bar plus BACK_S to confirm it
@@ -77,6 +77,63 @@ test('started mid-groove, it reaches verse within a few bars, without a bass jum
     if (res.changed) { assert.equal(res.section, 'verse'); at = t }
   }
   assert.ok(at != null && at < 4 * BAR_S, `verse at ${at}`)
+})
+
+test('armed by the build, the drop fires within 2 frames of the bass returning', () => {
+  const d = createSectionDetector()
+  let back = null, drop = null
+  for (const f of planted()) {
+    const r = d.update(f)
+    if (back == null && f.nowMs >= 46000) back = f.nowMs
+    if (r.changed && r.section === 'drop') drop = f.nowMs
+  }
+  assert.ok(drop != null && drop >= back && drop - back <= 2 * FRAME_MS + 1, `bass back ${back}, drop ${drop}`)
+})
+
+/** 20 s of full verse, then a verse with lighter bass and, from bumpAt for bumpS, a full-bass bump. */
+function verseBump(bumpAt, bumpS, s = 40) {
+  const r = rng(11), frames = []
+  for (let t = 0; t < s; t += FRAME_MS / 1000) {
+    const low = t < 20 || (t >= bumpAt && t < bumpAt + bumpS) ? 1 : 0.45
+    frames.push({ nowMs: t * 1000, bpm: BPM, lowBandEnergy: low * (0.9 + 0.2 * r()), midBandEnergy: 0.2, rms: 0.3, spectralFlux: 3 * (0.9 + 0.2 * r()), tempoConfidence: 0.4 })
+  }
+  return frames
+}
+
+test('un-armed, a short bass bump inside a verse does not fire a drop', () => {
+  const { changes } = run(verseBump(32, 1))
+  assert.ok(!changes.some((c) => c.section === 'drop'), JSON.stringify(changes))
+})
+
+/** Intro, verse, then a 32 s breakdown whose flux swings up and down every 5.3 s (build, not build, ...), drop at 62 s. */
+function flicker() {
+  const r = rng(13), frames = []
+  for (let t = 0; t < 80; t += FRAME_MS / 1000) {
+    const quiet = t < 8 || (t >= 30 && t < 62)
+    const flux = t >= 30 && t < 62 ? 1.2 * (1 + 0.6 * Math.sin((2 * Math.PI * t) / 5.33)) : quiet ? 1.2 : 3
+    frames.push({ nowMs: t * 1000, bpm: BPM, lowBandEnergy: (quiet ? 0.08 : 1) * (0.9 + 0.2 * r()), midBandEnergy: 0.2, rms: 0.3, spectralFlux: flux * (0.95 + 0.1 * r()) })
+  }
+  return frames
+}
+
+test('a section holds at least 2 bars unless a drop fires', () => {
+  for (const frames of [planted(), flicker()]) {
+    const { changes } = run(frames)
+    changes.forEach((c, k) => {
+      if (k && c.section !== 'drop') assert.ok(c.t - changes[k - 1].t >= 2 * BAR_S - 0.01, JSON.stringify(changes))
+    })
+  }
+})
+
+test('buildProgress never decreases inside one build, even when the reading flickers', () => {
+  const d = createSectionDetector()
+  let last = 0
+  // the flicker is real: without the dwell the reading would swap build and breakdown in this stretch
+  for (const f of flicker()) {
+    const r = d.update(f)
+    if (f.nowMs >= 62000) break
+    if (r.section === 'build') { assert.ok(r.buildProgress >= last, `${r.buildProgress} after ${last} at ${f.nowMs}`); last = r.buildProgress }
+  }
 })
 
 /** Audio through the real bpmDetector into the section detector. */
