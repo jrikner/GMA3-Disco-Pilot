@@ -16,14 +16,20 @@
  *     music repeats from one beat to the next and not just every second beat;
  *     when lags 1 and 3 correlate far worse than 2 and 4, the fast level is a
  *     subdivision (hats, off-beats) of the slow one. This is what separates
- *     half-time hip-hop at 70 from techno at 140, which no prior can.
+ *     a half-time groove from four-on-the-floor at twice its tempo, which no
+ *     prior can.
  * A track keeps its octave between verse and drop, so the evidence is averaged
  * over the last 20 s of the same tempo family, weighted by how periodic the
  * music was, with a dead band.
  *
- * Fitted, not principled: OCTAVE_PASS was placed between the two groups on the
- * tuning tracks of the local evaluation set plus the synthetic test patterns.
- * Everything else is a round number that the result is not sensitive to.
+ * Fitted on the tuning tracks of the local evaluation set, not derived:
+ *   - OCTAVE_PASS was placed between the half-time and full-time groups (and
+ *     the synthetic test patterns); the gap it sits in is narrow and it was
+ *     not swept afterwards.
+ *   - PRIOR_OCTAVES: 1.5 did best of 0.7, 1.0, 1.5 and no prior.
+ *   - OCTAVE_MEMORY_S: 15 and 20 s got one more track right than 30 and 45 s.
+ * The window, memory, compression and switch delay were tried at a few values
+ * and made no difference worth keeping.
  *
  * ponytail: a kick-snare breakbeat is the same pattern at 87 and at 174, so
  * drum and bass sits on the pass mark and can read at half. Telling them apart
