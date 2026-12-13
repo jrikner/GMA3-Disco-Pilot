@@ -3,6 +3,10 @@
  *
  *   node scripts/eval/score.mjs          reviewed tracks only
  *   node scripts/eval/score.mjs --all    also tracks whose labels nobody has checked (provisional)
+ *   node scripts/eval/score.mjs --tune   without the hold-out tracks: the only figures to tune against
+ *   node scripts/eval/score.mjs --holdout  the hold-out tracks only, summary line only
+ *
+ * Hold-out ids come from DP_EVAL_HOLDOUT (comma separated), default 03,09,14,16.
  *
  * Prints a summary and writes results/latest.json in the eval folder.
  */
@@ -28,6 +32,9 @@ export function scoreTrack(label, analysis) {
     label: label.bpm, live: liveBpm,
     onTarget: settled.filter((b) => Math.abs(b - label.bpm) <= BPM_TOL).length / settled.length,
     octave: [0.5, 2, 2 / 3, 1.5].some((r) => Math.abs(ratio - r) < 0.03),
+    // octave-tolerant: the label, its half or its double all count
+    rightOctave: [0.5, 1, 2].some((r) => Math.abs(liveBpm - label.bpm * r) <= BPM_TOL),
+    onTargetOctave: settled.filter((b) => [0.5, 1, 2].some((r) => Math.abs(b - label.bpm * r) <= BPM_TOL)).length / settled.length,
   } : null
   // drops: one-to-one matching inside the window
   const wanted = label.markers.filter((m) => m.section === 'drop').map((m) => m.t)
@@ -43,14 +50,10 @@ export function scoreTrack(label, analysis) {
   return { tempo, drops: { wanted: wanted.length, hit: latency.length, extra: free.length, latency }, confusion }
 }
 
-function main() {
-  const all = process.argv.includes('--all')
-  const labels = JSON.parse(fs.readFileSync(path.join(DIR, 'labels.json'), 'utf8')).tracks
-  const ids = Object.keys(labels).filter((id) => all || labels[id].reviewed).sort()
-  if (!ids.length) { console.log('No reviewed tracks yet. Review some on the label page, or pass --all for provisional numbers.'); return }
-  const rows = ids.map((id) => ({ id, ...scoreTrack(labels[id], JSON.parse(fs.readFileSync(path.join(DIR, 'analysis', `${id}.json`), 'utf8'))) }))
+export function summarize(rows) {
   const sum = (f) => rows.reduce((s, r) => s + f(r), 0)
   const withTempo = rows.filter((r) => r.tempo)
+  const share = (f) => (withTempo.length ? withTempo.reduce((s, r) => s + f(r.tempo), 0) / withTempo.length : null)
   const hit = sum((r) => r.drops.hit), wanted = sum((r) => r.drops.wanted), extra = sum((r) => r.drops.extra)
   const sections = {}
   let right = 0, total = 0
@@ -61,25 +64,51 @@ function main() {
     right += both; total += labelled
     sections[s] = { seconds: Math.round(labelled), recall: labelled ? both / labelled : null, precision: called ? both / called : null }
   }
-  const pct = (v) => (v == null ? '  n/a' : `${(v * 100).toFixed(0).padStart(4)}%`)
-  const summary = {
-    tracks: ids.length, provisional: all && ids.some((id) => !labels[id].reviewed),
+  return {
+    tracks: rows.length,
     tempo: {
       tracksRight: withTempo.filter((r) => Math.abs(r.tempo.live - r.tempo.label) <= BPM_TOL).length, of: withTempo.length,
+      tracksRightOctave: withTempo.filter((r) => r.tempo.rightOctave).length,
       octaveErrors: withTempo.filter((r) => r.tempo.octave).length,
-      meanOnTarget: withTempo.length ? sum((r) => r.tempo?.onTarget ?? 0) / withTempo.length : null,
+      meanOnTarget: share((t) => t.onTarget), meanOnTargetOctave: share((t) => t.onTargetOctave),
     },
     drops: { wanted, hit, extra, recall: wanted ? hit / wanted : null, precision: hit + extra ? hit / (hit + extra) : null, medianLatency: median(rows.flatMap((r) => r.drops.latency)) },
     sections, sectionAccuracy: total ? right / total : null,
   }
-  console.log(`${summary.tracks} tracks${summary.provisional ? ' (PROVISIONAL: includes unreviewed labels)' : ''}`)
-  console.log(`Tempo     right on ${summary.tempo.tracksRight}/${summary.tempo.of} tracks, ${summary.tempo.octaveErrors} half/double/triplet errors, on target ${pct(summary.tempo.meanOnTarget)} of the time`)
-  console.log(`Drops     ${hit}/${wanted} found (recall ${pct(summary.drops.recall)}), ${extra} false, precision ${pct(summary.drops.precision)}, median latency ${summary.drops.medianLatency?.toFixed(2) ?? 'n/a'} s`)
+}
+
+const pct = (v) => (v == null ? '  n/a' : `${(v * 100).toFixed(0).padStart(4)}%`)
+const tempoLine = (t) => `right on ${t.tracksRight}/${t.of} tracks (${t.tracksRightOctave}/${t.of} allowing half/double), ${t.octaveErrors} half/double/triplet errors, on target ${pct(t.meanOnTarget)} of the time (${pct(t.meanOnTargetOctave)} allowing half/double)`
+const dropsLine = (d) => `${d.hit}/${d.wanted} found (recall ${pct(d.recall)}), ${d.extra} false, precision ${pct(d.precision)}, median latency ${d.medianLatency?.toFixed(2) ?? 'n/a'} s`
+
+export function main(argv = process.argv.slice(2)) {
+  const all = argv.includes('--all'), tune = argv.includes('--tune'), holdoutOnly = argv.includes('--holdout')
+  const holdout = (process.env.DP_EVAL_HOLDOUT ?? '03,09,14,16').split(',').map((s) => s.trim()).filter(Boolean)
+  const labels = JSON.parse(fs.readFileSync(path.join(DIR, 'labels.json'), 'utf8')).tracks
+  const ids = Object.keys(labels).filter((id) => all || labels[id].reviewed)
+    .filter((id) => (holdoutOnly ? holdout.includes(id) : !tune || !holdout.includes(id))).sort()
+  if (!ids.length) { console.log('No reviewed tracks yet. Review some on the label page, or pass --all for provisional numbers.'); return }
+  const rows = ids.map((id) => ({ id, genre: labels[id].genre ?? 'unlabelled', ...scoreTrack(labels[id], JSON.parse(fs.readFileSync(path.join(DIR, 'analysis', `${id}.json`), 'utf8'))) }))
+  const summary = { ...summarize(rows), set: holdoutOnly ? 'holdout' : tune ? 'tune' : 'all', provisional: all && ids.some((id) => !labels[id].reviewed) }
+  const { sections } = summary
+  console.log(`${summary.tracks} tracks${summary.set === 'all' ? '' : ` (${summary.set})`}${summary.provisional ? ' (PROVISIONAL: includes unreviewed labels)' : ''}`)
+  console.log(`Tempo     ${tempoLine(summary.tempo)}`)
+  console.log(`Drops     ${dropsLine(summary.drops)}`)
   console.log(`Sections  ${pct(summary.sectionAccuracy)} of the time correct`)
   for (const s of SECTIONS) console.log(`  ${s.padEnd(10)} ${String(sections[s].seconds).padStart(5)} s  recall ${pct(sections[s].recall)}  precision ${pct(sections[s].precision)}`)
-  for (const r of rows) console.log(`  ${r.id}  tempo ${r.tempo ? `${r.tempo.live} vs ${r.tempo.label}` : 'n/a'}  drops ${r.drops.hit}/${r.drops.wanted} +${r.drops.extra} false`)
   fs.mkdirSync(path.join(DIR, 'results'), { recursive: true })
-  fs.writeFileSync(path.join(DIR, 'results', 'latest.json'), JSON.stringify({ summary, rows }, null, 1))
+  // The hold-out stays a single figure: no per-genre or per-track rows, on screen or on disk.
+  if (holdoutOnly) { fs.writeFileSync(path.join(DIR, 'results', 'holdout.json'), JSON.stringify({ summary }, null, 1)); return }
+  const genres = {}
+  for (const g of [...new Set(rows.map((r) => r.genre))].sort()) {
+    const s = genres[g] = summarize(rows.filter((r) => r.genre === g))
+    console.log(`${g} (${s.tracks})`)
+    console.log(`  tempo     ${tempoLine(s.tempo)}`)
+    console.log(`  drops     ${dropsLine(s.drops)}`)
+    console.log(`  sections  ${pct(s.sectionAccuracy)} correct; recall ${SECTIONS.map((x) => `${x} ${pct(s.sections[x].recall).trim()}`).join(', ')}`)
+  }
+  for (const r of rows) console.log(`  ${r.id}  tempo ${r.tempo ? `${r.tempo.live} vs ${r.tempo.label}` : 'n/a'}  drops ${r.drops.hit}/${r.drops.wanted} +${r.drops.extra} false`)
+  fs.writeFileSync(path.join(DIR, 'results', 'latest.json'), JSON.stringify({ summary, genres, rows }, null, 1))
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) main()
