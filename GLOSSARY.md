@@ -26,6 +26,8 @@ _Avoid_: break (ambiguous with breakbeat), bridge.
 
 **Genre**: the style of the music, from the app's fixed list. All genres matter equally (open format); none is second class.
 
+**Song**: one track in the mix, from where it starts to where the next one takes over. A new song is told by a tempo that jumps and stays, a long silence, or a change of genre.
+
 ## Lighting
 
 **Look**: what the rig is doing right now. A combination of one choice from each layer, not a single stored cue.
@@ -35,6 +37,14 @@ _Avoid_: break (ambiguous with breakbeat), bridge.
 **Beam**: the layer covering gobo, zoom, focus, iris, shutter/strobe and texture (prism, frost, animation wheel).
 
 **Pool**: the set of choices available for one layer.
+
+**Form**: the position and movement family of a look: where the fixtures point and how they move.
+
+**Song identity**: the colour palette and form a song keeps from start to end. No two songs in a row share either.
+
+**Section table**: per genre, what each section does inside the song identity: which layers run and how hard. Data, not code.
+
+**MAtricks variant**: one way of spreading the running movement and dimmer effects over the fixtures (wings, blocks, groups, phase spread, direction, shuffle). The variation inside a song: it changes on a new section or phrase, never to the one before, and never changes colour or form.
 
 **Hit**: the short full-intensity flash fired on a drop.
 

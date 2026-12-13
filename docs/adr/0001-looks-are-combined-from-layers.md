@@ -21,3 +21,13 @@ Keep whole-look cues and grow the list to a few hundred. It is simpler on the co
 - A layer is only applied to groups that have the attribute.
 - Shows built with the old 24-cue model are not compatible; the build must remove or replace them.
 - Random choices are seeded so a test can reproduce a night.
+
+## Amendment: a song keeps its identity
+
+Owner direction on issue 111 changed how the layers are chosen. The pools and the five layers stand; the choice does not happen per phrase:
+
+- Colour palette and form (position and movement family) are chosen once per song and held. Variety comes between songs, and the next song never repeats either.
+- Sections change intensity inside that identity, from a per-genre section table: which layers run, at what rate and level, and how many bars of strobe.
+- The variation inside a song is the MAtricks variant of the running effects. On the console each effect is stored once per variant, with the variant's MAtricks pool object applied, so a switch is one cue change. Referencing the MAtricks live from a cue recipe was considered and set aside: a change there has to be re-cooked into the cue, which is an edit to the show rather than playback.
+- Positions stay the operator's presets; the position layer is absent when there are none.
+- The 24-cue layout stays available behind one setting as a fallback.
