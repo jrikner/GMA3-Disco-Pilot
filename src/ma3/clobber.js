@@ -177,6 +177,9 @@ export async function sendChecked(commands, { readConsole, allowedRemoval, ...io
   return runBuild(commands, io)
 }
 
+// The build asks the console again after this many commands: about 3 s of sending.
+export const PREVIEW_RECHECK_EVERY = 40
+
 /**
  * Send a build: refuse if the operator is in Preview now (the check may be old),
  * then Preview On, then the rest only once the console says it is in Preview, so
@@ -197,11 +200,19 @@ export async function runBuild(commands, { run, inPreview, sendOff = async () =>
   if (await inPreview() !== true) {
     return rescue(1, 'The console did not confirm Preview, so nothing was stored. Check the console and send again.')
   }
-  const rest = await run(commands.slice(1), 1)
-  if (!rest.success) return rescue(1 + rest.sent, rest.error)
+  // If the operator leaves Preview mid-build, the rest would reach the live programmer: stop.
+  let sent = 1
+  while (sent < commands.length) {
+    if (sent > 1 && await inPreview() !== true) {
+      return rescue(sent, `The console left Preview during the build, so it stopped after ${sent} of ${commands.length} commands and sent Preview Off. Check the console before sending again.`)
+    }
+    const part = await run(commands.slice(sent, sent + PREVIEW_RECHECK_EVERY), sent)
+    sent += part.sent
+    if (!part.success) return rescue(sent, part.error)
+  }
   // A lost Preview Off would leave the console in Preview while the app says it is done.
   if (await inPreview() !== false) {
     return rescue(commands.length, `All ${commands.length} commands were sent, but the console did not confirm it left Preview. Preview Off was sent again: look at the console and make sure Preview is off.`)
   }
-  return { ...rest, sent: 1 + rest.sent }
+  return { success: true, sent }
 }

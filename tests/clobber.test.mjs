@@ -11,7 +11,7 @@ import path from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { buildShowPlan, parseScriptText, removalCommands, scriptToText, SEQUENCE_SLOTS } from '../src/ma3/showPlan.js'
 import {
-  buildGate, checkTargets, connectionKey, isOwnName, runBuild, scriptProblems, scriptTargets, sendChecked, targetsKey,
+  PREVIEW_RECHECK_EVERY, buildGate, checkTargets, connectionKey, isOwnName, runBuild, scriptProblems, scriptTargets, sendChecked, targetsKey,
 } from '../src/ma3/clobber.js'
 import { generateLuaPlugin } from '../src/ma3/luaExport.js'
 
@@ -121,13 +121,14 @@ test('the build stops after Preview On unless the console confirms Preview', asy
   const send = async (answers, list = commands) => {
     const sent = []
     const run = async (part) => { sent.push(...part); return { success: true, sent: part.length } }
-    const result = await runBuild(list, { run, inPreview: async () => answers.shift() })
+    const result = await runBuild(list, { run, inPreview: async () => (answers.length ? answers.shift() : false) })
     assert.equal(result.sent, sent.length)
     return { sent, result }
   }
-  // Before Preview On: not in Preview. After it: in Preview. After the last command: out of Preview.
+  // Before Preview On: not in Preview. After it and during the build: in Preview. After the last command: out of Preview.
+  const during = Array(Math.ceil((commands.length - 1) / PREVIEW_RECHECK_EVERY) - 1).fill(true)
   for (const [after, expected] of [[false, 1], [null, 1], [true, commands.length]]) {
-    const { sent, result } = await send([false, after, false])
+    const { sent, result } = await send([false, after, ...during, false])
     assert.equal(sent.length, expected, String(after))
     assert.equal(result.success, after === true)
     assert.equal(sent[0], 'Preview On')
@@ -237,6 +238,21 @@ test('a build that ends with the console still in Preview sends Preview Off agai
   result = await runBuild(commands, clean)
   assert.equal(result.success, true)
   assert.equal(clean.offs, 0)
+})
+
+test('a build stops when the console leaves Preview part way through', async () => {
+  const commands = commandsOf({ fixtureGroups: [movers, pars] })
+  assert.ok(commands.length > PREVIEW_RECHECK_EVERY * 2, 'the build is long enough to be asked about more than once')
+  const left = fakeConsole({ leaveAt: 10 })
+  const result = await runBuild(commands, left)
+  assert.equal(result.success, false)
+  assert.match(result.error, /left Preview during the build/)
+  assert.equal(left.sent.length, 1 + PREVIEW_RECHECK_EVERY, 'stops at the next question, not at the end')
+  assert.equal(left.offs, 1)
+  // A clean build is asked before Preview On, after it, every PREVIEW_RECHECK_EVERY commands and at the end.
+  const clean = fakeConsole()
+  assert.equal((await runBuild(commands, clean)).success, true)
+  assert.equal(clean.asked, 3 + Math.ceil((commands.length - 1) / PREVIEW_RECHECK_EVERY) - 1)
 })
 
 test('a check belongs to the connection it was made on', () => {
