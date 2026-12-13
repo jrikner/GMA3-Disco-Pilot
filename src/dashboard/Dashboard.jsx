@@ -11,6 +11,7 @@
 import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import useStore from '../store/appState.js'
 import { setContextWeights } from '../audio/genreDetector.js'
+import { silentDefaultAlternative } from '../audio/capture.js'
 import { getProfile, TONIGHT_CONTEXTS } from '../profiles/genreProfiles.js'
 import { buildShowPlan } from '../ma3/showPlan.js'
 import { engine, onShowEvent } from '../engine/show.js'
@@ -56,6 +57,8 @@ export default function Dashboard() {
   const {
     isStarting, audioDevices, autoGainStatus, startAudio, stopAudio, setGain, autoGainTargetRef, audioDeviceId,
   } = useAudioPipeline()
+  // A silent system default (often a virtual device): offer a real input, never over a chosen one.
+  const fallbackInput = silentDefaultAlternative(audioDevices, audioDeviceId)
 
   useConsoleLog()
   const [tapTimes, setTapTimes] = useState([])
@@ -350,6 +353,18 @@ export default function Dashboard() {
             No signal from {audioDeviceId
               ? (audioDevices.find((d) => d.deviceId === audioDeviceId)?.label || 'the chosen input')
               : 'the system default input'}. Pick the input that carries the music in the Audio input picker below.
+            {fallbackInput && (
+              <button
+                className={styles.btnSmall} style={{ marginLeft: 8 }}
+                onClick={async () => {
+                  setAudioDeviceId(fallbackInput.deviceId) // remembered, like a pick in the picker
+                  await stopAudio()
+                  await startAudio(fallbackInput.deviceId, { userInitiated: true })
+                }}
+              >
+                Use {fallbackInput.label || 'the built-in microphone'}
+              </button>
+            )}
           </div>
         )}
 

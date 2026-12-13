@@ -23,6 +23,25 @@ export async function listAudioDevices() {
   return devices.filter(d => d.kind === 'audioinput')
 }
 
+// ponytail: virtual inputs are told by name only; add a name here when one slips through.
+const VIRTUAL_INPUT = /virtual|blackhole|soundflower|loopback|aggregate|zoomaudio|teams|vb-?cable|cable output|\bndi\b|\bobs\b|krisp/i
+
+/**
+ * When the system default input is silent: the input to offer instead (the
+ * built-in microphone, else another physical input), or null. Never anything
+ * when the operator chose an input (`chosenId`).
+ */
+export function silentDefaultAlternative(devices = [], chosenId = null) {
+  if (chosenId) return null
+  const inputs = devices.filter((d) => d.kind === 'audioinput')
+  const alias = (d) => d.deviceId === 'default' || d.deviceId === 'communications'
+  // Chromium lists the default twice: as "default" ("Default - <name>") and under its own id.
+  const defaultEntry = inputs.find((d) => d.deviceId === 'default') || inputs[0]
+  const defaultLabel = String(defaultEntry?.label || '').replace(/^Default - /, '')
+  const others = inputs.filter((d) => !alias(d) && d.label !== defaultLabel && !VIRTUAL_INPUT.test(d.label || ''))
+  return others.find((d) => /built-?in|internal|macbook/i.test(d.label || '')) || others[0] || null
+}
+
 export async function startCapture(deviceId = null) {
   if (audioContext && sourceNode && currentDeviceId !== deviceId) {
     await stopCapture()
