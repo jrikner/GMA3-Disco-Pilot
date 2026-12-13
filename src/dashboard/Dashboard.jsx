@@ -19,6 +19,7 @@ import useAudioPipeline, { MIN_INPUT_GAIN, MAX_INPUT_GAIN } from './useAudioPipe
 import ConsolePanel from './ConsolePanel.jsx'
 import useLiveLayout from './useLiveLayout.js'
 import { pingConsole } from '../ma3/importShow.js'
+import { createConsoleWatch, PING_TIMEOUT_MS } from '../osc/heartbeat.js'
 import styles from './Dashboard.module.css'
 
 const EFFECTS = [
@@ -95,8 +96,27 @@ export default function Dashboard() {
       if (!cancelled) engine.start()
     }
     boot()
+    // Keep asking the console to answer; when it comes back, put the show back on it.
+    const watch = createConsoleWatch({
+      ping: async () => {
+        const { osc: link } = useStore.getState()
+        if (!link.host) return false
+        if (!oscClient.isReady()) {
+          const result = await oscClient.connect({ host: link.host, port: link.port, prefix: link.prefix })
+          if (!result?.success) return false
+        }
+        return (await pingConsole({ timeoutMs: PING_TIMEOUT_MS, action: 'ping' })).success
+      },
+      onLost: () => updateOsc({ reachable: false, lastError: 'Console lost: grandMA3 stopped answering' }),
+      onFound: () => {
+        updateOsc({ ready: true, reachable: true, lastError: null })
+        engine.resync()
+      },
+    })
+    watch.start()
     return () => {
       cancelled = true
+      watch.stop()
       engine.stop()
     }
     // Boot once per dashboard visit.
@@ -240,7 +260,9 @@ export default function Dashboard() {
             ? `Sending to ${osc.host}:${osc.port} · ${consoleStatus.sentCount} sent`
             : 'Console not connected'}
           {consoleStatus.ready && osc.reachable === false && (
-            <span style={{ color: 'var(--orange)', marginLeft: 6 }}>grandMA3 not answering</span>
+            <span style={{ color: 'var(--orange)', marginLeft: 6 }} role="status">
+              {/lost/i.test(osc.lastError || '') ? 'Console lost, reconnecting…' : 'grandMA3 not answering'}
+            </span>
           )}
         </button>
 

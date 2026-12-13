@@ -86,12 +86,12 @@ async function ask({ address, timeoutMs, replyHost, send, onMessage, onTimeout }
 }
 
 /** Does grandMA3 itself answer? Resolves `{ success, version }` within `timeoutMs`. */
-export function pingConsole({ timeoutMs = 2000, replyHost } = {}) {
+export function pingConsole({ timeoutMs = 2000, replyHost, action = 'test' } = {}) {
   return ask({
     address: PING_ADDRESS,
     timeoutMs,
     replyHost,
-    send: (host, token) => oscClient.sendCmd(buildPingCommand({ host, token }), { action: 'test' }),
+    send: (host, token) => oscClient.sendCmd(buildPingCommand({ host, token }), { action }),
     onMessage: (args) => ({ success: true, version: String(args[1] ?? '') }),
     onTimeout: () => 'grandMA3 did not answer.',
   })
