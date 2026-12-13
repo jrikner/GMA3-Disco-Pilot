@@ -556,6 +556,21 @@ test('layered: the speed masters follow the section rate', () => {
   assert.ok(r.take().includes('Master 3.2 At BPM 30'), 'back to the verse rate')
 })
 
+test('layered: drops count per song; the verse steps up after one, a new song starts slow again', () => {
+  const r = layeredRig(3, { createSections: scriptedSections([{ until: Infinity, section: 'verse' }]) })
+  r.engine.start()
+  r.engine.lockGenre('edm')
+  r.engine.setManualBpm(120)
+  const verse = () => { r.advance(100); r.engine.onFrame(frame({ bpm: 120 })); return r.take() }
+  verse()
+  assert.equal(r.engine.getState().layers.movement.rate, 0.5, 'first verse: half rate')
+  r.engine.triggerDrop()
+  r.advance(16 * 500 + 100)
+  assert.ok(verse().includes('Master 3.2 At BPM 30'), 'the verse after a drop')
+  r.engine.nextLook()
+  assert.ok([...r.take(), ...verse()].includes('Master 3.2 At BPM 15'), 'a new song has had no drop')
+})
+
 test('layered: an EDM drop strobes for exactly 4 bars, then keeps moving without strobe', () => {
   const { sent, frames, at } = playLayered('edm')
   const on = sent.filter((s) => s.action === 'on:strobe')
@@ -576,9 +591,14 @@ test('layered: a pop or hip-hop drop does not strobe; the genre row decides', ()
     assert.ok(frames.some((f) => f.section === 'drop'), `${genre} has a drop`)
     assert.ok(!sent.some((s) => s.action === 'on:strobe'), `${genre} strobed`)
   }
-  // pop has no movement in its verse, edm does
-  const pop = playLayered('pop').frames.filter((f) => f.section === 'verse' && f.t > 10)
-  const edm = playLayered('edm').frames.filter((f) => f.section === 'verse' && f.t > 10)
+  // before its first drop pop's verse stands still, edm's moves slowly
+  const firstVerse = (frames) => {
+    const drop = frames.find((f) => f.section === 'drop').t
+    return frames.filter((f) => f.section === 'verse' && f.t > 10 && f.t < drop)
+  }
+  const pop = firstVerse(playLayered('pop').frames)
+  const edm = firstVerse(playLayered('edm').frames)
+  assert.ok(pop.length && edm.length)
   assert.ok(pop.every((f) => !f.active.movement) && edm.every((f) => f.active.movement))
 })
 
@@ -713,7 +733,8 @@ test('layered: a build ramps the speed masters in whole doublings up to the drop
     }
     const move = masters['Master 3.2'], beat = masters['Master 3.1']
     const base = bpm / 4 // edm movement runs at a quarter of the beat
-    assert.deepEqual([...new Set(move)], [base * 2, base * 4], `movement at ${bpm}: ${move}`) // from base, sent before the build
+    // the verse before the first drop ran at half the base: the build starts at the base and doubles twice
+    assert.deepEqual([...new Set(move)], [base, base * 2, base * 4], `movement at ${bpm}: ${move}`)
     assert.ok(r.sent.length === 0 && move.at(-1) === base * 4)
     for (let i = 1; i < move.length; i++) assert.ok(move[i] >= move[i - 1])
     for (let i = 1; i < beat.length; i++) assert.ok(beat[i] >= beat[i - 1], `beat at ${bpm}: ${beat}`)

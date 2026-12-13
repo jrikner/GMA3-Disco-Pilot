@@ -49,6 +49,7 @@ test('identity follows genre: a genre gets its own palettes', () => {
 test('section table: every genre has the four sections', () => {
   for (const genre of GENRES) {
     for (const section of ['verse', 'build', 'drop', 'breakdown']) assert.ok(SECTION_TABLE[genre][section], `${genre} ${section}`)
+    assert.ok(Array.isArray(SECTION_TABLE[genre].verse), `${genre} verse steps up with the drops`)
   }
 })
 
@@ -90,6 +91,26 @@ test('drop: EDM strobes for the first 4 bars and keeps moving; pop never strobes
   const states = ['verse', 'build', 'drop', 'breakdown', null].map((sec) => sectionState(identity, 'edm', sec, 0.5, 0))
   assert.ok(states.every((s) => s.colour === identity.colour && s.position === identity.position))
   assert.ok(states.every((s) => !s.movement || s.movement.form === identity.movement))
+})
+
+test('verses step up through the song: still before the first drop, never as hard as a drop', () => {
+  const identity = chooseSongIdentity('edm', 0.9, null, seeded(1))
+  const rate = (s) => s.movement?.rate ?? 0
+  const level = (s) => s.dimmer?.intensity ?? 0
+  for (const genre of GENRES) {
+    const first = sectionState(identity, genre, 'verse', 0, 0, 0)
+    const later = sectionState(identity, genre, 'verse', 0, 0, 1)
+    const drop = sectionState(identity, genre, 'drop', 0, 8, 1)
+    assert.ok(rate(first) <= rate(later), `${genre}: no faster movement before the first drop`)
+    assert.ok(level(first) <= level(later) && rate(first) + level(first) < rate(later) + level(later), `${genre}: the later verse is busier`)
+    assert.ok(level(first) <= 40 && !first.strobe, `${genre}: the first verse is nearly still`)
+    for (const verse of [first, later]) {
+      assert.ok(rate(drop) >= rate(verse) && level(drop) >= level(verse), `${genre}: the drop is at least the verse`)
+      assert.ok(rate(drop) + level(drop) > rate(verse) + level(verse), `${genre}: the drop is above the verse`)
+    }
+    assert.deepEqual(sectionState(identity, genre, 'verse', 0, 0, 5), later, `${genre}: every verse after the first drop`)
+  }
+  assert.deepEqual(sectionState(identity, 'edm', 'verse'), sectionState(identity, 'edm', 'verse', 0, 0, 1), 'left out: the verse after a drop')
 })
 
 test('MAtricks: never the same variant twice in a row', () => {

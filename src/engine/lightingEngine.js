@@ -138,6 +138,7 @@ export function createLightingEngine({
     songCorrected: false,
     previousIdentity: null,
     shownMatricks: {}, // effect layer → the variant it last ran with
+    drops: 0, // drops in this song so far: verses step up after the first
   }
   let hitTimer = null
   let bpmWindow = [] // [{ t, bpm }] of recent non-silent frames
@@ -285,6 +286,7 @@ export function createLightingEngine({
     const energy = getProfile(genre).movementSpeed ?? 0.5
     state.identity = chooseSongIdentity(genre, energy, previous, random, { positions: plan?.positions ?? 0, size: getProfile(genre).effectSize ?? 1 })
     state.matricks = nextMatricks(state.matricks, random, Object.values(state.shownMatricks))
+    state.drops = 0
     onEvent({ type: 'song', reason, identity: state.identity })
   }
 
@@ -310,9 +312,10 @@ export function createLightingEngine({
         state.lastLookAt = now()
       }
       state.layerSection = section
+      if (section === 'drop') state.drops += 1
     }
     const genre = state.genre || fallbackGenre
-    const s = sectionState(state.identity, genre, section, state.buildPeak, (now() - since) / (4 * beatMs()))
+    const s = sectionState(state.identity, genre, section, state.buildPeak, (now() - since) / (4 * beatMs()), state.drops)
     state.layers = s
 
     const layer = (key, on, action, command, values = {}) => {
