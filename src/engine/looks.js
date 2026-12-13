@@ -19,11 +19,20 @@ const PEAK_AT = 0.9 // buildProgress from which a ramped rate is at its peak
 const INTENSITY_STEP = 10 // a rising intensity moves in steps this big, so a build sends a handful of levels, not one a frame
 
 /**
- * Colour: per-group colours, group i gets colours[i % n].
- * `colors` is a list of { h, s, l }; or `from: { genre, rotate }` takes the
- * genre's palette (session colour wishes applied) rotated by `rotate`.
+ * Colour: per-group colours. `colors` is a list of { h, s, l }; or
+ * `from: { genre, rotate }` takes the genre's palette (session colour wishes
+ * applied) rotated by `rotate`. `layout` spreads them over the colour groups:
+ * 'alternate' (default, group i gets colours[i % n]), 'blocks' (neighbouring
+ * groups share a colour), 'centre' (colours[0] in the middle, the next ones
+ * outward). One colour is all groups the same.
  * The first 24 are the old 24 look cues (genre × 3 variants).
  */
+// Corporate's palette is two near-whites, so its rotations were one look (all white in presets mode).
+const CORPORATE_FIX = {
+  'corporate-2': { id: 'corporate-2', label: 'corporate 2', genres: ['corporate'], energy: ['calm', 'medium', 'wild'], colors: [{ h: 230, s: 100, l: 50 }, { h: 210, s: 15, l: 75 }], layout: 'centre' },
+  'corporate-3': { id: 'corporate-3', label: 'corporate 3', genres: ['corporate'], energy: ['calm', 'medium', 'wild'], colors: [{ h: 40, s: 20, l: 80 }, { h: 30, s: 100, l: 50 }], layout: 'centre' },
+}
+
 export const COLOUR_POOL = [
   ...GENRES.flatMap((genre) => [0, 1, 2].map((rotate) => ({
     id: `${genre}-${rotate + 1}`,
@@ -31,10 +40,37 @@ export const COLOUR_POOL = [
     genres: [genre],
     energy: ['calm', 'medium', 'wild'],
     from: { genre, rotate },
-  }))),
+    // a two-colour palette rotated twice is the first entry again: the third one is laid out in blocks
+    ...(rotate === 2 ? { layout: 'blocks' } : {}),
+  }))).map((entry) => CORPORATE_FIX[entry.id] ?? entry),
   { id: 'warm-split', label: 'Warm split', genres: ['hiphop', 'latin', 'rock', 'eighties', 'pop'], energy: ['medium', 'wild'], colors: [{ h: 0, s: 100, l: 50 }, { h: 30, s: 100, l: 50 }] },
   { id: 'cold-split', label: 'Cold split', genres: ['techno', 'edm', 'pop', 'corporate'], energy: ['calm', 'medium', 'wild'], colors: [{ h: 230, s: 100, l: 50 }, { h: 185, s: 100, l: 50 }] },
   { id: 'magenta-cyan', label: 'Magenta and cyan', genres: ['edm', 'pop', 'eighties', 'techno'], energy: ['medium', 'wild'], colors: [{ h: 315, s: 100, l: 55 }, { h: 185, s: 100, l: 50 }] },
+  { id: 'deep-blue', label: 'Deep blue', genres: ['techno', 'rock', 'corporate', 'hiphop'], energy: ['calm', 'medium'], colors: [{ h: 230, s: 100, l: 50 }] },
+  { id: 'blue-white-centre', label: 'Blue, white centre', genres: ['techno', 'edm'], energy: ['medium', 'wild'], colors: [{ h: 0, s: 0, l: 100 }, { h: 230, s: 100, l: 50 }], layout: 'centre' },
+  { id: 'red-white', label: 'Red and white', genres: ['techno', 'rock'], energy: ['wild'], colors: [{ h: 0, s: 100, l: 50 }, { h: 0, s: 0, l: 100 }], layout: 'blocks' },
+  { id: 'uv', label: 'UV purple', genres: ['techno', 'edm', 'hiphop', 'eighties'], energy: ['calm', 'medium', 'wild'], colors: [{ h: 275, s: 100, l: 50 }] },
+  { id: 'triad-cmy', label: 'Triad magenta, yellow, cyan', genres: ['edm', 'pop', 'eighties'], energy: ['medium', 'wild'], colors: [{ h: 315, s: 100, l: 55 }, { h: 55, s: 100, l: 50 }, { h: 185, s: 100, l: 50 }] },
+  { id: 'acid', label: 'Acid green and magenta', genres: ['edm', 'techno'], energy: ['medium', 'wild'], colors: [{ h: 120, s: 100, l: 45 }, { h: 315, s: 100, l: 55 }] },
+  { id: 'sunset', label: 'Sunset run', genres: ['edm', 'pop', 'latin', 'hiphop'], energy: ['calm', 'medium', 'wild'], colors: [{ h: 30, s: 100, l: 50 }, { h: 315, s: 100, l: 55 }, { h: 275, s: 100, l: 50 }], layout: 'blocks' },
+  { id: 'gold-purple', label: 'Gold and purple', genres: ['hiphop', 'rock'], energy: ['calm', 'medium'], colors: [{ h: 275, s: 100, l: 50 }, { h: 30, s: 100, l: 50 }], layout: 'centre' },
+  { id: 'red-purple', label: 'Red into purple', genres: ['hiphop', 'rock', 'eighties'], energy: ['calm', 'medium', 'wild'], colors: [{ h: 0, s: 100, l: 50 }, { h: 275, s: 100, l: 50 }], layout: 'centre' },
+  { id: 'amber', label: 'Amber', genres: ['hiphop', 'latin', 'corporate', 'rock'], energy: ['calm', 'medium'], colors: [{ h: 30, s: 100, l: 50 }] },
+  { id: 'candy', label: 'Candy pink, cyan, white', genres: ['pop', 'eighties'], energy: ['calm', 'medium', 'wild'], colors: [{ h: 315, s: 100, l: 55 }, { h: 185, s: 100, l: 50 }, { h: 0, s: 0, l: 100 }] },
+  { id: 'rainbow', label: 'Rainbow run', genres: ['pop', 'latin'], energy: ['wild'], colors: [{ h: 0, s: 100, l: 50 }, { h: 55, s: 100, l: 50 }, { h: 120, s: 100, l: 45 }, { h: 185, s: 100, l: 50 }, { h: 230, s: 100, l: 50 }, { h: 315, s: 100, l: 55 }] },
+  { id: 'mint-pink', label: 'Mint and pink', genres: ['pop', 'latin'], energy: ['calm', 'medium'], colors: [{ h: 120, s: 100, l: 45 }, { h: 315, s: 100, l: 55 }], layout: 'centre' },
+  { id: 'miami', label: 'Miami magenta, cyan centre', genres: ['eighties', 'pop'], energy: ['calm', 'medium', 'wild'], colors: [{ h: 185, s: 100, l: 50 }, { h: 315, s: 100, l: 55 }], layout: 'centre' },
+  { id: 'synthwave', label: 'Synthwave purple, magenta, orange', genres: ['eighties', 'edm'], energy: ['calm', 'medium', 'wild'], colors: [{ h: 275, s: 100, l: 50 }, { h: 315, s: 100, l: 55 }, { h: 30, s: 100, l: 50 }] },
+  { id: 'neon-grid', label: 'Neon grid blue and magenta', genres: ['eighties', 'edm', 'techno'], energy: ['medium', 'wild'], colors: [{ h: 230, s: 100, l: 50 }, { h: 315, s: 100, l: 55 }], layout: 'blocks' },
+  { id: 'tropical', label: 'Tropical green, yellow, orange', genres: ['latin'], energy: ['calm', 'medium', 'wild'], colors: [{ h: 120, s: 100, l: 45 }, { h: 55, s: 100, l: 50 }, { h: 30, s: 100, l: 50 }], layout: 'blocks' },
+  { id: 'fiesta', label: 'Fiesta red and yellow', genres: ['latin', 'pop', 'rock'], energy: ['medium', 'wild'], colors: [{ h: 0, s: 100, l: 50 }, { h: 55, s: 100, l: 50 }] },
+  { id: 'caribbean', label: 'Caribbean cyan and orange', genres: ['latin', 'pop', 'corporate'], energy: ['calm', 'medium'], colors: [{ h: 185, s: 100, l: 50 }, { h: 30, s: 100, l: 50 }] },
+  { id: 'red-white-centre', label: 'Red, white centre', genres: ['rock'], energy: ['medium', 'wild'], colors: [{ h: 0, s: 0, l: 100 }, { h: 0, s: 100, l: 50 }], layout: 'centre' },
+  { id: 'blue-amber', label: 'Blue and amber', genres: ['rock', 'corporate', 'hiphop'], energy: ['calm', 'medium', 'wild'], colors: [{ h: 230, s: 100, l: 50 }, { h: 30, s: 100, l: 50 }] },
+  { id: 'lava', label: 'Lava red and orange', genres: ['rock', 'hiphop'], energy: ['medium', 'wild'], colors: [{ h: 0, s: 100, l: 50 }, { h: 30, s: 100, l: 50 }], layout: 'blocks' },
+  { id: 'brand-blue', label: 'Blue and white', genres: ['corporate', 'techno'], energy: ['calm', 'medium', 'wild'], colors: [{ h: 230, s: 100, l: 50 }, { h: 0, s: 0, l: 100 }] },
+  { id: 'teal-white', label: 'Teal and white', genres: ['corporate', 'techno'], energy: ['calm', 'medium', 'wild'], colors: [{ h: 185, s: 100, l: 50 }, { h: 0, s: 0, l: 100 }] },
+  { id: 'purple-white', label: 'Purple, white centre', genres: ['corporate', 'eighties'], energy: ['calm', 'medium'], colors: [{ h: 0, s: 0, l: 100 }, { h: 275, s: 100, l: 50 }], layout: 'centre' },
 ]
 
 /**

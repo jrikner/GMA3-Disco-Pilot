@@ -201,6 +201,13 @@ export function colourEntryColors(entry, session = {}) {
   return palette.map((_, i) => palette[(i + entry.from.rotate) % palette.length])
 }
 
+/** Which of n colours group i of `count` takes: alternate, in blocks, or from the centre outward. */
+export function colourIndex(layout, i, count, n, offset = 0) {
+  if (layout === 'blocks') return Math.floor((i * n) / count) % n
+  if (layout === 'centre') return Math.floor(Math.abs(i - (count - 1) / 2)) % n
+  return (i + offset) % n
+}
+
 /**
  * Phaser lines for a pool entry: values per step, phase (the variant's spread
  * plus the entry's own offset), measure, the speed master, back to step 1.
@@ -365,11 +372,11 @@ export function buildShowPlan(session = {}) {
     warnings.push('Colour mode is "my colour presets" but no preset numbers are filled in.')
   }
 
-  /** Colour commands for every colour group, group i taking colours[i % n]. */
-  const colourParts = (colours, offset = 0) => {
+  /** Colour commands for every colour group, spread by `layout` (colourIndex). */
+  const colourParts = (colours, offset = 0, layout = 'alternate') => {
     const parts = []
     colorGroups.forEach((group, groupIndex) => {
-      const result = colorCommands(group, colours[(groupIndex + offset) % colours.length], config)
+      const result = colorCommands(group, colours[colourIndex(layout, groupIndex, colorGroups.length, colours.length, offset)], config)
       if (!result) return
       cmd(groupRef(group.maGroupName))
       result.commands.forEach(cmd)
@@ -414,7 +421,7 @@ export function buildShowPlan(session = {}) {
       comment(`${sequences.colour} DP Colour — one cue per palette`)
       COLOUR_POOL.forEach((entry, i) => {
         fresh()
-        colourParts(colourEntryColors(entry, session))
+        colourParts(colourEntryColors(entry, session), 0, entry.layout)
         store('colour', i + 1)
         labelCue('colour', i + 1, entry.label)
       })

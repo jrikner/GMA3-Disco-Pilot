@@ -5,8 +5,6 @@
  * translates into OSC fader values within the user's calibrated boundaries.
  *
  * Parameters:
- *   colorTemp       - 0 = cold white/blue, 1 = warm amber/red
- *   saturation      - 0 = pastel/white, 1 = full saturated
  *   movementSpeed   - 0 = static, 1 = maximum speed phaser
  *   effectSize      - 0 = subtle, 1 = maximum amplitude effect
  *   strobeEnabled   - whether strobe is allowed for this genre
@@ -22,8 +20,6 @@
 export const GENRE_PROFILES = {
   techno: {
     label: 'Techno',
-    colorTemp: 0.1,       // Cold
-    saturation: 0.9,
     movementSpeed: 0.85,
     effectSize: 0.8,
     strobeEnabled: true,
@@ -42,8 +38,6 @@ export const GENRE_PROFILES = {
 
   edm: {
     label: 'EDM / House',
-    colorTemp: 0.2,
-    saturation: 1.0,
     movementSpeed: 0.75,
     effectSize: 0.75,
     strobeEnabled: true,
@@ -62,8 +56,6 @@ export const GENRE_PROFILES = {
 
   hiphop: {
     label: 'Hip-Hop / R&B',
-    colorTemp: 0.75,
-    saturation: 0.7,
     movementSpeed: 0.25,
     effectSize: 0.5,
     strobeEnabled: false,
@@ -82,8 +74,6 @@ export const GENRE_PROFILES = {
 
   pop: {
     label: 'Pop / Dance',
-    colorTemp: 0.5,
-    saturation: 0.85,
     movementSpeed: 0.55,
     effectSize: 0.6,
     strobeEnabled: false,
@@ -103,8 +93,6 @@ export const GENRE_PROFILES = {
 
   eighties: {
     label: '80s / New Wave',
-    colorTemp: 0.4,
-    saturation: 0.95,
     movementSpeed: 0.5,
     effectSize: 0.55,
     strobeEnabled: false,
@@ -123,8 +111,6 @@ export const GENRE_PROFILES = {
 
   latin: {
     label: 'Latin / Afrobeats',
-    colorTemp: 0.65,
-    saturation: 0.85,
     movementSpeed: 0.6,
     effectSize: 0.6,
     strobeEnabled: false,
@@ -143,8 +129,6 @@ export const GENRE_PROFILES = {
 
   rock: {
     label: 'Rock',
-    colorTemp: 0.15,
-    saturation: 0.8,
     movementSpeed: 0.7,
     effectSize: 0.7,
     strobeEnabled: true,
@@ -163,8 +147,6 @@ export const GENRE_PROFILES = {
 
   corporate: {
     label: 'Corporate / Ambient',
-    colorTemp: 0.6,
-    saturation: 0.2,
     movementSpeed: 0.05,
     effectSize: 0.15,
     strobeEnabled: false,
@@ -182,8 +164,6 @@ export const GENRE_PROFILES = {
 
   unknown: {
     label: 'Unknown',
-    colorTemp: 0.5,
-    saturation: 0.5,
     movementSpeed: 0.3,
     effectSize: 0.3,
     strobeEnabled: false,
