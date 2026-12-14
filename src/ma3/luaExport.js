@@ -31,7 +31,7 @@ export function generateLuaPlugin(commands = []) {
     '-- master must be unused with its default name and level, or carry our label.',
     "-- Our label, or our label with the '#2' grandMA3 adds when the name is taken.",
     'local function own(name, label)',
-    "  return label ~= nil and (name == label or (string.sub(name, 1, #label + 1) == label .. '#' and string.match(string.sub(name, #label + 2), '^%d+$') ~= nil))",
+    "  return label ~= nil and string.sub(label, 1, 3) == 'DP ' and (name == label or (string.sub(name, 1, #label + 1) == label .. '#' and string.match(string.sub(name, #label + 2), '^%d+$') ~= nil))",
     'end',
     '',
     "local function inPreview() return Programmer():Parent().Name == 'Preview' end",

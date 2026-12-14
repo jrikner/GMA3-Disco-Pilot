@@ -465,6 +465,9 @@ test('the Lua plugin runs the same check and refuses on a clash', { skip: !hasLu
   const pastEnd = run([], defaults, { plugin: generateLuaPlugin(commandsOf({ ...free, show: { ...free.show, seqStart: 995 } })) })
   assert.match(pastEnd, /MAtricks 1001 is past the end/)
   assert.match(pastEnd, /SENT 0/)
+  // A script edited to label a used sequence with the operator's own name does not claim it.
+  const claimed = generateLuaPlugin([...commandsOf(free).slice(0, -1), 'Label Sequence 906 "Operator FX"', 'Preview Off'])
+  assert.match(run([[906, 'Operator FX']], defaults, { plugin: claimed }), /SENT 0/)
   const inPreview = run([], defaults, { startInPreview: true })
   assert.match(inPreview, /SENT 0/)
   assert.match(inPreview, /Preview/)
