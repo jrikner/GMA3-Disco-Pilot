@@ -9,7 +9,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'
-import { buildShowPlan, CUE_SLOTS, parseScriptText, removalCommands, scriptToText, SEQUENCE_SLOTS } from '../src/ma3/showPlan.js'
+import { buildShowPlan, CUE_SLOTS, parseScriptText, REMOVAL_INTERVAL_MS, removalCommands, scriptToText, SEQUENCE_SLOTS } from '../src/ma3/showPlan.js'
 import { readerSource } from '../src/ma3/reader.js'
 import { buildGate, checkTargets, isOwnName, runBuild, scriptProblems, scriptTargets, targetsKey } from '../src/ma3/clobber.js'
 import { generateLuaPlugin } from '../src/ma3/luaExport.js'
@@ -212,6 +212,17 @@ test('removal deletes only sequences the console names as the app\'s own', () =>
     'Delete Sequence 901 /NoConfirmation', 'Delete Sequence 905 /NoConfirmation',
     'Delete MAtricks 901 /NoConfirmation', 'Delete MAtricks 908 /NoConfirmation',
   ])
+})
+
+test('removal switches every sequence off before the first delete, MAtricks last, a second apart', () => {
+  const plan = buildShowPlan({ fixtureGroups: [movers, pars] })
+  const layered = { ...dump, seq: [{ no: 901, name: 'DP Colour' }, { no: 905, name: 'DP Dimmer FX' }], mat: [{ no: 901, name: 'DP MAtricks Phase spread' }] }
+  assert.deepEqual(removalCommands(plan, layered), [
+    'Off Sequence 901', 'Off Sequence 905',
+    'Delete Sequence 901 /NoConfirmation', 'Delete Sequence 905 /NoConfirmation',
+    'Delete MAtricks 901 /NoConfirmation',
+  ])
+  assert.ok(REMOVAL_INTERVAL_MS >= 1000)
 })
 
 test('the reader reports the MAtricks pool, and leaves it out when it cannot read it', () => {

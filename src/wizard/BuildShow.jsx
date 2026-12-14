@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react'
 import useStore from '../store/appState.js'
 import * as oscClient from '../osc/client.js'
 import {
-  buildShowPlan, NAMED_COLORS, parseScriptText, removalCommands, scriptToText,
+  buildShowPlan, NAMED_COLORS, parseScriptText, REMOVAL_INTERVAL_MS, removalCommands, scriptToText,
 } from '../ma3/showPlan.js'
 import { generateLuaPlugin, generatePluginXml } from '../ma3/luaExport.js'
 import { importShow, pickReplyAddress, pingConsole } from '../ma3/importShow.js'
@@ -56,10 +56,11 @@ export default function BuildShow() {
     setCheckState(lastCheck)
   }
 
-  const push = async (list) => {
+  const push = async (list, { intervalMs } = {}) => {
     stopRef.current = false
     setProgress({ sent: 0, total: list.length, done: false })
     const run = (part, offset) => oscClient.runScript(part, {
+      intervalMs,
       onProgress: (sent) => setProgress({ sent: offset + sent, total: list.length, done: false }),
       shouldStop: () => stopRef.current,
     })
@@ -258,7 +259,7 @@ export default function BuildShow() {
               title={removal.length ? '' : 'Check the console first: only sequences it names as Disco Pilot\'s are removed.'}
               onClick={() => {
                 const objects = removal.filter((c) => c.startsWith('Delete')).map((c) => c.split(' ').slice(1, 3).join(' '))
-                if (window.confirm(`Delete ${objects.join(', ')} on the console? Only objects labelled by Disco Pilot are removed.`)) push(removal)
+                if (window.confirm(`Delete ${objects.join(', ')} on the console? Only objects labelled by Disco Pilot are removed.`)) push(removal, { intervalMs: REMOVAL_INTERVAL_MS })
               }}
             >
               Remove from Console…

@@ -665,8 +665,18 @@ export function removalCommands(plan, dump) {
     if (isOwnName(seqNames.get(start + slot.offset), slot.label)) sequences.add(start + slot.offset)
   }
   const matricks = MATRICKS_POOL.map((v, i) => start + i).filter((no, i) => isOwnName(matNames.get(no), matricksLabel(MATRICKS_POOL[i])))
+  const numbers = [...sequences].sort((a, b) => a - b)
+  // Every sequence off before the first delete, MAtricks last, one command a second (REMOVAL_INTERVAL_MS).
   return [
-    ...[...sequences].sort((a, b) => a - b).flatMap((no) => [`Off Sequence ${no}`, `Delete Sequence ${no} /NoConfirmation`]),
+    ...numbers.map((no) => `Off Sequence ${no}`),
+    ...numbers.map((no) => `Delete Sequence ${no} /NoConfirmation`),
     ...matricks.map((no) => `Delete MAtricks ${no} /NoConfirmation`),
   ]
 }
+
+/**
+ * Pause between removal commands. onPC 2.5.1.1 quit (orderly, no crash report) right after a
+ * removal sent at the build's 80 ms; it quit the same way mid-build with no removal in flight,
+ * so the pace is a precaution, not a proven cause. A delete may take the console a while.
+ */
+export const REMOVAL_INTERVAL_MS = 1000
