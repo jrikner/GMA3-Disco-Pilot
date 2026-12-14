@@ -116,7 +116,7 @@ test('silence through the engine: no section change, no drop, no tempo command o
   assert.deepEqual(tempoSent(sent, silentFrom), [], show(tempoSent(sent, silentFrom)))
 })
 
-const pinkRun = play(pink(30))
+const pinkRun = play(pink(60))
 
 test('steady pink noise through the engine: no section change, no drop', () => {
   assert.deepEqual(pinkRun.sections, [])
@@ -124,8 +124,10 @@ test('steady pink noise through the engine: no section change, no drop', () => {
   assert.equal(pinkRun.confirmedAt, null)
 })
 
-// The tempo tracker reads 73 then 144 BPM out of pink noise, at tempoConfidence 0.095 at most (the planted
-// verse and drop run 0.55 to 0.63); the engine keeps the last tempo below BPM_MIN_CONFIDENCE.
+// Over 60 s the tempo tracker reads 73, 144 (held 17 s), 116, 188 (held 9 s), 94, 128, 123 and 70 BPM out of pink
+// noise, at tempoConfidence 0.095 at most (the planted verse and drop run 0.55 to 0.63); the engine keeps the
+// last tempo below BPM_MIN_CONFIDENCE. The held readings are big jumps that agree for 6 s, but the noise has at
+// most 5 onsets in any 6 s, under the 6 the unsure-jump rule asks for, so it does not take them.
 test('steady pink noise sends no detected tempo to the console', () => {
   const detected = tempoSent(pinkRun.sent).filter((s) => !/BPM (60|30)$/.test(s.command)) // the fallback 120 at the breakdown rate
   assert.deepEqual(detected, [], show(detected))

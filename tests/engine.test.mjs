@@ -1116,3 +1116,46 @@ test('quiet: signal returning leaves breakdown through the detector, which start
   run(3000)
   assert.equal(engine.getState().section, 'verse', 'the detector moved on')
 })
+
+// Unsure tempo readings (tempoConfidence under 0.15) are held back, except a big jump that holds 6 s with onsets.
+function unsureRig() {
+  const r = rig()
+  r.engine.start()
+  r.engine.lockGenre('techno')
+  for (let i = 0; i < 30; i++) { r.advance(100); r.engine.onFrame(frame({ bpm: 128 })) }
+  r.advance(6000)
+  r.engine.onFrame(frame({ bpm: 128 }))
+  r.sent.length = 0
+  const play = (ms, bpmAt, extra = {}) => {
+    let firstAt = null
+    for (let i = 1; i <= ms / 100; i++) {
+      r.advance(100)
+      r.engine.onFrame(frame({ bpm: bpmAt(i * 100), tempoConfidence: 0.1, isOnset: i % 5 === 0, ...extra })) // 2 onsets a second
+      if (firstAt == null && r.sent.some((s) => s.action === 'bpm' && !s.command.endsWith('BPM 128'))) firstAt = i * 100 // the 15 s resync re-sends 128
+    }
+    return firstAt
+  }
+  return { ...r, play, beats: () => r.sent.filter((s) => s.action === 'bpm').map((s) => s.command) }
+}
+
+test('tempo: an unsure new tempo that holds 6 s is sent; before that, nothing', () => {
+  const { play, beats } = unsureRig()
+  const firstAt = play(8000, (ms) => 140 + (ms % 300 === 0 ? 1 : 0))
+  assert.ok(firstAt >= 6000 && firstAt <= 6500, `sent after ${firstAt} ms`)
+  assert.match(beats()[0], /BPM 14[01]$/)
+})
+
+test('tempo: an unsure tempo that flickers, or has too few onsets (noise), is not sent', () => {
+  const flicker = unsureRig()
+  assert.equal(flicker.play(20000, (ms) => (Math.floor(ms / 1500) % 2 ? 140 : 150)), null, flicker.beats().join(', '))
+  const sparse = unsureRig() // pink noise: at most 5 onsets in any 6 s
+  let n = 0
+  assert.equal(sparse.play(20000, () => 140, { get isOnset() { return n++ % 13 === 0 } }), null, sparse.beats().join(', '))
+})
+
+test('tempo: an unsure half or double of the tempo sent is the same tempo, not a jump', () => {
+  const half = unsureRig()
+  assert.equal(half.play(20000, () => 64), null, half.beats().join(', '))
+  const double = unsureRig()
+  assert.equal(double.play(20000, () => 257), null, double.beats().join(', '))
+})

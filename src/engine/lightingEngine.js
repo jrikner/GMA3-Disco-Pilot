@@ -48,6 +48,15 @@ const BPM_OCTAVE_HOLD_MS = 8000 // half or double the tempo sent counts as new o
 // ponytail: the section detector's groove bar, reused. Pink noise peaks near 0.1, music runs 0.14 to 0.41
 // (median per reviewed track), so frames below it keep the last tempo. Tune with real low-confidence tracks.
 const BPM_MIN_CONFIDENCE = 0.15
+// An unsure tempo is taken anyway when it is a big jump from the tempo sent (BPM_JUMP; half or double
+// counts as the same tempo) and the unsure readings agree within UNSURE_AGREE_BPM for UNSURE_JUMP_HOLD_MS:
+// a new song whose intro the tracker is unsure of. Pink noise also holds one reading that long (144 for
+// 17 s), so onsets must be present too: at least UNSURE_MIN_ONSETS in the last UNSURE_JUMP_HOLD_MS. Pink noise
+// gives at most 5 in any 6 s; real music's unsure stretches had 6 or more 5% to 74% of the time (tuning set),
+// while their beatLockStrength almost never reached a level noise does not. ponytail: one above noise's most.
+const UNSURE_JUMP_HOLD_MS = 6000
+const UNSURE_AGREE_BPM = 2
+const UNSURE_MIN_ONSETS = 6
 const DROP_PULSE_BEATS = 16
 const HIT_MIN_MS = 180
 // ponytail: guessed, not tuned. The bar tracker's downbeat confidence (0.25 is chance) above which
@@ -155,6 +164,8 @@ export function createLightingEngine({
   }
   let hitTimer = null
   let bpmWindow = [] // [{ t, bpm }] of recent non-silent frames
+  let unsure = null // { since, lo, hi, values } the run of agreeing unsure readings
+  let onsets = [] // times of the onsets in the last UNSURE_JUMP_HOLD_MS
 
   // ── Output ──────────────────────────────────────────────────────────────────
 
@@ -230,6 +241,22 @@ export function createLightingEngine({
     if (!held) state.octaveSince = null
     state.lastMoveBpmSent = move
     state.lastBpmSentAt = t
+  }
+
+  /** An unsure reading: taken only at the end of a run that agrees, has onsets and jumps far enough. */
+  function unsureTempo(frame, t) {
+    const bpm = frame.bpm
+    if (!unsure || Math.max(unsure.hi, bpm) - Math.min(unsure.lo, bpm) > UNSURE_AGREE_BPM) unsure = { since: t, lo: bpm, hi: bpm, values: [] }
+    unsure.lo = Math.min(unsure.lo, bpm)
+    unsure.hi = Math.max(unsure.hi, bpm)
+    unsure.values.push(bpm)
+    const last = state.lastBpmSent ?? state.bpm
+    const jump = Math.min(...[1, 0.5, 2].map((r) => Math.abs(bpm - last * r))) >= BPM_JUMP
+    if (!jump || t - unsure.since < UNSURE_JUMP_HOLD_MS || onsets.length < UNSURE_MIN_ONSETS) return
+    const sorted = [...unsure.values].sort((a, b) => a - b)
+    state.bpm = sorted[Math.floor((sorted.length - 1) / 2)]
+    bpmWindow = [{ t, bpm: state.bpm }]
+    unsure = null
   }
 
   function layered() {
@@ -575,6 +602,8 @@ export function createLightingEngine({
       const quietLong = state.quietSince != null && t - state.quietSince >= QUIET_TO_BREAKDOWN_MS
       if (frame.isSilent) {
         bpmWindow = []
+        unsure = null
+        onsets = []
         songDetector.update({ nowMs: t, isSilent: true })
         // Past the owner's limit: breakdown, and the sections start afresh (a new detector starts in breakdown).
         if (quietLong) {
@@ -593,7 +622,11 @@ export function createLightingEngine({
         }
         return
       }
-      if (Number.isFinite(frame.bpm) && frame.bpm > 0 && (frame.tempoConfidence ?? 1) >= BPM_MIN_CONFIDENCE) {
+      onsets = onsets.filter((x) => t - x < UNSURE_JUMP_HOLD_MS)
+      if (frame.isOnset) onsets.push(t)
+      if (Number.isFinite(frame.bpm) && frame.bpm > 0 && (frame.tempoConfidence ?? 1) < BPM_MIN_CONFIDENCE) unsureTempo(frame, t)
+      else if (Number.isFinite(frame.bpm) && frame.bpm > 0) {
+        unsure = null
         // A median over a short window ignores wobble and one-frame outliers,
         // and still follows a real tempo change within about half the window.
         bpmWindow = bpmWindow.filter((x) => t - x.t < BPM_WINDOW_MS)
