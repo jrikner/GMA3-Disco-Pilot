@@ -363,7 +363,7 @@ export function buildShowPlan(session = {}) {
     warnings.push(`MAtricks ${matricksNos[0]}–${matricksNos[matricksNos.length - 1]} do not exist: the MAtricks pool ends at ${MATRICKS_POOL_SIZE}. Start the sequences at ${MATRICKS_POOL_SIZE - MATRICKS_POOL.length + 1} or lower.`)
   }
   const matricksText = matricksNos.length ? `, MAtricks ${matricksNos[0]}–${matricksNos[matricksNos.length - 1]}` : ''
-  warnings.push(`Building overwrites sequences ${seqStart}–${lastSeq}${matricksText} and speed masters ${config.beatSpeedMaster} and ${config.moveSpeedMaster}. It runs only after the console check shows they are free.`)
+  warnings.push(`Building writes over sequences ${seqStart}–${lastSeq}${matricksText} and speed masters ${config.beatSpeedMaster} and ${config.moveSpeedMaster}. It runs only after the console check finds them empty or already Disco Pilot's.`)
   comment(`Disco Pilot show — sequences ${seqStart}–${lastSeq}${matricksText}`)
   comment('One command per line. Edit anything before sending.')
   comment('Built in Preview, so your programmer and the stage are left as they are.')
@@ -491,7 +491,7 @@ export function buildShowPlan(session = {}) {
     }))
 
     const pools = Object.values(PRESET_POOLS).map((pool) => own.filter((p) => p.ref.startsWith(`${pool}.`)).map((p) => p.ref)).filter((l) => l.length)
-    warnings.push(`Building also writes the app's own presets ${pools.map((l) => (l.length > 1 ? `${l[0]}–${l.at(-1).split('.')[1]}` : l[0])).join(', ')}, only where the console check shows them free.`)
+    warnings.push(`It also writes ${own.length} presets of its own: ${pools.map((l) => (l.length > 1 ? `${l[0]}–${l.at(-1).split('.')[1]}` : l[0])).join(', ')}, under the same check.`)
 
     // ── MAtricks variants: the pool objects the effect recipe lines refer to ─
     if (matricksNos.length) {

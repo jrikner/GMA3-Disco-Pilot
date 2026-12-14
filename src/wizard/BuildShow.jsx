@@ -48,6 +48,7 @@ export default function BuildShow() {
   }, [text]) // eslint-disable-line react-hooks/exhaustive-deps
   const warnings = [...plan.warnings, ...splitParts(commands).warnings]
   const last = plan.seqStart + plan.slots.length - 1
+  const matricksNos = Object.values(plan.matricks)
   const running = progress && !progress.done
   // The check belongs to the live connection, not to what the host field says now.
   const consoleId = connectionKey(oscClient.getStatus())
@@ -191,8 +192,10 @@ export default function BuildShow() {
     <div>
       <h2 className={styles.stepTitle}>Build the show</h2>
       <p className={styles.stepDesc}>
-        Disco Pilot stores its looks on your console in sequences {plan.seqStart}–{last}{Object.keys(plan.matricks).length ? ' and MAtricks of the same numbers' : ''}.
-        It does not touch your executors, pages or other sequences.
+        Disco Pilot stores its looks on your console in sequences {plan.seqStart}–{last}
+        {matricksNos.length ? `, MAtricks ${Math.min(...matricksNos)}–${Math.max(...matricksNos)}` : ''}
+        {plan.presets.length ? ` and ${plan.presets.length} presets in your preset pools` : ''}.
+        It does not touch your executors, pages or anything else in your show.
       </p>
 
       <div className={styles.card}>
