@@ -14,6 +14,7 @@ import { setContextWeights } from '../audio/genreDetector.js'
 import { silentDefaultAlternative } from '../audio/capture.js'
 import { getProfile, TONIGHT_CONTEXTS } from '../profiles/genreProfiles.js'
 import { buildShowPlan } from '../ma3/showPlan.js'
+import { COLOUR_POOL, MOVEMENT_POOL } from '../engine/looks.js'
 import { currentGate, engine, onShowEvent, setGateTargets } from '../engine/show.js'
 import { consoleHeader, consoleKey, gateStatus, onTrustChange, ownProblems, planTargets, recordVerified, setSendAnyway } from '../ma3/sendGate.js'
 import * as oscClient from '../osc/client.js'
@@ -49,6 +50,8 @@ function useConsoleLog() {
     () => version.current,
   )
 }
+
+const poolLabel = (pool, id) => pool.find((e) => e.id === id)?.label ?? id
 
 export default function Dashboard() {
   const {
@@ -296,7 +299,8 @@ export default function Dashboard() {
   const profile = getProfile(displayGenre)
   const stageProfile = getProfile(stage.genre || 'unknown')
   const consoleStatus = oscClient.getStatus()
-  const recentCommands = oscClient.getLog().slice(-7).reverse()
+  // The plugin upload's Lua lines are not commands an operator reads.
+  const recentCommands = oscClient.getLog().filter((e) => !/^Lua "/.test(e.command)).slice(-7).reverse()
   const hasShow = plan.groups.length > 0 || Object.keys(session.actions || {}).length > 0
   const header = consoleHeader({ ...consoleStatus, reachable: osc.reachable, lastError: consoleStatus.lastError || osc.lastError, gateOk: gate.ok, host: osc.host, port: osc.port })
 
@@ -377,7 +381,7 @@ export default function Dashboard() {
               Tempo
               {dropFlash && <span className={`${styles.badge} ${styles.badgeOrange}`} style={{ marginLeft: 8 }}>Drop</span>}
             </h2>
-            <span className={styles.footnote} aria-live="polite">{stage.section && `Section: ${stage.section === 'drop' && !stage.dropConfirmed ? 'drop (unsure)' : stage.section}`}</span>
+            <span className={styles.footnote} aria-live="polite">{stage.inDrop ? 'Section: drop' : stage.section && `Section: ${stage.section === 'drop' && !stage.dropConfirmed ? 'drop (unsure)' : stage.section}`}</span>
           </div>
           <button
             className={`${styles.btnSmall} ${live.isCapturing ? styles.btnOn : styles.btnAccent}`}
@@ -495,7 +499,7 @@ export default function Dashboard() {
         )}
         <div className={styles.stageLook} style={{ color: stage.blackout ? 'var(--red)' : (genreColors[stage.genre] || 'var(--label-2)') }}>
           {stage.blackout ? 'Blackout'
-            : stage.identity ? `${stageProfile.label} · ${stage.identity.colour} · ${stage.identity.movement}`
+            : stage.identity ? `${stageProfile.label} · ${poolLabel(COLOUR_POOL, stage.identity.colour)} · ${poolLabel(MOVEMENT_POOL, stage.identity.movement)}`
               : stage.genre ? `${stageProfile.label} · look ${stage.variant + 1}` : '—'}
         </div>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, margin: '10px 0 16px' }}>
