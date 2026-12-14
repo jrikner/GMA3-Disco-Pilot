@@ -14,7 +14,7 @@
  * change, how long the loudness state has held, tempo confidence and beat lock. Bar length from the tempo.
  * Labels: the hand marks, frames within one bar of any boundary left out. Model: multinomial logistic
  * regression on standardised features, tracks weighted equally, classes balanced, L2 chosen per fold by an
- * inner 5-fold cross-validation over that fold's training tracks only. Two configurations:
+ * inner 5-fold cross-validation over that fold's training tracks only (DP_L2 overrides the grid). Two configurations:
  *   learned  the classifier plus a causal smoother for all four sections:
  *            - the class probabilities are averaged exponentially (EMA_P per frame);
  *            - drop is entered when its smoothed probability is over DROP_ENTER for DROP_FRAMES frames
@@ -24,22 +24,27 @@
  *            - until bass has been heard (low over THIN x mid for HEARD_BARS) it stays breakdown, as the rules do.
  *            Every frame carries dropProbability (smoothed); in a drop, dropStrength is it, and dropConfirmed
  *            is true only for a drop entered from a build (as in the rule detector).
- *   hybrid  the classifier (drop folded into verse) for verse, build and breakdown; drops from the rule
+ *   hybrid   the classifier (drop folded into verse) for verse, build and breakdown; drops from the rule
  *            detector, taken only when the learned section is breakdown or build (or was within a bar).
- * Smoother and gate constants were set from the definitions before validation and not swept.
+ * The smoother constants were set from the definitions before the first validation run and not swept. The
+ * hybrid, its gate, the inner choice of L2, and every 4th frame with 200 steps came after the first run's
+ * leave-one-out figures (so they favour the hybrid, which still does not clear the bar).
  *
- * Result (5 configurations scored in all, the 4 below plus a check run with L2 fixed at 0.1: learned 45%,
- * hybrid 59%, 17/30 found 15 false; the rules are fitted on the same 11 tracks, so theirs is in-sample):
- *   rules              59% of the time correct, drops 20/30 found 17 false, confirmed 5/30 2 false, 4.2 changes a minute
- *   learned, L2 fixed  48%, drops 5/30 found 43 false (first run: L2 0.001, every 2nd frame, 400 steps)
- *   learned            41%, drops 1/30 found 5 false
- *   hybrid             61%, drops 18/30 found 16 false, confirmed 5/30 1 false, 4.5 changes a minute
- * Leave-one-track-out throughout; leave-one-genre-out: learned 44%, hybrid 59% (19/30, 16 false). The bar set
- * before the first figure (5 points of time correct, fewer false drops, at least 15 drops found) is not met,
- * so the rule detector stays the default. The classifier alone reaches 71% fitted on all 11 but 49 to 54%
- * left out, and the inner cross-validation picks the strongest L2 in most folds: verse against drop is
- * context (what came before), not level, and 11 tracks do not pin 60 weights. The hybrid's gain is
- * breakdown recall (60 to 77%); its drops are the rules' (median 372 ms after the bass returns).
+ * Result, leave-one-track-out over the 11 tuning tracks (5 configurations scored in all; the rules are fitted
+ * on the same tracks, so theirs is in-sample):
+ *   rules                   59% of the time correct, drops 20/30 found 17 false, confirmed 5/30 2 false, 4.2 changes a minute
+ *   learned, L2 0.001       48%, drops 5/30 found 43 false (first run: every 2nd frame, 400 steps); fitted on all 11: 71%
+ *   learned, L2 inner CV    41%, drops 1/30 found 5 false: a collapse, not precision. The inner choice (argmax
+ *                           accuracy) took the strongest L2, probabilities went flat and the smoother's absolute
+ *                           drop threshold was never reached. The classifier's argmax alone: 54%, 311 false drops.
+ *   hybrid                  61%, drops 18/30 found 16 false, confirmed 5/30 1 false, 4.5 changes a minute
+ *   check run, L2 0.1       learned 45%; hybrid 59%, 17/30 found 15 false
+ * Leave-one-genre-out (only edm and hiphop differ from the above): learned 44%, hybrid 59% (19/30, 16 false).
+ * The bar applied (5 points of time correct, fewer false drops, at least 15 drops found) is not met, so the
+ * rule detector stays the default. The hybrid's 2 points are all edm (53 to 60%); pop, rock and techno got
+ * worse, hiphop is flat; breakdown recall rose (60 to 77%) and verse recall fell (67 to 58%). Its drops are
+ * the rules' (median 372 ms after the bass returns); the classifier alone lags 1.1 to 2 s (1-bar means).
+ * Verse against drop is context (what came before), not level, and 11 tracks do not pin 60 weights.
  */
 import fs from 'node:fs'
 import os from 'node:os'
