@@ -503,7 +503,7 @@ export default function Dashboard() {
         </div>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, margin: '10px 0 16px' }}>
           {[{ key: 'base', label: 'Base' }, ...EFFECTS.filter((e) => plan.sequences[e.key] != null), { key: 'hit', label: 'Flash' }].map((item) => (
-            <span key={item.key} className={`${styles.pill} ${stage.active[item.key] ? styles.pillOn : ''}`}>
+            <span key={item.key} className={`${styles.pill} ${stage.active[item.key] && gate.ok ? styles.pillOn : ''}`}>
               {item.label}
             </span>
           ))}
@@ -658,7 +658,7 @@ export default function Dashboard() {
             <div key={effect.key} className={styles.phaserRow}>
               <span>
                 {effect.label}
-                {stage.active[effect.key] && <span style={{ marginLeft: 8, color: 'var(--green)', fontSize: 11 }}>● on</span>}
+                {stage.active[effect.key] && gate.ok && <span style={{ marginLeft: 8, color: 'var(--green)', fontSize: 11 }}>● on</span>}
               </span>
               <label className={styles.toggleSwitch}>
                 <input
