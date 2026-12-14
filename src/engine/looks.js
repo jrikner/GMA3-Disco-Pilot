@@ -334,7 +334,7 @@ function pickIndex(count, avoid, rng) {
  * `positions` is how many position cues the console has (0 = no position layer).
  * `size` (the genre's effectSize, 0–1) prefers movement forms no bigger than it.
  */
-export function chooseSongIdentity(genre, energy, previous = null, rng = Math.random, { positions = 0, size = 1 } = {}) {
+export function chooseSongIdentity(genre, energy, previous = null, rng = Math.random, { positions = 0, size = 1, beams = null } = {}) {
   const band = energyBand(energy)
   return {
     genre,
@@ -342,7 +342,7 @@ export function chooseSongIdentity(genre, energy, previous = null, rng = Math.ra
     position: pickIndex(positions, previous?.position, rng),
     movement: pick(MOVEMENT_POOL, { genre, band, avoid: previous?.movement, fits: (e) => moveSize(e) <= Math.max(size, MIN_MOVE_SIZE) }, rng),
     dimmer: pick(DIMMER_POOL.filter((e) => e.id !== 'breathe' || band === 'calm'), { genre, band, avoid: previous?.dimmer }, rng),
-    beam: pick(BEAM_POOL, { genre, band, avoid: previous?.beam }, rng),
+    beam: pick(beams ? BEAM_POOL.filter((e) => beams.includes(e.id)) : BEAM_POOL, { genre, band, avoid: previous?.beam }, rng),
   }
 }
 

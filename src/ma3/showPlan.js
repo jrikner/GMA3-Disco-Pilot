@@ -42,7 +42,7 @@ import { buildCueFriendlyPalette } from '../profiles/paletteAdapter.js'
 import { GENRES, groupRef, quote } from './commands.js'
 import { isOwnName, isOwnPresetName } from './clobber.js'
 import {
-  BEAM_DEFAULTS, BEAM_FLAGS, BEAM_POOL, COLOUR_POOL, COMPACT_MATRICKS, DIMMER_POOL, MATRICKS_POOL, MOVEMENT_POOL, STROBE, effectCue,
+  BEAM_DEFAULTS, BEAM_FLAGS, BEAM_POOL, COLOUR_POOL, COMPACT_MATRICKS, DIMMER_POOL, MATRICKS_POOL, MOVEMENT_POOL, STROBE, effectCue, poolCue,
 } from '../engine/looks.js'
 
 export const LOOK_VARIANTS = 3
@@ -337,6 +337,7 @@ export function buildShowPlan(session = {}) {
   }
   const labelCue = (key, cue, text) => cmd(`Label Sequence ${sequences[key]} Cue ${cue} ${quote(text)}`)
   let ownPresets = [] // the presets the layered build stores: { ref, label }
+  let beamIds = null // the BEAM_POOL entries the layered build stores (null: not layered)
   const plan = () => ({
     presets: ownPresets,
     mode,
@@ -345,6 +346,7 @@ export function buildShowPlan(session = {}) {
     sequences,
     matricks,
     positions: sequences.position == null ? 0 : positionCount,
+    beams: beamIds,
     speedMasters: { beat, move },
     variants: LOOK_VARIANTS,
     groups: groups.map((g) => g.maGroupName),
@@ -465,7 +467,8 @@ export function buildShowPlan(session = {}) {
     if (noFrost.length) warnings.push(`No frost for ${noFrost.join(', ')}: which value is open is not known for the fixture type (import from the console to read it).`)
     const openFrost = beamGroups.filter((g) => g.attributes?.frostOpen && !g.attributes.frostOpen.low).map((g) => g.maGroupName)
     if (openFrost.length) warnings.push(`Frost stays open on ${openFrost.join(', ')}: open is not at DMX 0 on that type, so a frosted value is not known.`)
-    const beams = sequences.beam == null ? [] : BEAM_POOL.map((entry) => ({
+    // An entry that needs an attribute no group has would store an empty preset (verifyPart rejects it): skip it.
+    const beams = sequences.beam == null ? [] : BEAM_POOL.filter((entry) => !entry.needs || groups.some((g) => g.attributes?.[entry.needs])).map((entry) => ({
       entry,
       // Global: per fixture type, so a gobo or prism slot is that type's own channel set.
       preset: ownPreset('beam', entry.label, 'Global', () => {
@@ -563,7 +566,8 @@ export function buildShowPlan(session = {}) {
       () => cmd(`Set Sequence ${sequences.movement} Property "RestartMode" "Current Cue"`))
     recipeSequence('strobe', 'DP Strobe — fast dimmer phaser above the effects', strobe ? [{ cue: 1, lines: groups.map((g) => ({ group: g, preset: strobe })) }] : [],
       () => cmd(`Set Sequence ${sequences.strobe} Property "Priority" "High"`))
-    recipeSequence('beam', 'DP Beam — one cue per beam entry', beams.map((b, i) => ({ cue: i + 1, lines: b.groups.map((g) => ({ group: g, preset: b.preset })), text: b.entry.label })))
+    beamIds = beams.map((b) => b.entry.id)
+    recipeSequence('beam', 'DP Beam — one cue per beam entry', beams.map((b) => ({ cue: poolCue(BEAM_POOL, b.entry.id), lines: b.groups.map((g) => ({ group: g, preset: b.preset })), text: b.entry.label })))
 
     comment('')
     fresh()

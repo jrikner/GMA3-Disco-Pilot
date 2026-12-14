@@ -13,6 +13,7 @@ import {
   buildShowPlan, colourEntryColors, colourIndex, hslToRgbPercent, nearestNamedColor, parseScriptText, scriptToText,
 } from '../src/ma3/showPlan.js'
 import { scriptProblems } from '../src/ma3/clobber.js'
+import { createLightingEngine } from '../src/engine/lightingEngine.js'
 import { GENRES } from '../src/ma3/commands.js'
 
 const baseline = JSON.parse(fs.readFileSync(new URL('./fixtures/looks-baseline.json', import.meta.url)))
@@ -203,6 +204,49 @@ test('beam: each attribute only on groups whose fixture type has it, every entry
   assert.ok(chunks.pin.includes('Attribute "Iris" At 10'), 'the pinspot closes the iris most of the way')
   assert.ok(chunks['zoom-pulse'].includes('Attribute "Zoom" At SpeedMaster 1') && chunks['zoom-pulse'].includes('Step 2'))
   assert.equal(buildShowPlan({ fixtureGroups: [pars, { maGroupName: 'Gobos', attributes: { gobo: true } }] }).sequences.beam, 906, 'a gobo group alone has a beam layer')
+})
+
+test('beam: a gobo-only rig stores no empty zoom preset, and the engine asks only for beam cues the plan built', () => {
+  const gobos = { maGroupName: 'Gobos', attributes: { gobo: true } }
+  const plan = buildShowPlan({ fixtureGroups: [pars, gobos] })
+  const cmds = plan.script.filter((l) => l.type === 'cmd').map((l) => l.text)
+  assert.ok(!plan.beams.includes('tight') && !plan.beams.includes('wide') && plan.beams.includes('gobo'), plan.beams.join(' '))
+  // verifyPart rejects a stored preset with no values: every store follows a group selection that set an attribute
+  for (const [i, c] of cmds.entries()) {
+    if (!c.startsWith('Store Preset ')) continue
+    const chunk = cmds.slice(cmds.lastIndexOf('ClearActive', i), i)
+    let selected = false, set = false
+    for (const x of chunk) {
+      if (/^Group "/.test(x)) selected = true
+      else if (x === 'ClearSelection') selected = false
+      else if (selected && /^Attribute /.test(x)) set = true
+    }
+    assert.ok(set, `${c} stores nothing`)
+  }
+  const stored = new Set(cmds.map((c) => c.match(/^Store Sequence (\d+) Cue (\d+)/)).filter(Boolean).map((m) => `${m[1]}/${m[2]}`))
+  // a song through build (tight), drop and breakdown (wide), over many seeds
+  for (let seed = 1; seed < 30; seed++) {
+    let t = 0
+    const sent = []
+    const script = [['verse', 8000], ['build', 16000], ['drop', 24000], ['breakdown', 32000], ['verse', Infinity]]
+    let last = null
+    const engine = createLightingEngine({
+      send: (command) => sent.push(command), now: () => t, setTimer: () => null, clearTimer: () => {}, random: seeded(seed),
+      createSections: () => ({ update: ({ nowMs }) => {
+        const section = script.find(([, until]) => nowMs < until)[0]
+        const changed = section !== last
+        last = section
+        return { section, changed, confidence: 1, buildProgress: section === 'build' ? 0.5 : 0, dropConfirmed: section === 'drop', dropStrength: section === 'drop' ? 1 : 0 }
+      } }),
+    })
+    engine.configure({ plan, fallbackGenre: 'edm' })
+    engine.start()
+    for (; t < 40000; t += 100) engine.onFrame({ bpm: 120, rms: 0.2, energy: 0.3, isSilent: false })
+    for (const c of sent) {
+      const m = c.match(/^Goto Sequence (\d+) Cue (\d+)/)
+      if (m) assert.ok(stored.has(`${m[1]}/${m[2]}`), `seed ${seed}: ${c} was not built`)
+    }
+  }
 })
 
 test('beam: drops and later verses wear the song\'s beam; builds stay tight and breakdowns wide where the table says', () => {

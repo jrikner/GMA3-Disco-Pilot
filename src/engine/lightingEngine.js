@@ -387,7 +387,7 @@ export function createLightingEngine({
     }
     // ponytail: the genre's movement speed stands in for live energy until energy is calibrated.
     const energy = getProfile(genre).movementSpeed ?? 0.5
-    state.identity = chooseSongIdentity(genre, energy, previous, random, { positions: plan?.positions ?? 0, size: getProfile(genre).effectSize ?? 1 })
+    state.identity = chooseSongIdentity(genre, energy, previous, random, { positions: plan?.positions ?? 0, size: getProfile(genre).effectSize ?? 1, beams: plan?.beams ?? null })
     state.matricks = nextVariant()
     state.drops = 0
     onEvent({ type: 'song', reason, identity: state.identity })
@@ -480,7 +480,7 @@ export function createLightingEngine({
     }
     const movement = Boolean(s.movement) && allowed('movement')
     const dimmer = Boolean(s.dimmer) && allowed('dimmer')
-    const beam = Boolean(s.beam) && allowed('beam')
+    const beam = Boolean(s.beam) && allowed('beam') && (!plan.beams || plan.beams.includes(s.beam)) // only a look the plan built
     const strobe = s.strobe && allowed('strobe')
     // Off first, so nothing new is overridden by what is about to go.
     if (!strobe) setSequence('strobe', false, { force })
@@ -602,7 +602,8 @@ export function createLightingEngine({
         // (a compact library after a full one): pick again what it did not build before anything is sent.
         const variants = built()
         if (variants.length && !variants.includes(state.matricks)) state.matricks = nextVariant()
-        if (state.identity && state.identity.position != null && state.identity.position >= (plan?.positions ?? 0)) state.identity = null
+        const id = state.identity
+        if (id && ((id.position != null && id.position >= (plan?.positions ?? 0)) || (id.beam && plan?.beams && !plan.beams.includes(id.beam)))) state.identity = null
       }
       if (config.actions !== undefined) actions = config.actions || {}
       if (config.fallbackGenre && GENRES.includes(config.fallbackGenre)) {
@@ -878,7 +879,7 @@ function listLayerActions(plan) {
   rows.push({ id: 'stop:movement', label: 'Movement temp fader to 0 before a new cue', command: seq.movement == null ? '' : `FaderTemp Sequence ${seq.movement} At 0`, group: 'Movement' })
   rows.push({ id: 'restart:movement', label: 'Movement off before its temp fader takes the new cue', command: seq.movement == null ? '' : sequenceOff(seq.movement), group: 'Movement' })
   rows.push({ id: 'size:movement', label: 'Movement size: temp fader ({size}, over {fade} s)', command: seq.movement == null ? '' : `FaderTemp Sequence ${seq.movement} At {size} Fade {fade}`, group: 'Movement' })
-  BEAM_POOL.forEach((entry, i) => rows.push({ id: `beam:${entry.id}`, label: `Beam: ${entry.label}`, command: goto('beam', i + 1), group: 'Beam' }))
+  BEAM_POOL.forEach((entry, i) => { if (!plan.beams || plan.beams.includes(entry.id)) rows.push({ id: `beam:${entry.id}`, label: `Beam: ${entry.label}`, command: goto('beam', i + 1), group: 'Beam' }) })
   const labels = { base: 'Base intensity', strobe: 'Strobe', hit: 'Drop flash' }
   for (const [key, label] of Object.entries(labels)) {
     rows.push({ id: `on:${key}`, label: `${label} on`, command: seq[key] == null ? '' : sequenceOn(seq[key]), group: 'Effects' })
