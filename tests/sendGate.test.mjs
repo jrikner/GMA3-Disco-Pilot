@@ -7,7 +7,9 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createLightingEngine } from '../src/engine/lightingEngine.js'
 import { buildShowPlan } from '../src/ma3/showPlan.js'
-import { consoleKey, createGatedSend, gateStatus, numbersKey, ownProblems, planTargets } from '../src/ma3/sendGate.js'
+import {
+  consoleKey, createGatedSend, forgetChecks, gateStatus, getTrust, numbersKey, ownProblems, planTargets, recordPassed, setSendAnyway,
+} from '../src/ma3/sendGate.js'
 import { scriptTargets } from '../src/ma3/clobber.js'
 import { parseScriptText, scriptToText } from '../src/ma3/showPlan.js'
 
@@ -23,16 +25,16 @@ const targets = planTargets(plan)
 const HOST = '192.168.1.50:8000#1'
 
 /** A started engine whose commands go through the gate; returns what reached the console and the log. */
-function showWith(trust) {
+function showWith(trust, { p = plan, t = targets } = {}) {
   const sent = []
   const log = []
   const send = createGatedSend({
     send: (command) => sent.push(command),
     note: (text) => log.push(text),
-    getGate: () => ({ targets, host: HOST, ...trust }),
+    getGate: () => ({ targets: t, host: HOST, ...trust }),
   })
   const engine = createLightingEngine({ send, now: () => 1_000_000, setTimer: () => null, clearTimer: () => {} })
-  engine.configure({ plan, fallbackGenre: 'pop' })
+  engine.configure({ plan: p, fallbackGenre: 'pop' })
   engine.start()
   return { sent, log, send }
 }
@@ -104,4 +106,39 @@ test('a passed Build check opens the gate for the numbers the dashboard drives',
     const checked = scriptTargets(parseScriptText(scriptToText(p.script)))
     assert.equal(numbersKey(checked), numbersKey(planTargets(p)), JSON.stringify(session))
   }
+})
+
+test('layered layout: no layer Goto, level, On/Off or tempo reaches the console before a check', () => {
+  const layered = buildShowPlan({
+    fixtureGroups: [
+      { maGroupName: 'Movers', attributes: { pt: true, rgb: true, zoom: true } },
+      { maGroupName: 'Pars', attributes: { rgb: true } },
+    ],
+    show: { positionPreset: '2.1, 2.2' },
+  })
+  assert.equal(layered.mode, 'layers')
+  const t = planTargets(layered)
+  assert.deepEqual(t.sequences.map((x) => x.no), [901, 902, 903, 904, 905, 906, 907, 908])
+  const none = showWith({}, { p: layered, t })
+  assert.deepEqual(none.sent, [])
+  const passed = showWith({ passed: { host: HOST, key: numbersKey(t) } }, { p: layered, t })
+  for (const shape of [/^On Sequence 902$/, /^Goto Sequence 901 Cue \d+/, /^Master 3\.1 At BPM/, /^Master 3\.2 At BPM/]) {
+    assert.ok(passed.sent.some((c) => shape.test(c)), `${shape} goes out with a check`)
+  }
+  const gate = createGatedSend({ send: () => {}, note: () => {}, getGate: () => ({ targets: t, host: HOST }) })
+  for (const command of ['Goto Sequence 904 Cue 12 Fade 1', 'FaderMaster Sequence 905 At 80', 'On Sequence 907', 'Off Sequence 908', 'Master 3.1 At BPM 128', 'Master 3.2 At BPM 32']) {
+    assert.equal(gate(command, 'x'), false, command)
+  }
+})
+
+test('a Build or removal sent shuts the gate until the console is read again; Send anyway stays as set', () => {
+  const host = consoleKey({ host: '192.168.1.50', port: 8000 })
+  recordPassed(host, targets)
+  assert.equal(gateStatus({ targets, host, ...getTrust() }).ok, true)
+  forgetChecks()
+  assert.equal(gateStatus({ targets, host, ...getTrust() }).ok, false)
+  setSendAnyway(true)
+  forgetChecks()
+  assert.equal(gateStatus({ targets, host, ...getTrust() }).via, 'override')
+  setSendAnyway(false)
 })

@@ -237,6 +237,39 @@ test('a build or a removal reads the console again just before sending', async (
   assert.deepEqual(io.sent, removal)
 })
 
+test('layered: the fresh read refuses a MAtricks that appeared, and a removal whose MAtricks changed', async () => {
+  const free = { fixtureGroups: [movers, pars], show: { seqStart: 903, beatSpeedMaster: 4, moveSpeedMaster: 5 } }
+  const commands = commandsOf(free)
+  const plan = buildShowPlan(free)
+  const allowedRemoval = (d) => removalCommands(plan, d)
+  // Checked free, then the operator stored a MAtricks in the block: nothing goes out.
+  let io = fakeConsole()
+  let result = await sendChecked(commands, { readConsole: async () => ({ success: true, dump: { ...dump, mat: [{ no: 907, name: 'Operator wings' }] } }), allowedRemoval, ...io })
+  assert.equal(io.sent.length, 0)
+  assert.match(result.error, /changed since the check[\s\S]*MAtricks 907/)
+  // A read that could not see the MAtricks pool is not a pass either.
+  io = fakeConsole()
+  result = await sendChecked(commands, { readConsole: async () => ({ success: true, dump: { ...dump, mat: undefined } }), allowedRemoval, ...io })
+  assert.equal(io.sent.length, 0)
+  // Removal of a built layered show: all Offs, then the sequence deletes, MAtricks last.
+  const seq = SEQUENCE_SLOTS.map((s) => ({ no: 903 + s.offset, name: s.label }))
+  const mat = MATRICKS_POOL.map((v, i) => ({ no: 903 + i, name: `DP MAtricks ${v.label}` }))
+  const built = { ...dump, seqUsed: [...dump.seqUsed, ...seq.map((s) => s.no)], seq, mat }
+  const removal = removalCommands(plan, built)
+  const kinds = removal.map((c) => c.split(' ').slice(0, 2).join(' '))
+  assert.deepEqual([...new Set(kinds)], ['Off Sequence', 'Delete Sequence', 'Delete MAtricks'])
+  assert.equal(kinds.filter((k) => k === 'Delete MAtricks').length, MATRICKS_POOL.length)
+  // The operator renamed one of the app's MAtricks since: the old list is refused.
+  const renamed = { ...built, mat: mat.map((m, i) => (i === 2 ? { ...m, name: 'Operator spread' } : m)) }
+  io = fakeConsole()
+  result = await sendChecked(removal, { readConsole: async () => ({ success: true, dump: renamed }), allowedRemoval, ...io })
+  assert.equal(io.sent.length, 0)
+  assert.match(result.error, /no longer all labelled/)
+  io = fakeConsole()
+  result = await sendChecked(removal, { readConsole: async () => ({ success: true, dump: built }), allowedRemoval, ...io })
+  assert.deepEqual(io.sent, removal)
+})
+
 test('a build stopped after Preview On sends Preview Off', async () => {
   const commands = commandsOf({ fixtureGroups: [movers, pars] })
   const io = fakeConsole({ stopAt: 5 })

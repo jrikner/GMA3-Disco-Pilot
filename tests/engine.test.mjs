@@ -725,6 +725,31 @@ test('layered: manual controls — next look, drop, blackout and restore', () =>
   assert.ok(!engine.getState().active.movement)
 })
 
+test('layered: a console that returns during blackout is told only to stay dark', () => {
+  const { engine, take } = layeredRig()
+  engine.start()
+  engine.lockGenre('edm')
+  engine.setBlackout(true)
+  take()
+  engine.resync()
+  const again = take()
+  for (let n = 901; n <= 908; n++) assert.ok(again.includes(`Off Sequence ${n}`), `resync: Off ${n}`)
+  assert.deepEqual(again.filter((c) => !c.startsWith('Off')), [])
+})
+
+test('layered: a rate change during a half-time flip keeps the full tempo', () => {
+  const { engine, sent, advance } = layeredRig(3, { createSections: scriptedSections([{ until: 11500, section: 'verse' }, { until: 1e9, section: 'drop' }]) })
+  engine.start()
+  engine.lockGenre('edm')
+  for (let i = 0; i < 99; i++) { advance(100); engine.onFrame(frame({ bpm: 128 })) }
+  sent.splice(0)
+  // The detector reads half time just as the drop changes the layer rates, which forces a tempo send.
+  for (let i = 0; i < 30; i++) { advance(100); engine.onFrame(frame({ bpm: 64 })) }
+  const beats = sent.filter((s) => s.action === 'bpm').map((s) => s.command)
+  assert.ok(beats.length > 0, 'the rate change sent the tempo')
+  assert.ok(beats.every((c) => !/BPM (32|64)$/.test(c)), beats.join(', '))
+})
+
 test('layered: the action list covers every command a busy run sent', () => {
   const { engine, sent, advance } = layeredRig()
   engine.start()
