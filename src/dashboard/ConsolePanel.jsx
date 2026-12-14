@@ -38,7 +38,7 @@ export default function ConsolePanel({ plan, onClose }) {
 
   return (
     <div className={styles.scrim} onClick={onClose}>
-      <div className={styles.drawer} role="dialog" aria-label="Console" onClick={(e) => e.stopPropagation()}>
+      <div className={styles.drawer} role="dialog" aria-modal="true" aria-label="Console" onClick={(e) => e.stopPropagation()}>
         <div className={styles.drawerHeader}>
           <div className={styles.segmented} role="tablist">
             {[['actions', 'Commands'], ['connection', 'Connection'], ['log', 'Log']].map(([id, label]) => (
