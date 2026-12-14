@@ -188,3 +188,11 @@ test('last commands: a run of Lua lines is one short line, everything else as se
   assert.equal(lines[2].ok, false, 'a failed line marks its run')
   assert.equal(recentLines(log, 2).length, 2)
 })
+
+test('gate: an abbreviated or ranged sequence in the operator\'s own command is held too', () => {
+  const gate = { targets: { sequences: [{ no: 901 }, { no: 907 }], speedMasters: [{ no: 1 }] }, host: HOST }
+  for (const command of ['Go+ Seq 901', 'Off Sequ 907', 'Off Sequence 900 Thru 910', 'go+ seq 907'])
+    assert.equal(dashboardDecision(command, gate).send, false, command)
+  for (const command of ['Go+ Seq 12', 'Off Sequence 1 Thru 10', 'Blackout On', 'Master 3.5 At BPM 100'])
+    assert.equal(dashboardDecision(command, gate).send, true, command)
+})

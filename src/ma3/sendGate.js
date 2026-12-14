@@ -43,7 +43,11 @@ export function touchesTargets(command, targets) {
   const text = String(command)
   const seqs = new Set(targets.sequences.map((t) => t.no))
   const masters = new Set(targets.speedMasters.map((t) => t.no))
-  for (const m of text.matchAll(/\bSequence (\d+)/gi)) if (seqs.has(Number(m[1]))) return true
+  // `Seq`/`Sequ…` and `Thru` ranges too: an operator's own command may abbreviate
+  for (const m of text.matchAll(/\bSeq\w*\s+(\d+)(?:\s+Thru\s+(\d+))?/gi)) {
+    const from = Number(m[1]), to = Number(m[2] ?? m[1])
+    for (const no of seqs) if (no >= from && no <= to) return true
+  }
   for (const m of text.matchAll(/\bMaster 3\.(\d+)/gi)) if (masters.has(Number(m[1]))) return true
   return false
 }
