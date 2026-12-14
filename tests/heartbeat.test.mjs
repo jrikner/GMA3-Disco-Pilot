@@ -82,3 +82,19 @@ test('lost → found → the full state is re-sent once', async () => {
   await advance(30000)
   assert.equal(desk.pings, pings, 'stop ends the pings')
 })
+
+test('one missed answer is not a lost console; the second in a row is', async () => {
+  const { watch, desk, statuses, advance } = rig()
+  watch.start()
+  await advance(PING_INTERVAL_MS + 100) // first ping answered
+  desk.up = false
+  await advance(PING_INTERVAL_MS + PING_TIMEOUT_MS) // one ping missed
+  desk.up = true
+  await advance(PING_INTERVAL_MS) // answered again: the miss count starts over
+  desk.up = false
+  await advance(PING_INTERVAL_MS + PING_TIMEOUT_MS) // one miss again
+  assert.deepEqual(statuses, [], 'a single miss is never reported')
+  await advance(PING_INTERVAL_MS) // the next ping times out too
+  assert.deepEqual(statuses.map((s) => s.status), ['lost'], 'two misses in a row are')
+  watch.stop()
+})
