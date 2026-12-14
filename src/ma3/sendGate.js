@@ -92,14 +92,40 @@ export function gateStatus({ targets, host, passed = null, verified = null, over
 
 /**
  * The dashboard header's console line, one source for its dot and words: "Sending to" with a green dot
- * only when the link is up, the console answers and the send gate is open.
+ * only when the link is up, the console answers and the send gate is open. A shut gate holds back the
+ * show's commands only (status lines, reads and the operator's own commands still go), so it never says
+ * nothing is sent; the count is every command that really left.
  */
 export function consoleHeader({ ready, reachable, lastError, gateOk, host, port, sentCount = 0 }) {
   if (!ready) return { dot: 'error', text: 'Console not connected' }
   const at = `${host}:${port}`
-  if (reachable === false || lastError) return { dot: 'ready', text: `Console ${at}` }
-  if (!gateOk) return { dot: 'ready', text: `Not sending to ${at}` }
-  return { dot: 'connected', text: `Sending to ${at} · ${sentCount} sent` }
+  const sent = `${sentCount} sent`
+  if (reachable === false || lastError) return { dot: 'ready', text: `Console ${at}: ${lastError || 'no answer'} · ${sent}` }
+  if (!gateOk) return { dot: 'ready', text: `Holding the show's commands · ${at} · ${sent}` }
+  if (reachable !== true) return { dot: 'ready', text: `Sending to ${at}, no answer yet · ${sent}` }
+  return { dot: 'connected', text: `Sending to ${at} · ${sent}` }
+}
+
+/** What a run of `Lua "…"` lines did, as one short line. */
+function luaLine(lines) {
+  if (lines.some((e) => /assert\(load\(s\)\) f\('/.test(e.command))) return 'Lua: read show'
+  if (lines.some((e) => /DP_SRC/.test(e.command))) return 'Lua: plugin upload'
+  return 'Lua: console check'
+}
+
+/** The log's last `count` lines, newest first, each run of Lua lines shown as one line. */
+export function recentLines(log, count = 7) {
+  const rows = []
+  for (const entry of log) {
+    const prev = rows.at(-1)
+    if (/^Lua "/.test(entry.command)) {
+      if (prev?.lua) prev.lua.push(entry)
+      else rows.push({ ...entry, lua: [entry] })
+    } else rows.push(entry)
+  }
+  return rows.slice(-count).reverse().map(({ lua, ...row }) => (lua
+    ? { ...row, command: lua.length > 1 ? `${luaLine(lua)} (${lua.length} lines)` : luaLine(lua), ok: lua.every((e) => e.ok), error: lua.find((e) => !e.ok)?.error }
+    : row))
 }
 
 /** Should this one command go out? `{ send, via }`; commands that name none of the targets always go. */

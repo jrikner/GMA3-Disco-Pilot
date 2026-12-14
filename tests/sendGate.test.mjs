@@ -11,7 +11,7 @@ import {
   consoleKey, createGatedSend, forgetChecks, gateStatus, getTrust, numbersKey, ownProblems, planTargets, recordPassed, setSendAnyway,
 } from '../src/ma3/sendGate.js'
 import { scriptTargets } from '../src/ma3/clobber.js'
-import { consoleHeader, dashboardDecision } from '../src/ma3/sendGate.js'
+import { consoleHeader, dashboardDecision, recentLines } from '../src/ma3/sendGate.js'
 import { statusCommand, tileStates } from '../src/ma3/liveLayout.js'
 import { parseScriptText, scriptToText } from '../src/ma3/showPlan.js'
 
@@ -159,4 +159,32 @@ test('header: "Sending to" and the green dot only with the link up, the console 
     assert.notEqual(h.dot, 'connected', JSON.stringify(s))
     assert.ok(!/Sending to/.test(h.text), h.text)
   }
+})
+
+test('header: a shut gate says the show\'s commands are held, never that nothing is sent, and keeps the count', () => {
+  const up = { ready: true, reachable: true, lastError: '', host: '10.0.0.50', port: 8000, sentCount: 13 }
+  assert.deepEqual(consoleHeader({ ...up, gateOk: false }), { dot: 'ready', text: 'Holding the show\'s commands · 10.0.0.50:8000 · 13 sent' })
+  assert.deepEqual(consoleHeader({ ...up, gateOk: true, reachable: null }), { dot: 'ready', text: 'Sending to 10.0.0.50:8000, no answer yet · 13 sent' })
+  assert.deepEqual(consoleHeader({ ...up, gateOk: true, lastError: 'send failed' }), { dot: 'ready', text: 'Console 10.0.0.50:8000: send failed · 13 sent' })
+  for (const gateOk of [true, false]) for (const reachable of [true, false, null]) for (const lastError of ['', 'x']) {
+    const h = consoleHeader({ ...up, gateOk, reachable, lastError })
+    assert.ok(!/^Not sending|Nothing sent/.test(h.text), h.text)
+    assert.match(h.text, /13 sent$/)
+  }
+})
+
+test('last commands: a run of Lua lines is one short line, everything else as sent, newest first', () => {
+  const e = (command, ok = true) => ({ ts: 1, command, ok })
+  const log = [
+    e('Lua "DP_SRC={}"'), e('Lua "DP_SRC[rawlen(DP_SRC)+1]=[==[x]==]"'), e('Lua "local s=table.concat(DP_SRC) DP_SRC=nil local f=assert(load(s)) f(\'h\',1,\'t\',1,2)"'),
+    e('Go+ Sequence 12'),
+    e('Lua "DP_SRC={}"'), e('Lua "local x=1"', false), e('Plugin DiscoPilot "build 1 1 1"'),
+    e('Lua "local u=require(\'socket\').udp()"'),
+  ]
+  const lines = recentLines(log)
+  assert.deepEqual(lines.map((l) => l.command), [
+    'Lua: console check', 'Plugin DiscoPilot "build 1 1 1"', 'Lua: plugin upload (2 lines)', 'Go+ Sequence 12', 'Lua: read show (3 lines)',
+  ])
+  assert.equal(lines[2].ok, false, 'a failed line marks its run')
+  assert.equal(recentLines(log, 2).length, 2)
 })

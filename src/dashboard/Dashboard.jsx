@@ -16,7 +16,7 @@ import { getProfile, TONIGHT_CONTEXTS } from '../profiles/genreProfiles.js'
 import { buildShowPlan } from '../ma3/showPlan.js'
 import { COLOUR_POOL, MOVEMENT_POOL } from '../engine/looks.js'
 import { currentGate, engine, onShowEvent, setGateTargets } from '../engine/show.js'
-import { consoleHeader, consoleKey, gateStatus, onTrustChange, ownProblems, planTargets, recordVerified, setSendAnyway } from '../ma3/sendGate.js'
+import { consoleHeader, consoleKey, recentLines, gateStatus, onTrustChange, ownProblems, planTargets, recordVerified, setSendAnyway } from '../ma3/sendGate.js'
 import * as oscClient from '../osc/client.js'
 import useAudioPipeline, { MIN_INPUT_GAIN, MAX_INPUT_GAIN } from './useAudioPipeline.js'
 import ConsolePanel from './ConsolePanel.jsx'
@@ -299,8 +299,7 @@ export default function Dashboard() {
   const profile = getProfile(displayGenre)
   const stageProfile = getProfile(stage.genre || 'unknown')
   const consoleStatus = oscClient.getStatus()
-  // The plugin upload's Lua lines are not commands an operator reads.
-  const recentCommands = oscClient.getLog().filter((e) => !/^Lua "/.test(e.command)).slice(-7).reverse()
+  const recentCommands = recentLines(oscClient.getLog())
   const hasShow = plan.groups.length > 0 || Object.keys(session.actions || {}).length > 0
   const header = consoleHeader({ ...consoleStatus, reachable: osc.reachable, lastError: consoleStatus.lastError || osc.lastError, gateOk: gate.ok, host: osc.host, port: osc.port })
 
@@ -511,7 +510,7 @@ export default function Dashboard() {
         </div>
         <div className={styles.meterLabel}><span>Last commands</span></div>
         <div className={styles.commandLog}>
-          {recentCommands.length === 0 && <div style={{ color: 'var(--label-2)' }}>Nothing sent yet.</div>}
+          {recentCommands.length === 0 && <div style={{ color: 'var(--label-2)' }}>{consoleStatus.sentCount ? `${consoleStatus.sentCount} sent: console status only so far.` : 'Nothing sent yet.'}</div>}
           {recentCommands.map((entry, i) => (
             <div
               key={`${entry.ts}-${i}`}
