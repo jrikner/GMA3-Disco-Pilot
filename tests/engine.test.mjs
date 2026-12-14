@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { createLightingEngine, listActions, lookHoldBeats, movementBpm } from '../src/engine/lightingEngine.js'
 import { QUIET_TO_BREAKDOWN_MS } from '../src/audio/sectionDetector.js'
 import { buildShowPlan } from '../src/ma3/showPlan.js'
+import { TEST_VALUES, testCommand } from '../src/ma3/commands.js'
 import { getProfile } from '../src/profiles/genreProfiles.js'
 import { sectionRow } from '../src/engine/looks.js'
 import { TILES, layoutView, statusCommand, tileStates } from '../src/ma3/liveLayout.js'
@@ -1250,4 +1251,17 @@ test('layered: an effect switched off and on again sends its master again (an Of
   const goto = on.findIndex((c) => c.startsWith(`Goto Sequence ${dimmer} `))
   const level = on.findIndex((c) => c.startsWith(`FaderMaster Sequence ${dimmer} At `))
   assert.ok(goto >= 0 && level > goto, on.join(' | '))
+})
+
+test('a Test press fills every placeholder an action can hold, and refuses one it has no value for', () => {
+  for (const p of [plan, layeredPlan]) {
+    for (const action of listActions(p)) {
+      // Labels name the placeholders too: {section} and {progress} live only in operator commands.
+      for (const [, key] of `${action.label} ${action.command}`.matchAll(/\{(\w+)\}/g)) assert.ok(key in TEST_VALUES, `${action.id}: {${key}}`)
+      assert.deepEqual(testCommand(action.command).missing, [], action.id)
+    }
+  }
+  const colour = listActions(layeredPlan).find((a) => a.id.startsWith('colour:'))
+  assert.match(testCommand(colour.command).command, /^Goto Sequence \d+ Cue 1 Fade 1$/)
+  assert.deepEqual(testCommand('Go+ Sequence 12 {speed}'), { command: 'Go+ Sequence 12 {speed}', missing: ['speed'] })
 })
