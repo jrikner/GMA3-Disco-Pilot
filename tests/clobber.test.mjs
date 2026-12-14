@@ -148,10 +148,17 @@ test('the build stops after Preview On unless the console confirms Preview', asy
   }
   // Before Preview On: not in Preview. After it: in Preview.
   for (const [after, expected] of [[false, 1], [null, 1], [true, commands.length]]) {
-    const { sent, result } = await send([false, after])
+    const { sent, result } = await send([false, after, false])
     assert.equal(sent.length, expected, String(after))
     assert.equal(result.success, after === true)
     assert.equal(sent[0], 'Preview On')
+  }
+  // After Preview Off the console must answer, out of Preview: silence means it is gone.
+  for (const end of [null, true]) {
+    const { sent, result } = await send([false, true, end])
+    assert.equal(sent.length, commands.length)
+    assert.equal(result.success, false, String(end))
+    assert.match(result.error, /did not answer/)
   }
   // Already in Preview (or no answer) when sending: nothing goes out.
   for (const before of [true, null]) assert.equal((await send([before, true])).sent.length, 0)

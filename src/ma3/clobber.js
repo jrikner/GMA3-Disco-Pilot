@@ -182,5 +182,11 @@ export async function runBuild(commands, { run, inPreview }) {
     return { success: false, sent: 1, error: 'The console did not confirm Preview, so nothing was stored. Check the console and send again.' }
   }
   const rest = await run(commands.slice(1), 1)
+  if (!rest.success) return { ...rest, sent: 1 + rest.sent }
+  // UDP sends succeed into a closed port: only an answer after Preview Off says the console took the build
+  // (onPC 2.5.1.1 quit 3.5 minutes into a build and the remaining commands still "sent").
+  if (await inPreview() !== false) {
+    return { success: false, sent: 1 + rest.sent, error: 'The console did not answer after the build, or is still in Preview. Check that grandMA3 is running and read the show again.' }
+  }
   return { ...rest, sent: 1 + rest.sent }
 }
