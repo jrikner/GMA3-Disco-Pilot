@@ -137,22 +137,7 @@ function updateDeniedMicrophonePermission() {
   sendMicrophonePermissionState()
 }
 
-const rendererCsp = [
-  "default-src 'self'",
-  isDev
-    ? "script-src 'self' 'unsafe-inline' 'unsafe-eval'"
-    // Essentia's WebAssembly glue builds functions from strings; without
-    // 'unsafe-eval' the packaged app cannot load the genre model at all.
-    // The window only ever loads the app's own files.
-    : "script-src 'self' 'unsafe-eval'",
-  "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data: blob:",
-  "font-src 'self' data:",
-  "connect-src 'self' http://localhost:5173 ws://localhost:5173 http://127.0.0.1:5173 ws://127.0.0.1:5173",
-  "media-src 'self' blob:",
-  "worker-src 'self' blob:",
-  "child-src 'self' blob:",
-].join('; ')
+const rendererCsp = require('./csp.cjs').rendererCsp({ isDev })
 
 function registerContentSecurityPolicy() {
   session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
