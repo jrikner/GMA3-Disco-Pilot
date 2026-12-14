@@ -61,6 +61,13 @@ export function createSendQueue({
 
   return (command, action) => {
     const key = KEEP.has(action) ? null : supersedeKey(command)
+    // An Off drops a queued master or temp raise of its sequence: raising either after the Off would start
+    // the sequence again. A queued level 0 stays. The restart Off (KEEP) is followed by its own raise.
+    const off = key?.startsWith('seq:') && /^Off /i.test(String(command).trim()) ? key.slice(4) : null
+    if (off) {
+      queue = queue.filter((q) => !(q.key === `level:${off}` || q.key === `temp:${off}`)
+        || !(Number(String(q.command).match(/\bAt\s+([\d.]+)/i)?.[1]) > 0))
+    }
     // A Goto/On/Off takes the place of the one it replaces; a level goes last. So a layer's Goto stays
     // ahead of its master raise (raising a master first would start the sequence at cue 1).
     const at = key?.startsWith('seq:') && !URGENT.has(action) ? queue.findIndex((q) => q.key === key) : -1

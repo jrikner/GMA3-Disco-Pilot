@@ -1235,3 +1235,19 @@ test('quiet: a manual drop pressed in a quiet breakdown releases its strobe whil
   assert.ok(!s.active.strobe)
   assert.equal(s.inDrop, false)
 })
+
+test('layered: an effect switched off and on again sends its master again (an Off drops a queued raise)', () => {
+  const { engine, take } = layeredRig()
+  engine.start()
+  engine.lockGenre('edm')
+  engine.triggerDrop()
+  const dimmer = layeredPlan.sequences.dimmer
+  assert.ok(take().some((c) => c.startsWith(`FaderMaster Sequence ${dimmer} At `)), 'the drop runs the dimmer effect')
+  engine.setDisabled('dimmer', true)
+  assert.ok(take().includes(`Off Sequence ${dimmer}`))
+  engine.setDisabled('dimmer', false)
+  const on = take()
+  const goto = on.findIndex((c) => c.startsWith(`Goto Sequence ${dimmer} `))
+  const level = on.findIndex((c) => c.startsWith(`FaderMaster Sequence ${dimmer} At `))
+  assert.ok(goto >= 0 && level > goto, on.join(' | '))
+})

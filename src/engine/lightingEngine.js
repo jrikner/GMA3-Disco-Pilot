@@ -415,7 +415,11 @@ export function createLightingEngine({
       state.layerSent[key] = sig
       state.active[key] = on
       if (on) emit(action, command, values)
-      else emit(`off:${key}`, seq[key] == null ? '' : sequenceOff(seq[key]))
+      else {
+        // The Off drops a master raise still queued (sendQueue.js): send the master again with the next Goto.
+        delete state.masters[key]
+        emit(`off:${key}`, seq[key] == null ? '' : sequenceOff(seq[key]))
+      }
     }
     // An effect layer's master (FaderMaster, read back on onPC 2.5.1.1): always after the layer's Goto,
     // since raising the master of a sequence that is off starts it at cue 1.
@@ -455,7 +459,8 @@ export function createLightingEngine({
       // into a breakdown it fades out on the temp (at 0 it stops); elsewhere it goes off at once (Off sets the temp to 0)
       if (entering && section === 'breakdown') { temp(0, seconds(FADE_BEATS.breakdown)); return }
       state.temps.movement = 0
-      emit('off:movement', seq.movement == null ? '' : sequenceOff(seq.movement))
+      delete state.masters.movement
+      emit('off:movement',seq.movement == null ? '' : sequenceOff(seq.movement))
     }
     const movement = Boolean(s.movement) && allowed('movement')
     const dimmer = Boolean(s.dimmer) && allowed('dimmer')
