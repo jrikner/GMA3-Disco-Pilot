@@ -6,6 +6,8 @@ import { buildShowPlan } from '../src/ma3/showPlan.js'
 import { TEST_VALUES, testCommand } from '../src/ma3/commands.js'
 import { getProfile } from '../src/profiles/genreProfiles.js'
 import { sectionRow } from '../src/engine/looks.js'
+import { frameStep } from '../src/dashboard/frameStep.js'
+import { createGenrePipeline } from '../src/audio/genreHeuristics.js'
 import { TILES, applyPress, layoutView, statusCommand, tileStates } from '../src/ma3/liveLayout.js'
 
 // The old 24-cue layout, kept as the fallback (`looks: 'cues'`); the layered engine is tested below.
@@ -1249,6 +1251,47 @@ test('freeze: a drop then Freeze still ends the strobe at its deadline and relea
     assert.deepEqual(sent.map((x) => x.action), ['off:strobe'], sent.map((x) => x.command).join(' · '))
     assert.ok(sent[0].t - 1_005_000 <= 8100, `strobe off at ${sent[0].t}`)
     assert.equal(engine.getState().active.hit, false)
+  }
+})
+
+test('freeze through the dashboard\'s frame step: frames stop at the guard and the strobe still ends at its bars', () => {
+  const { engine, sent, advance } = quietRig()
+  const pipeline = createGenrePipeline()
+  const step = (frozen) => frameStep(frame({ bpm: 120, rms: 0.2 }), { frozen, locked: 'edm', pipeline, applyGenre: () => {}, engine })
+  engine.triggerDrop()
+  for (let i = 0; i < 5; i++) { advance(100); step(false) }
+  engine.setFrozen(true)
+  assert.equal(engine.getState().active.strobe, true, 'strobe running when Freeze is pressed')
+  sent.length = 0
+  let reached = 0
+  const onFrame = engine.onFrame
+  engine.onFrame = (f) => { reached++; onFrame(f) }
+  for (let i = 0; i < 1200; i++) { advance(100); step(true) }
+  assert.equal(reached, 0, 'the frozen guard passes no frame to the engine')
+  assert.deepEqual(sent.map((x) => x.action), ['off:strobe'], sent.map((x) => x.command).join(' · '))
+  assert.ok(sent[0].t - 1_005_000 <= 8100, `strobe off at ${sent[0].t}`)
+})
+
+test('a drop and then no frames at all (the input vanished): the strobe still ends at its bars', () => {
+  const { engine, sent, advance } = quietRig()
+  engine.triggerDrop()
+  assert.equal(engine.getState().active.strobe, true)
+  sent.length = 0
+  for (let i = 0; i < 1200; i++) advance(100)
+  assert.ok(sent.some((x) => x.action === 'off:strobe'), sent.map((x) => x.command).join(' · '))
+  assert.ok(!engine.getState().active.strobe)
+  assert.ok(sent.find((x) => x.action === 'off:strobe').t - 1_005_000 <= 8100)
+})
+
+test('the strobe timer sends nothing after stop or blackout', () => {
+  for (const end of ['stop', 'blackout']) {
+    const { engine, sent, advance } = quietRig()
+    engine.triggerDrop()
+    if (end === 'stop') engine.stop()
+    else engine.setBlackout(true)
+    sent.length = 0
+    for (let i = 0; i < 1200; i++) advance(100)
+    assert.deepEqual(sent, [], `${end}: ${sent.map((x) => x.command).join(' · ')}`)
   }
 })
 

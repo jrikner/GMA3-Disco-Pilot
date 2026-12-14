@@ -16,6 +16,7 @@ import {
   initGenreDetector, startGenreDetector, stopGenreDetector, getGenreDetectorStatus,
 } from '../audio/genreDetector.js'
 import { createGenrePipeline } from '../audio/genreHeuristics.js'
+import { frameStep } from './frameStep.js'
 import { engine } from '../engine/show.js'
 
 export const MIN_INPUT_GAIN = 0.25
@@ -112,23 +113,18 @@ export default function useAudioPipeline() {
     const noSignal = now - lastSignalAtRef.current >= NO_SIGNAL_MS
     if (noSignal !== Boolean(state.live.noSignal)) updateLive({ noSignal })
 
-    if (state.overrides.holdFreeze) return
-
-    updateLive({
-      // The detector reports its 120 default over silence: show no tempo rather than one nobody played.
-      bpm: frame.isSilent ? null : bpm,
-      energy: frame.energy,
-      spectralCentroid: frame.spectralCentroid,
-      rms: frame.rms,
-      isSilent: frame.isSilent,
-    })
-
-    // Before the model's first verdict (or with no model at all), tempo alone may pick a genre.
-    const before = genrePipelineRef.current.genre
-    const genre = genrePipelineRef.current.onFrame(bpm, { silent: frame.isSilent })
-    if (!locked && genre !== before) applyGenre(genre, 0.25)
-
-    engine.onFrame(frame)
+    const frozen = Boolean(state.overrides.holdFreeze)
+    if (!frozen) {
+      updateLive({
+        // The detector reports its 120 default over silence: show no tempo rather than one nobody played.
+        bpm: frame.isSilent ? null : bpm,
+        energy: frame.energy,
+        spectralCentroid: frame.spectralCentroid,
+        rms: frame.rms,
+        isSilent: frame.isSilent,
+      })
+    }
+    frameStep(frame, { frozen, locked, pipeline: genrePipelineRef.current, applyGenre, engine })
   }, [applyGenre, updateLive])
 
   const handleGenreResult = useCallback((result) => {

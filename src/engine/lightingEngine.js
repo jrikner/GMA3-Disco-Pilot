@@ -59,6 +59,8 @@ const UNSURE_AGREE_BPM = 2
 const UNSURE_MIN_ONSETS = 6
 const DROP_PULSE_BEATS = 16
 const HIT_MIN_MS = 180
+// ponytail: a running strobe is re-checked at the frame rate by its own timer; an exact deadline timer if this ever costs
+const STROBE_CHECK_MS = 100
 // ponytail: guessed, not tuned. The bar tracker's downbeat confidence (0.25 is chance) above which
 // look changes wait for a phrase start; the tracker is at chance on real music so far.
 const DOWNBEAT_CONFIDENT = 0.6
@@ -165,6 +167,7 @@ export function createLightingEngine({
     level: 0, // the song's running level (rms)
   }
   let hitTimer = null
+  let strobeTimer = null // ends a running strobe at its bars without frames (Freeze, a lost input)
   let bpmWindow = [] // [{ t, bpm }] of recent non-silent frames
   let unsure = null // { since, lo, hi, values } the run of agreeing unsure readings
   let onsets = [] // times of the onsets in the last UNSURE_JUMP_HOLD_MS
@@ -191,6 +194,19 @@ export function createLightingEngine({
     if (!force && Boolean(state.active[key]) === on) return
     state.active[key] = on
     emit(`${on ? 'on' : 'off'}:${key}`, number == null ? '' : (on ? sequenceOn(number) : sequenceOff(number)))
+    if (key === 'strobe') watchStrobe()
+  }
+
+  /** While the strobe runs, check its bars on a timer: frames may stop (Freeze holds them, an input may vanish). */
+  function watchStrobe() {
+    if (!state.active.strobe) { if (strobeTimer) clearTimer(strobeTimer); strobeTimer = null; return }
+    if (strobeTimer) return
+    strobeTimer = setTimer(() => {
+      strobeTimer = null
+      if (!state.running || state.blackout || !layered()) return
+      strobeDue()
+      watchStrobe()
+    }, STROBE_CHECK_MS)
   }
 
   function sendLook(fadeSeconds) {
@@ -558,7 +574,7 @@ export function createLightingEngine({
     applySequences()
   }
 
-  /** Frozen: switch the strobe off once its bars have run out, and change nothing else. */
+  /** Switch the strobe off once its bars have run out, and change nothing else. */
   function strobeDue() {
     const { section, since, strong } = currentSection()
     const s = sectionState(state.identity, state.genre || fallbackGenre, section, state.buildPeak, (now() - since) / (4 * beatMs()), strong ? Infinity : state.drops, { unsure: strong })
@@ -597,6 +613,7 @@ export function createLightingEngine({
     stop() {
       state.running = false
       if (hitTimer) { clearTimer(hitTimer); hitTimer = null }
+      if (strobeTimer) { clearTimer(strobeTimer); strobeTimer = null }
       songDetector.reset()
       resetSections()
     },
@@ -639,8 +656,8 @@ export function createLightingEngine({
     /** Called ~10×/s with the BPM detector frame. */
     onFrame(frame = {}) {
       if (!state.running) return
-      // Freeze holds the look, but a running strobe still ends at its own deadline (the hit ends by its timer).
-      if (state.frozen) { if (state.active.strobe && layered() && !state.blackout) strobeDue(); return }
+      // Freeze holds the look; a running strobe still ends at its bars by its own timer (watchStrobe), as the hit does.
+      if (state.frozen) return
       const t = now()
       state.silent = Boolean(frame.isSilent)
       // Quiet from the first silent or far-below-level frame (the detector calls it silent only ~3 s in).
@@ -799,6 +816,7 @@ export function createLightingEngine({
       if (next) {
         state.blackout = true
         if (hitTimer) { clearTimer(hitTimer); hitTimer = null }
+        if (strobeTimer) { clearTimer(strobeTimer); strobeTimer = null }
         sendDark()
         emit('blackout', '')
       } else {
