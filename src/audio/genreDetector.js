@@ -1,6 +1,6 @@
 import * as tf from '@tensorflow/tfjs'
 import { getAppAssetUrl } from '../utils/appAssetUrl.js'
-import { APP_GENRES, buildGenreScoreMap, mapDiscogsLabelToGenre, parseDiscogsLabel } from './genreTaxonomy.js'
+import { APP_GENRES, buildGenreScoreMap, mapDiscogsLabelToGenre } from './genreTaxonomy.js'
 
 const ANALYSIS_INTERVAL_MS = 5000
 const MODEL_SAMPLE_RATE = 16000
@@ -678,31 +678,13 @@ async function predictMaest(samples) {
   }
 }
 
+/** Each genre's score is the sum of its labels' probabilities, so a genre's size does not count against it. */
 function aggregateDiscogsScores(logits) {
   const genreScores = buildGenreScoreMap()
-  const genreHits = buildGenreScoreMap()
-
-  const labeledScores = logits
-    .map((score, index) => ({
-      label: modelLabels[index] || `label_${index}`,
-      score: Number(score) || 0,
-      parsed: parseDiscogsLabel(modelLabels[index] || `label_${index}`),
-    }))
-    .filter((entry) => Number.isFinite(entry.score) && entry.score > 0)
-    .sort((a, b) => b.score - a.score)
-
-  labeledScores.forEach((entry, index) => {
-    const mappedGenre = mapDiscogsLabelToGenre(entry.parsed)
-    const rankWeight = 1 - ((index / Math.max(1, labeledScores.length)) * 0.35)
-    genreScores[mappedGenre] += entry.score * rankWeight
-    genreHits[mappedGenre] += 1
+  logits.forEach((score, index) => {
+    const value = Number(score)
+    if (Number.isFinite(value) && value > 0) genreScores[mapDiscogsLabelToGenre(modelLabels[index] || '')] += value
   })
-
-  for (const genre of APP_GENRES) {
-    const hits = Math.max(1, genreHits[genre])
-    genreScores[genre] /= hits
-  }
-
   return normalizeScoreMap(genreScores)
 }
 

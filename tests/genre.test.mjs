@@ -118,3 +118,24 @@ test('a provisional verdict comes within 12 s and the full window replaces it', 
   assert.equal(results.at(-1).provisional, false, 'full-window verdicts replace it')
   g.stopGenreDetector()
 })
+
+test('a genre scores the sum of its labels, so many labels do not count against it', async () => {
+  const g = await import('../src/audio/genreDetector.js')
+  const labels = Object.values(DISCOGS_GENRE_TABLE).flat()
+  // Spread mass over five rock styles (0.5 in all) against one strong eighties style (0.35):
+  // averaging per genre would divide rock by its 130-odd labels and call it eighties.
+  const window = (weights) => labels.map((l) => weights[l] ?? 0.001)
+  const cases = [
+    ['rock', { 'Rock---Punk': 0.1, 'Rock---Ska': 0.1, 'Rock---Pop Rock': 0.1, 'Rock---Alternative Rock': 0.1, 'Rock---Indie Rock': 0.1, 'Electronic---Synth-pop': 0.35 }],
+    ['eighties', { 'Electronic---Synth-pop': 0.6, 'Electronic---New Wave': 0.3, 'Electronic---House': 0.2 }],
+    ['latin', { 'Latin---Salsa': 0.5, 'Latin---Cumbia': 0.2, 'Pop---Vocal': 0.2 }],
+    ['corporate', { 'Electronic---Ambient': 0.5, 'Classical---Modern': 0.3, 'Electronic---House': 0.2 }],
+  ]
+  for (const [genre, weights] of cases) {
+    g.useGenreModelForTest({ labels, predict: async () => window(weights) })
+    const { tick, feed, results } = await startDetector(g)
+    for (let i = 0; i < 8; i += 1) { feed(5); await tick() }
+    assert.equal(results.at(-1).genre, genre)
+    g.stopGenreDetector()
+  }
+})
