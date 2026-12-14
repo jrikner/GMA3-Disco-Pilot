@@ -9,10 +9,11 @@ import { engine } from '../engine/show.js'
 import * as oscClient from '../osc/client.js'
 import { pickReplyAddress } from '../ma3/importShow.js'
 import {
-  applyPress, layoutView, statusCommand, tileStates, KEEPALIVE_MS, LIVE_PORT, PRESS_ADDRESS,
+  applyPress, layoutView, pressFromAllowed, statusCommand, tileStates, KEEPALIVE_MS, LIVE_PORT, PRESS_ADDRESS,
 } from '../ma3/liveLayout.js'
 
 const TICK_MS = 1000 // at most one status command a second reaches the console
+const DROP_LOG_EVERY = 100 // a flood of foreign presses must not push the commands out of the log
 
 /**
  * @param {{ enabled: boolean, white: boolean, controls: object }} options
@@ -31,6 +32,7 @@ export default function useLiveLayout({ enabled, white, controls }) {
     let sent = []
     let lastFull = 0
     let soon = null
+    let dropped = 0
 
     const push = () => {
       if (!oscClient.isReady()) return
@@ -54,8 +56,14 @@ export default function useLiveLayout({ enabled, white, controls }) {
     }
 
     void api.oscStartReceive({ port: LIVE_PORT })
-    const stopListening = api.onOscReceived(({ address, args }) => {
+    const stopListening = api.onOscReceived(({ address, args, from }) => {
       if (address !== PRESS_ADDRESS) return
+      const status = oscClient.getStatus()
+      if (!pressFromAllowed(from, { consoleHost: status.host, localAddresses: status.localAddresses })) {
+        dropped += 1
+        if (dropped % DROP_LOG_EVERY === 1) oscClient.note(`Ignored a layout press from ${from || 'an unknown address'}: only the console may press (${dropped} ignored)`)
+        return
+      }
       if (!applyPress(args?.[0], controlsRef.current)) return
       // Show the result of a press right away instead of on the next tick.
       clearTimeout(soon)
