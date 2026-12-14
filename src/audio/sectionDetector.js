@@ -2,19 +2,35 @@
  * Live section detector: verse, build, drop or breakdown (GLOSSARY.md), causally, one
  * bpmDetector frame (~93 ms) at a time. Pure: no audio, no clock, no globals.
  *
- * Levels are relative to the track's own, so loudness and genre matter little: "bass" is the
+ * Levels are relative to the track's own, so loudness matters little and genre is not used: "bass" is the
  * low band against a high percentile of itself over the last minutes (the reference).
  *   breakdown  the bass has been away for a while (low against the reference, or thin against
  *              the mids). The detector starts here: no groove has been heard yet. It leaves on
  *              a step in the bass, or on bass plus a confident tempo (started mid-groove).
- *   build      a breakdown whose spectral flux is rising (riser, snare roll)
- *   drop       the bass steps back after a real breakdown or build, or steps up from a thin
- *              verse to full; reported when the return is confirmed, held for 16 bars
+ *   build      a breakdown whose spectral flux has been rising for 2 bars (riser, snare
+ *              roll); it ends only when the flux has been falling as long. buildProgress only rises
+ *              within one quiet stretch
+ *   drop       armed by a breakdown or build, fired on the first frames the bass is back from
+ *              really away, loud; or, un-armed, a step from a thin verse to full that holds half
+ *              a bar. Held for 16 bars at most; ends sooner when the loudness falls for 2 bars
+ *              (verse) or the bass leaves (breakdown)
  *   verse      bass present otherwise
- * Tempo is used only for the length of a bar (bar and phrase position are not trusted yet).
+ * A section holds 2 bars unless a drop fires (or the bass is back from a dip).
+ * Tempo is used only for the length of a bar (bar and phrase position are not trusted yet; on the
+ * tuning set, real and false drops landed at the same bar counts after the bass left, mod 4 and mod 8 too).
+ *
+ * Every frame of a drop carries dropConfirmed (true only for a drop out of a build) and dropStrength
+ * (1 when confirmed, else the time the bass was away over CONFIRM_BARS, capped at 1); 0 outside drops.
+ * The engine strobes only on confirmed drops.
+ *
+ * Loudness ("loud") is rms against a high percentile of its own slow EMA, like the bass.
  *
  * Constants marked "fitted" were swept on the eval tuning set (11 tracks, 5 genres);
- * the others were set from the definitions and left alone.
+ * the others were set from the definitions and left alone. Fitted: BASS_AWAY, THIN, AWAY_S,
+ * BASS_BACK, QUIET_BARS, HEARD_BARS, STEP_FROM, STEP_TO, BUILD_RISE, ARM_BACK, ARM_FRAMES,
+ * PRE_MAX, LOUD, DROP_FALL, STEP_BARS. Principled: the rest (EMA rates,
+ * reference percentile and length, bar counts from the definitions: DWELL_BARS, RISE_BARS,
+ * CONFIRM_BARS, FALL_BARS, HOLD_BARS, BUILD_BARS, DROP_BARS).
  */
 
 const EMA_FAST = 0.5      // per frame: bass return, ~0.1 s
@@ -36,33 +52,59 @@ const STEP_FROM = 0.5     // fitted: in a verse, bass under this share for the l
 const STEP_TO = 0.9       // fitted: ...then over this share is a drop too
 const INIT_BARS = 2       // started mid-groove: bass present this long...
 const GROOVE_TC = 0.15    // ...with the tempo tracker this sure of a beat is verse, no jump needed
-const DROP_BARS = 16      // a drop holds this long, then verse
 const EMA_TREND = 0.05    // per frame: spectral flux for the build trend, ~2 s
 const RISE_S = 8          // flux trend window
 const BUILD_RISE = 1.15   // fitted: flux up this much over RISE_S turns a breakdown into a build
 const BUILD_FALL = 0.95   // and down to this turns it back
 const BUILD_BARS = 8      // expected build length, for buildProgress
-
-// Per-genre sensitivity, fitted on the four EDM and four hip-hop tuning tracks: hip-hop's sparse
-// 808 dips without leaving and its breakdowns stay bassier; EDM breakdowns keep some sub.
-// ponytail: fitted on four tracks a genre; any other genre, or none, uses the defaults above.
-const GENRE = {
-  edm: { away: 0.5 },
-  hiphop: { away: 0.3, thin: 1.5 },
-}
+const ARM_BACK = 0.9      // fitted: armed (in a breakdown or build), a raw frame over this share of the reference...
+const ARM_FRAMES = 2      // fitted: ...this many frames running (one frame alone is often a stray hit)...
+const ARM_JUMP = 2        // ...the first of them this many times the raw bass of the PRE_S before...
+const PRE_S = 0.5
+const PRE_MAX = 0.4       // fitted: ...which was under this share of the reference (the bass was really away) is the drop
+const LOUD = 0.85         // fitted: and every drop is a loud moment: the frame's rms this share of the loudness reference
+const DROP_FALL = 0.8     // fitted: a drop ends (verse) when the slow loudness stays under this share of that reference...
+const FALL_BARS = 2       // ...this long; or when the bass leaves (breakdown)
+// ponytail: the engine tests expect a drop to end after 16 bars; the loudness rule alone would hold
+// drops to the next section (as the owner marks them). Lift this cap together with those tests.
+const DROP_BARS = 16      // a drop holds at most this long, then verse
+const DWELL_BARS = 2      // no section change sooner than this, unless a drop fires or the bass is back
+const RISE_BARS = 2       // the build evidence (rising flux) holds this long before build starts; gone this long, it ends
+const CONFIRM_BARS = 4    // an unconfirmed drop out of a quiet stretch this long has dropStrength 1
+const STEP_BARS = 0.5     // fitted: un-armed (a step from a thin verse), the step must hold this long
 
 // Bar length from a tempo folded into 90..180 bpm, so a half-time reading does not double it.
 const barMs = (bpm) => { let b = bpm > 0 ? bpm : 120; while (b < 90) b *= 2; while (b > 180) b /= 2; return 240000 / b }
 
+/** A high percentile of a value over about the last three minutes. */
+function reference() {
+  const recent = [], sorted = [] // in arrival order and sorted
+  return (v) => {
+    // ponytail: sorted-array insert per frame, O(REF_FRAMES); a histogram if frames get faster
+    sorted.splice(sortedIndex(sorted, v), 0, v)
+    recent.push(v)
+    if (recent.length > REF_FRAMES) sorted.splice(sortedIndex(sorted, recent.shift()), 1)
+    return sorted[Math.floor(REF_PCT * (sorted.length - 1))]
+  }
+}
+
 const sortedIndex = (a, v) => { let lo = 0, hi = a.length; while (lo < hi) { const m = (lo + hi) >> 1; if (a[m] < v) lo = m + 1; else hi = m } return lo }
 
-/** genre: one of the app's genres (genreTaxonomy.js), or nothing for the defaults. */
-export function createSectionDetector({ genre } = {}) {
-  const away = GENRE[genre]?.away ?? BASS_AWAY, thinRatio = GENRE[genre]?.thin ?? THIN
+/**
+ * No genre: live, the genre is unknown for the first seconds and wrong most of the time, and a per-genre
+ * table bought 2 points on the tuning set only with the labelled (perfect) genre. One detector per song.
+ */
+export function createSectionDetector() {
   let fast = 0, slow = 0, mid = 0, flux = null, ref = 0 // bass EMAs start at zero, so a click at the start is no level
   let section = 'breakdown', heard = false, start = null, quietSince = null, since = null, awaySince = null, qMin = Infinity, presentSince = null, backSince = null, stepSince = null
   const levels = [] // [ms, flux, slow bass], the last RISE_S seconds
-  const recent = [], sorted = [] // slow bass, in arrival order and sorted
+  const lows = [] // [ms, raw bass], the last PRE_S
+  let run = 0, pre = Infinity, runLow = 0
+  let loud = 0, risingSince = null, fallingSince = null, softSince = null, buildStart = null, progress = 0
+  let dropConfirmed = false, dropStrength = 0
+  let leftAt = null // when the bass left, for this quiet stretch
+  const bassRef = reference(), loudnessRef = reference()
+  let loudRef = 0
 
   function update(frame = {}) {
     const now = frame.nowMs ?? 0
@@ -72,63 +114,92 @@ export function createSectionDetector({ genre } = {}) {
     fast += EMA_FAST * (low - fast)
     slow += EMA_SLOW * (low - slow)
     mid += EMA_SLOW * ((frame.midBandEnergy ?? 0) - mid)
-    const thin = slow < thinRatio * mid // spectrally thin: little bass for the mids, whatever the loudness
+    const thin = slow < THIN * mid // spectrally thin: little bass for the mids, whatever the loudness
     const fl = frame.spectralFlux ?? 0
     flux = flux ? flux + EMA_TREND * (fl - flux) : fl // starts at the first real value (the first frame's flux is 0)
     start ??= now
-    // the reference: a high percentile of the slow bass over the last few minutes
-    // ponytail: sorted-array insert per frame, O(REF_FRAMES); a histogram if frames get faster
-    if (now - start >= WARM_S * 1000) {
-      sorted.splice(sortedIndex(sorted, slow), 0, slow)
-      recent.push(slow)
-      if (recent.length > REF_FRAMES) sorted.splice(sortedIndex(sorted, recent.shift()), 1)
-    }
-    ref = sorted.length ? sorted[Math.floor(REF_PCT * (sorted.length - 1))] : slow
+    const rms = frame.rms ?? 0
+    loud += EMA_SLOW * (rms - loud)
+    // the references: a high percentile of the slow bass and loudness over the last few minutes
+    const warm = now - start >= WARM_S * 1000
+    ref = warm ? bassRef(slow) : (ref || slow)
+    loudRef = warm ? loudnessRef(loud) : 0
+    const full = rms >= LOUD * loudRef // a loud moment (before the reference exists, anything is)
     since ??= now
     levels.push([now, flux, slow])
     while (levels.length > 1 && now - levels[1][0] >= RISE_S * 1000) levels.shift()
 
     // away, with a grace period so one loud frame does not restart the clock
-    if ((ref > 0 && slow < away * ref) || thin) { awaySince ??= now; presentSince = null }
+    if ((ref > 0 && slow < BASS_AWAY * ref) || thin) { awaySince ??= now; presentSince = null }
     else { presentSince ??= now; if (now - presentSince >= AWAY_GRACE_S * 1000) awaySince = null }
     // the lowest bass of this stretch away (the EMA's first rise from zero is not a low)
     qMin = awaySince != null || quiet ? (now - start < WARM_S * 1000 ? qMin : Math.min(qMin, slow)) : Infinity
     // back: near the reference, and a step up from the stretch's low (not a slow fade-in)
-    backSince = ref > 0 && fast >= thinRatio * mid && fast > BASS_BACK * ref && fast > RETURN_JUMP * qMin ? (backSince ?? now) : null
+    backSince = ref > 0 && fast >= THIN * mid && fast > BASS_BACK * ref && fast > RETURN_JUMP * qMin ? (backSince ?? now) : null
 
     // a step up in the bass from a verse: the beat or the full bass coming in
-    let pre = 0, n = 0
-    for (const [t, , b] of levels) if (now - t >= 1000 && now - t < 4000) { pre += b; n++ }
-    stepSince = n && fast > STEP_TO * ref && pre / n < STEP_FROM * ref ? (stepSince ?? now) : null
+    let before = 0, n = 0
+    for (const [t, , b] of levels) if (now - t >= 1000 && now - t < 4000) { before += b; n++ }
+    stepSince = n && fast > STEP_TO * ref && before / n < STEP_FROM * ref ? (stepSince ?? now) : null
+
+    // pre: the mean raw bass of the PRE_S before the latest run of frames over ARM_BACK
+    const over = low > ARM_BACK * ref && low >= THIN * mid
+    run = over ? run + 1 : 0
+    if (run === 1) { let p = 0; for (const [, l] of lows) p += l; pre = lows.length ? p / lows.length : Infinity; runLow = low }
+    lows.push([now, low])
+    while (now - lows[0][0] > PRE_S * 1000) lows.shift()
+    const armed = quiet && heard && now - quietSince >= QUIET_BARS * bar
+    const landed = armed && run >= ARM_FRAMES && runLow > ARM_JUMP * pre && pre < PRE_MAX * ref && full
+    const trend = now - levels[0][0] >= (RISE_S - 0.5) * 1000 && levels[0][1] > 0
+    risingSince = trend && flux > BUILD_RISE * levels[0][1] ? (risingSince ?? now) : null
+    fallingSince = trend && flux < BUILD_FALL * levels[0][1] ? (fallingSince ?? now) : null
+    softSince = section === 'drop' && loud < DROP_FALL * loudRef ? (softSince ?? now) : null
 
     let next = section
-    if (quiet) {
-      const full = now - levels[0][0] >= (RISE_S - 0.5) * 1000 && levels[0][1] > 0
-      const rising = full && flux > BUILD_RISE * levels[0][1]
-      const falling = full && flux < BUILD_FALL * levels[0][1]
-      if (backSince != null && now - backSince >= BACK_S * 1000) next = heard && now - quietSince >= QUIET_BARS * bar ? 'drop' : 'verse'
+    if (landed) next = 'drop'
+    else if (quiet) {
+      if (backSince != null && now - backSince >= BACK_S * 1000) next = heard && now - quietSince >= QUIET_BARS * bar && full ? 'drop' : 'verse'
       else if (!heard && awaySince == null && now - presentSince >= INIT_BARS * bar && (frame.tempoConfidence ?? 0) >= GROOVE_TC) next = 'verse'
-      else if (section === 'breakdown' && rising) next = 'build'
-      else if (section === 'build' && falling) next = 'breakdown'
+      else if (section === 'breakdown' && risingSince != null && now - risingSince >= RISE_BARS * bar) next = 'build'
+      else if (section === 'build' && fallingSince != null && now - fallingSince >= RISE_BARS * bar) next = 'breakdown'
     } else if (awaySince != null && now - Math.max(awaySince, since) >= AWAY_S * 1000 && now - since >= HOLD_BARS * bar) {
       next = 'breakdown'
-    } else if (section === 'verse' && heard && stepSince != null && now - stepSince >= BACK_S * 1000) {
+    } else if (section === 'verse' && heard && stepSince != null && now - stepSince >= STEP_BARS * bar && full) {
       next = 'drop'
-    } else if (section === 'drop' && now - since >= DROP_BARS * bar) {
+    } else if (section === 'drop' && ((softSince != null && now - softSince >= FALL_BARS * bar) || now - since >= DROP_BARS * bar)) {
       next = 'verse'
     }
+    // a section holds DWELL_BARS, unless a drop fires or the bass is back (a breakdown that was only a dip)
+    if (next !== section && next !== 'drop' && !(quiet && next === 'verse') && now - since < DWELL_BARS * bar) next = section
 
     // the first bass of a track only sets the reference: it is verse, not a drop
     if (!quiet && now - since >= HEARD_BARS * bar) heard = true
     const changed = next !== section
+    let drop
     if (changed) {
-      if (!quiet) quietSince = now
+      // what led to a drop: how long the bass was away and how long the build ran (the eval's histograms)
+      if (next === 'drop') {
+        const quietMs = quiet ? now - leftAt : 0
+        // confirmed: fired from a build (entered after its rise held RISE_BARS). Out of a long quiet stretch alone was confirmed too at
+        // first, but half of those were a verse returning (precision 58% against 71% for builds only).
+        // ponytail: dropStrength (the time the bass was away over CONFIRM_BARS) separated real from false
+        // unconfirmed drops no better than chance on the tuning set; a better cue replaces it, the field stays.
+        dropConfirmed = section === 'build'
+        dropStrength = dropConfirmed ? 1 : Math.min(1, quietMs / (CONFIRM_BARS * bar))
+        drop = { quietMs, buildMs: quiet && buildStart != null ? now - buildStart : 0, barMs: bar, dropConfirmed, dropStrength }
+      }
+      if (!quiet) { quietSince = now; leftAt = awaySince ?? now }
       since = now
       section = next
     }
-    const buildProgress = section === 'build' ? Math.min(1, (now - since) / (BUILD_BARS * bar)) : 0
-    const confidence = ref > 0 ? Math.min(1, Math.abs(slow / ref - (away + BASS_BACK) / 2) * 4) : 0
-    return { section, changed, confidence, sinceMs: now - since, buildProgress }
+    // one build is the build part of one quiet stretch: its progress only rises, whatever the reading does
+    if (!(section === 'breakdown' || section === 'build')) { buildStart = null; progress = 0 }
+    else if (section === 'build') { buildStart ??= risingSince ?? now; // the build began when its rise did
+       progress = Math.max(progress, Math.min(1, (now - buildStart) / (BUILD_BARS * bar))) }
+    const buildProgress = section === 'build' ? progress : 0
+    const confidence = ref > 0 ? Math.min(1, Math.abs(slow / ref - (BASS_AWAY + BASS_BACK) / 2) * 4) : 0
+    if (section !== 'drop') { dropConfirmed = false; dropStrength = 0 }
+    return { section, changed, confidence, sinceMs: now - since, buildProgress, dropConfirmed, dropStrength, drop }
   }
 
   return { update }

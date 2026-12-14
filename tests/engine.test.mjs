@@ -258,13 +258,13 @@ test('action list covers every command the engine sent in a busy run', () => {
 const FRAME_MS = 4096 / 44.1 // the tempo detector's frame rate
 const seeded = (seed) => () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32)
 
-/** 8 s without bass, a verse to 30 s, a breakdown that turns into a build, the drop at 46 s, then 34 s of drop and verse. */
+/** 8 s without bass, a verse to 26 s, a breakdown that turns into a 12 s build, the drop at 46 s, then 34 s of drop and verse. */
 function plantedSong() {
   const r = seeded(7), frames = []
   for (let t = 0; t < 80; t += FRAME_MS / 1000) {
     let low = 1, rms = 0.3
     if (t < 8) { low = 0.08; rms = 0.12 }
-    if (t >= 30 && t < 46) { low = 0.08; rms = t < 38 ? 0.12 : Math.min(0.3, 0.12 * 1.12 ** (t - 38)) }
+    if (t >= 26 && t < 46) { low = 0.08; rms = t < 34 ? 0.12 : Math.min(0.3, 0.12 * 1.08 ** (t - 34)) }
     frames.push(frame({
       t, energy: rms, rms, lowBandEnergy: low * (0.9 + 0.2 * r()), midBandEnergy: 0.2, spectralFlux: rms * 10 * (0.9 + 0.2 * r()),
     }))
@@ -320,7 +320,7 @@ test('sections: breakdown, build and drop set state and fire their actions; the 
 
   // build progress goes out during the build, at most 4 times a second
   const progress = sent.filter((s) => s.action === 'buildProgress')
-  assert.ok(progress.filter((s) => at(s) > 38 && at(s) < 47).length >= 4, `${progress.length} build updates`)
+  assert.ok(progress.filter((s) => at(s) > 34 && at(s) < 47).length >= 4, `${progress.length} build updates`)
   for (let i = 1; i < progress.length; i++) assert.ok(progress[i].t - progress[i - 1].t >= 250)
   assert.ok(progress.every((s) => at(s) < 47), 'none after the drop')
 })
