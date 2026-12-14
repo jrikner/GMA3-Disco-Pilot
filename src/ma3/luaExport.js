@@ -52,6 +52,10 @@ export function generateLuaPlugin(commands = []) {
       '    end',
       '  end',
     ] : []),
+    ...targets.presets.map((t) => {
+      const [pool, no] = t.no.split('.')
+      return `  do local pools = DataPool().PresetPools local pool = pools and pools[${pool}] local p = pool and pool[${no}] if not pool then found[#found + 1] = 'preset pool ${pool} could not be read' elseif p and not own(p.Name, ${t.label == null ? 'nil' : luaString(t.label)}) then found[#found + 1] = 'Preset ${t.no} holds ' .. tostring(p.Name) end end`
+    }),
     `  for _, t in ipairs(${luaTargets(targets.speedMasters)}) do`,
     '    local m = ShowData().Masters.Speed[t[1]]',
     "    local refs = m and rawlen(m:GetReferences() or {}) or 0",

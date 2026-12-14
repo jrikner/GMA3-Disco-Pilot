@@ -188,7 +188,8 @@ function recommendGroupPositions(dump, groups) {
 
 function recommendNumbers(dump, show) {
   // The layered build writes MAtricks of the same numbers as its sequences: either taken makes a block unfree.
-  const used = new Set([...(dump.seqUsed || []), ...(dump.mat || []).map((m) => m.no)])
+  // and, layered, its own presets from the same number in a few preset pools
+  const used = new Set([...(dump.seqUsed || []), ...(dump.mat || []).map((m) => m.no), ...(dump.presets || []).map((p) => p.no)])
   // the block holds the sequences and, from the same start, one MAtricks per variant
   const size = Math.max(SEQUENCE_SLOTS.length, MATRICKS_POOL.length)
   // Past the block the reader checked nothing is known, so a start there is not free.

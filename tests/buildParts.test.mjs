@@ -11,11 +11,11 @@ import { checkTargets, scriptProblems, scriptTargets } from '../src/ma3/clobber.
 import { BUILD_PART_MAX, resumeParts, scriptSegments, sendInParts, splitParts } from '../src/ma3/buildParts.js'
 
 const shown = JSON.parse(fs.readFileSync(new URL('./fixtures/show-dump.json', import.meta.url)))
-const empty = { ...shown, mat: [], matSize: 1000, speed: shown.speed.map((m) => ({ ...m, fader: 50 })) }
+const empty = { ...shown, mat: [], matSize: 1000, speed: shown.speed.map((m) => ({ ...m, fader: 50 })), presets: [], presetPools: [1, 2, 4, 21], groups: [...shown.groups, ...['Movers', 'Pars', 'Wash', 'Spots'].map((name, i) => ({ no: 9001 + i, name }))] }
 const movers = { maGroupName: 'Movers', attributes: { pt: true, rgb: true, zoom: true } }
 const pars = { maGroupName: 'Pars', attributes: { rgb: true } }
 const wash = { maGroupName: 'Wash', attributes: { pt: true, rgb: true } }
-const session = { fixtureGroups: [movers, pars, wash], show: { positionPreset: '2.1, 2.2, 2.3', seqStart: 903, beatSpeedMaster: 4, moveSpeedMaster: 5 } }
+const session = { fixtureGroups: [movers, pars, wash], show: { positionPreset: '2.1, 2.2, 2.1001', seqStart: 903, beatSpeedMaster: 4, moveSpeedMaster: 5 } }
 const commandsOf = (s) => parseScriptText(scriptToText(buildShowPlan(s).script))
 
 /** The console after `commands` ran: what they store and label, on top of `dump`. */
@@ -23,6 +23,7 @@ function after(dump, commands) {
   const seq = new Map((dump.seq || []).map((s) => [s.no, { ...s, cueSet: new Set(s.cueSet) }]))
   const mat = new Map((dump.mat || []).map((m) => [m.no, { ...m }]))
   const speed = (dump.speed || []).map((m) => ({ ...m }))
+  const presets = (dump.presets || []).map((p) => ({ ...p }))
   for (const c of commands) {
     let m = c.match(/^Store Sequence (\d+) Cue (\d+)/)
     if (m) {
@@ -35,9 +36,14 @@ function after(dump, commands) {
     if ((m = c.match(/^Store MAtricks (\d+)/))) mat.set(Number(m[1]), mat.get(Number(m[1])) ?? { no: Number(m[1]), name: `MAtricks ${m[1]}` })
     if ((m = c.match(/^Label MAtricks (\d+) "([^"]*)"$/))) mat.get(Number(m[1])).name = m[2]
     if ((m = c.match(/^Label Master 3\.(\d+) "([^"]*)"$/))) speed.find((s) => s.no === Number(m[1])).name = m[2]
+    if ((m = c.match(/^Store Preset (\d+)\.(\d+) /))) {
+      const [pool, no] = [Number(m[1]), Number(m[2])]
+      if (!presets.some((p) => p.pool === pool && p.no === no)) presets.push({ pool, no, name: `Preset ${pool}.${no}` })
+    }
+    if ((m = c.match(/^Label Preset (\d+)\.(\d+) "([^"]*)"$/))) presets.find((p) => p.pool === Number(m[1]) && p.no === Number(m[2])).name = m[3]
   }
   const list = [...seq.values()].sort((a, b) => a.no - b.no)
-  return { ...dump, seq: list, seqUsed: list.map((s) => s.no), mat: [...mat.values()], speed }
+  return { ...dump, seq: list, seqUsed: list.map((s) => s.no), mat: [...mat.values()], speed, presets }
 }
 
 test('a big build is split into parts the clobber check passes one after the other', () => {

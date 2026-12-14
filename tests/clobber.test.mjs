@@ -20,7 +20,8 @@ import { MATRICKS_POOL } from '../src/engine/looks.js'
 const shown = JSON.parse(fs.readFileSync(new URL('./fixtures/show-dump.json', import.meta.url)))
 // The fixture predates the MAtricks and speed master level reads: this show has no MAtricks in the
 // block, in a pool of 1000 (onPC 2.5.1.1), and its default masters sit at the default level.
-const dump = { ...shown, mat: [], matSize: 1000, speed: shown.speed.map((m) => ({ ...m, fader: 50 })) }
+// The reader now also lists the presets in the block (none here) and the groups; the test rigs' groups are added.
+const dump = { ...shown, mat: [], matSize: 1000, speed: shown.speed.map((m) => ({ ...m, fader: 50 })), presets: [], presetPools: [1, 2, 4, 21], groups: [...shown.groups, ...['Movers', 'Pars', 'Wash', 'Spots'].map((name, i) => ({ no: 9001 + i, name }))] }
 const movers = { maGroupName: 'Movers', attributes: { pt: true, rgb: true } }
 const pars = { maGroupName: 'Pars', attributes: { rgb: true } }
 const commandsOf = (session) => parseScriptText(scriptToText(buildShowPlan(session).script))
@@ -56,15 +57,20 @@ test('no generated command list contains ClearAll; stores happen in Preview only
   }
 })
 
-test('every store starts from a programmer with our groups knocked out', () => {
+test('every store from the programmer starts with our groups knocked out; layered cues are recipes, no values', () => {
   // ClearActive alone left the circle's Tilt in DP Move Pan on onPC 2.5.1.1:
   // setting Pan re-activates a deactivated Tilt (same activation group).
   for (const session of sessions) {
     const commands = commandsOf(session)
     const groups = session.fixtureGroups.map((g) => `Off Group "${g.maGroupName}"`)
+    const layered = !session.show?.looks
     let chunk = []
     for (const command of commands) {
-      if (command.startsWith('Store Sequence')) {
+      // Layered: the cues are recipe lines, so only the app's own presets are stored from the programmer.
+      if (layered && command.startsWith('Store Sequence')) {
+        assert.ok(!chunk.some((c) => /^(Attribute|At |Step)/.test(c)), `no programmer values for ${command}`)
+        chunk = []
+      } else if (command.startsWith(layered ? 'Store Preset' : 'Store Sequence')) {
         const firstValue = chunk.findIndex((c) => /^(Attribute|At |Step)/.test(c))
         for (const off of groups) {
           const at = chunk.lastIndexOf(off)
@@ -124,14 +130,14 @@ test('clobber check against a real show dump', () => {
   const moved = checkTargets({ ...dump, speed: dump.speed.map((m) => (m.no === 5 ? { ...m, fader: 13 } : m)) }, scriptTargets(commandsOf(free)))
   assert.equal(moved.status, 'failed')
   assert.match(moved.problems.join(' '), /Speed master 5 \(Speed5\) has been moved/)
-  const unread = checkTargets(shown, scriptTargets(commandsOf(free)))
+  const unread = checkTargets({ ...dump, speed: shown.speed }, scriptTargets(commandsOf(free)))
   assert.equal(unread.status, 'not-checked')
   assert.match(unread.problems.join(' '), /level of speed master 4 \(Speed4\) was not read/)
   // MAtricks: an operator's object in the block fails; a dump without the MAtricks read knows nothing.
   const theirs = checkTargets({ ...dump, mat: [{ no: 905, name: 'Operator wings' }] }, scriptTargets(commandsOf(free)))
   assert.equal(theirs.status, 'failed')
   assert.match(theirs.problems.join(' '), /MAtricks 905/)
-  assert.equal(checkTargets(shown, scriptTargets(commandsOf(free))).status, 'not-checked')
+  assert.equal(checkTargets({ ...dump, mat: undefined }, scriptTargets(commandsOf(free))).status, 'not-checked')
   assert.equal(checkTargets({ ...dump, mat: undefined }, scriptTargets(commandsOf({ ...free, show: { ...free.show, looks: 'cues' } }))).status, 'passed', 'the old layout writes no MAtricks')
   // The MAtricks pool ends at 1000 while sequences go on: past it a MAtricks cannot be stored, so the check fails.
   const high = { fixtureGroups: [movers, pars], show: { seqStart: 995, beatSpeedMaster: 4, moveSpeedMaster: 5 } }
@@ -439,13 +445,13 @@ test('the Lua plugin runs the same check and refuses on a clash', { skip: !hasLu
   const free = { fixtureGroups: [movers, pars], show: { seqStart: 903, beatSpeedMaster: 4, moveSpeedMaster: 5 } }
   const lua = generateLuaPlugin(commandsOf(free))
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dp-lua-'))
-  const run = (sequences, speed, { startInPreview = false, previewWorks = true, mats = '{}', plugin = lua } = {}) => {
+  const run = (sequences, speed, { startInPreview = false, previewWorks = true, mats = '{}', presets = '{ [1] = {}, [2] = {}, [4] = {}, [21] = {} }', plugin = lua } = {}) => {
     const fake = `
       local env = '${startInPreview ? 'Preview' : 'Normal'}'
       function Programmer() return { Parent = function() return { Name = env } end } end
       local seqs = {${sequences.map(([no, name]) => `[${no}] = { Name = '${name}' }`).join(', ')}}
       local speed = {${speed.map(([no, name, refs, level = 50]) => `[${no}] = { Name = '${name}', GetReferences = function() return {${Array(refs).fill('1').join(',')}} end, GetFader = function() ${level === 'error' ? "error('no fader')" : `return ${level}`} end }`).join(', ')}}
-      function DataPool() return { Sequences = seqs, MAtricks = ${mats} } end
+      function DataPool() return { Sequences = seqs, MAtricks = ${mats}, PresetPools = ${presets} } end
       function ShowData() return { Masters = { Speed = speed } } end
       sent = 0
       function Cmd(c)
@@ -476,6 +482,12 @@ test('the Lua plugin runs the same check and refuses on a clash', { skip: !hasLu
   assert.match(matClash, /SENT 0/)
   assert.match(run([], defaults, { mats: "{ [904] = { Name = 'DP MAtricks Unison' } }" }), /SENT [1-9]\d*/)
   assert.match(run([], defaults, { mats: 'nil' }), /SENT 0/)
+  // The app's own presets: a foreign preset in a slot it stores refuses, its own label passes.
+  const presetClash = run([], defaults, { presets: "{ [1] = { [903] = { Name = 'Operator full' } }, [2] = {}, [4] = {}, [21] = {} }" })
+  assert.match(presetClash, /Preset 1\.903/)
+  assert.match(presetClash, /SENT 0/)
+  assert.match(run([], defaults, { presets: "{ [1] = { [903] = { Name = 'DP Full' } }, [2] = {}, [4] = {}, [21] = {} }" }), /SENT [1-9]\d*/)
+  assert.match(run([], defaults, { presets: 'nil' }), /SENT 0/)
   const pastEnd = run([], defaults, { plugin: generateLuaPlugin(commandsOf({ ...free, show: { ...free.show, seqStart: 995 } })) })
   assert.match(pastEnd, /MAtricks 1001 is past the end/)
   assert.match(pastEnd, /SENT 0/)

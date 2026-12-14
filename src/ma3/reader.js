@@ -1,7 +1,8 @@
 /**
  * Show reader — a read-only Lua chunk the app pushes to the console to learn
  * what is in the running show (fixture types, groups, colour and position
- * presets, used sequences with their names and cue counts, MAtricks, speed masters).
+ * presets, used sequences with their names and cue counts, MAtricks, the presets in the block of
+ * pools 1, 2, 4 and 21 (where Build stores its own), speed masters).
  * ponytail: a cue counts when its No is above 0 (cue 0 and the off cue left out); not yet read on a console.
  *
  * It travels as command-line text (`Lua "..."` over OSC, the app's only way
@@ -222,6 +223,17 @@ local function read()
     end
     mat, matSize = found, size
   end)
+  local presets, presetPools = {}, {}
+  for _, k in ipairs({ 1, 2, 4, 21 }) do
+    pcall(function()
+      local pp = DataPool().PresetPools[k]
+      for i = seqLo, seqHi do
+        local p = pp[i]
+        if p then push(presets, { pool = k, no = i, name = p.Name }) end
+      end
+      push(presetPools, k)
+    end)
+  end
   local speed = {}
   for i = 1, 16 do
     pcall(function()
@@ -236,7 +248,7 @@ local function read()
   local show, preview = '', false
   pcall(function() show = Root().ManetSocket.Showfile end)
   pcall(function() preview = Programmer():Parent().Name == 'Preview' end)
-  return { v = 1, show = show, preview = preview, version = Version(), types = types, groups = groups, color = color, pos = pos, seqUsed = seqUsed, seq = seq, seqRange = { seqLo, seqHi }, mat = mat, matSize = matSize, speed = speed }
+  return { v = 1, show = show, preview = preview, version = Version(), types = types, groups = groups, color = color, pos = pos, seqUsed = seqUsed, seq = seq, seqRange = { seqLo, seqHi }, mat = mat, matSize = matSize, presets = presets, presetPools = presetPools, speed = speed }
 end
 local ok, result = pcall(read)
 if not ok then

@@ -22,12 +22,13 @@ export const BUILD_PART_PAUSE_MS = 3000
 const DEFINES = /^Store (MAtricks \d+|Preset \d+\.\d+)\b/
 const REFERS = /\b(?:MAtricks \d+|Preset \d+\.\d+)\b/g
 const STORE_SEQ = /^Store Sequence (\d+) Cue (\d+)\b/
-const NAMES_SEQ = /^(?:Label|Set) Sequence (\d+)\b/
+const NAMES_SEQ = /^(?:Label|Set|Cook) Sequence (\d+)\b/
+const NAMES_DEF = /^(?:Store|Label) (MAtricks \d+|Preset \d+\.\d+)\b/
 
 /**
  * The script cut into what it stores: `{ prelude, tail, segments }`. A segment is
- * `{ key, lines, defines }`: one sequence (`seq:N`), or a run of the objects other
- * cues refer to (MAtricks, presets: `def:…`). A command belongs to the next store it
+ * `{ key, lines, defines }`: one sequence (`seq:N`), or one object other cues
+ * refer to (a MAtricks or preset: `def:MAtricks 901`, `def:Preset 4.901`). A command belongs to the next store it
  * prepares, a Label/Set Sequence line to its sequence; `Label Master` lines are the
  * prelude (every part repeats them), the clean-up after the last store is the tail.
  */
@@ -38,7 +39,8 @@ export function scriptSegments(commands) {
   const keyOf = (c) => {
     const seq = c.match(STORE_SEQ) || c.match(NAMES_SEQ)
     if (seq) return `seq:${seq[1]}`
-    return DEFINES.test(c) || /^Label (?:MAtricks \d+|Preset \d+\.\d+) /.test(c) ? 'def' : null
+    const def = c.match(NAMES_DEF)
+    return def ? `def:${def[1]}` : null
   }
   const segments = []
   let pending = []
@@ -46,9 +48,8 @@ export function scriptSegments(commands) {
     const key = keyOf(command)
     if (!key) { pending.push(command); continue }
     const last = segments[segments.length - 1]
-    const same = last && (key === 'def' ? last.key.startsWith('def:') : last.key === key)
-    if (same) last.lines.push(...pending, command)
-    else segments.push({ key: key === 'def' ? `def:${segments.length}` : key, lines: [...pending, command] })
+    if (last?.key === key) last.lines.push(...pending, command)
+    else segments.push({ key, lines: [...pending, command] })
     pending = []
   }
   for (const segment of segments) {

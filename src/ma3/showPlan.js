@@ -74,6 +74,13 @@ export const CUE_SLOTS = [
 /** The bigger of the two layouts: the block the console check and the recommendations size for. */
 export const SEQUENCE_SLOTS = LAYER_SLOTS
 
+/**
+ * Preset pools the layered build stores its own presets in, from `seqStart` in each (manual: presets_pools).
+ * Beam values span the Focus, Gobo and Beam feature groups, so they go to the first "All" pool, which takes
+ * any attribute.
+ */
+export const PRESET_POOLS = { dimmer: 1, position: 2, colour: 4, beam: 21 }
+
 /** The MAtricks pool has this many slots (grandMA3 2.5); sequences go to 9999. */
 export const MATRICKS_POOL_SIZE = 1000
 
@@ -326,7 +333,9 @@ export function buildShowPlan(session = {}) {
     if (mode === 'layers') label(key)
   }
   const labelCue = (key, cue, text) => cmd(`Label Sequence ${sequences[key]} Cue ${cue} ${quote(text)}`)
+  let ownPresets = [] // the presets the layered build stores: { ref, label }
   const plan = () => ({
+    presets: ownPresets,
     mode,
     seqStart,
     slots,
@@ -373,6 +382,169 @@ export function buildShowPlan(session = {}) {
       parts.push(`${g.maGroupName} ${list[i % list.length]}`)
     }
     return parts
+  }
+
+  if (mode === 'layers') {
+    recipeLayers()
+    return plan()
+  }
+
+  /**
+   * The layered layout, built with recipes (docs/adr/0001, amendment): the app first stores its own
+   * presets (values and phasers, in Preview, the only programmer work) and its MAtricks; then every cue
+   * is recipe lines only, each a group, a preset and (effects) a MAtricks, made in edit recipe mode
+   * (manual: edit-recipe-mode, keyword_editrecipe) and stored, and each sequence is cooked
+   * (keyword_cook). Relative pan/tilt offsets stay values inside the movement presets: they are offsets
+   * around the operator's position presets, not preset material. Unproven on a console.
+   */
+  function recipeLayers() {
+    const own = [] // { ref, label } of every preset the plan stores
+    const next = Object.fromEntries(Object.keys(PRESET_POOLS).map((k) => [k, seqStart]))
+    const ownPreset = (kind, label, option, values) => {
+      const ref = `${PRESET_POOLS[kind]}.${next[kind]++}`
+      fresh()
+      values()
+      cmd(`Store Preset ${ref} /${option} /Overwrite`)
+      cmd(`Label Preset ${ref} ${quote(`DP ${label}`)}`)
+      own.push({ ref, label: `DP ${label}` })
+      return ref
+    }
+    ownPresets = own
+
+    if (movers.length && !positionCount) warnings.push('No position preset set — movers will move around their home position.')
+    if (!colorGroups.length) warnings.push('No group has RGB or a colour wheel — looks will not change colour.')
+    if (config.colorMode === 'rgb' && colorGroups.some((g) => !g.attributes?.rgb)) {
+      warnings.push('Colour-wheel groups are skipped in RGB mode. Use "my colour presets" to include them.')
+    }
+    const mapped = NAMED_COLORS.filter((c) => String(config.colorPresets?.[c.key] ?? '').trim())
+    if (config.colorMode === 'presets' && !mapped.length) warnings.push('Colour mode is "my colour presets" but no preset numbers are filled in.')
+
+    // ── The app's own presets ───────────────────────────────────────────────
+    comment('')
+    comment(`Presets ${Object.values(PRESET_POOLS).map((p) => `${p}.${seqStart}…`).join(', ')} — the values every cue refers to`)
+    const full = ownPreset('dimmer', 'Full', 'Universal', () => { select(groups); cmd('Attribute "Dimmer" At 100') })
+    const rgbPresets = new Map()
+    /** The preset a colour group takes for a colour: the operator's (presets mode) or the app's own RGB preset. */
+    const colourPreset = (group, color) => {
+      if (config.colorMode === 'presets') {
+        if (!mapped.length) return null
+        return String(config.colorPresets[nearestNamedColor(color, mapped).key]).trim()
+      }
+      if (!group.attributes?.rgb) return null
+      const [r, g, b] = hslToRgbPercent(color)
+      const key = `${r}/${g}/${b}`
+      if (!rgbPresets.has(key)) {
+        rgbPresets.set(key, ownPreset('colour', `RGB ${key} mix`, 'Universal', () => {
+          select(colorGroups.filter((x) => x.attributes?.rgb))
+          cmd(`Attribute "ColorRGB_R" At ${r}`)
+          cmd(`Attribute "ColorRGB_G" At ${g}`)
+          cmd(`Attribute "ColorRGB_B" At ${b}`)
+        }))
+      }
+      return rgbPresets.get(key)
+    }
+    const colourLines = (colours, layout = 'alternate') => colorGroups
+      .map((group, i) => ({ group, preset: colourPreset(group, colours[colourIndex(layout, i, colorGroups.length, colours.length, 0)]) }))
+      .filter((line) => line.preset)
+    const colourCues = sequences.colour == null ? [] : COLOUR_POOL.map((entry) => colourLines(colourEntryColors(entry, session), entry.layout))
+    const white = colourLines([{ h: 0, s: 0, l: 100 }])
+    const effectPresets = (pool, list, kind, speedMaster, relative) => Object.fromEntries(pool.map((entry) => [entry.id,
+      ownPreset(kind, entry.label, 'Universal', () => { select(list); phaserLines(entry, { speedMaster, relative }).forEach(cmd) })]))
+    const dimmerFx = sequences.dimmer == null ? {} : effectPresets(DIMMER_POOL, groups, 'dimmer', beat, false)
+    const strobe = sequences.strobe == null ? null : effectPresets([STROBE], groups, 'dimmer', beat, false).strobe
+    const moveFx = sequences.movement == null ? {} : effectPresets(MOVEMENT_POOL, movers, 'position', move, true)
+    const beamGroups = groups.filter(hasBeam)
+    const beams = sequences.beam == null ? [] : BEAM_POOL.map((entry) => ({
+      entry,
+      // Global: per fixture type, so a gobo or prism slot is that type's own channel set.
+      preset: ownPreset('beam', entry.label, 'Global', () => {
+        if (entry.needs) {
+          select(groups.filter((g) => g.attributes?.[entry.needs]))
+          for (const [attr, value] of Object.entries(entry.values)) cmd(beamValue(attr, value))
+          return
+        }
+        for (const group of beamGroups) {
+          const has = (attr) => group.attributes?.[BEAM_FLAGS[attr]]
+          cmd(groupRef(group.maGroupName))
+          const phased = entry.steps && Object.keys(entry.steps[0]).every(has)
+          if (phased) phaserLines(entry, { speedMaster: beat }).forEach(cmd)
+          for (const [attr, value] of Object.entries({ ...BEAM_DEFAULTS, ...entry.values })) {
+            if (has(attr) && !(phased && attr in entry.steps[0])) cmd(beamValue(attr, value))
+          }
+          cmd('ClearSelection')
+        }
+      }),
+      groups: entry.needs ? groups.filter((g) => g.attributes?.[entry.needs]) : beamGroups,
+    }))
+
+    const pools = Object.values(PRESET_POOLS).map((pool) => own.filter((p) => p.ref.startsWith(`${pool}.`)).map((p) => p.ref)).filter((l) => l.length)
+    warnings.push(`Building also writes the app's own presets ${pools.map((l) => (l.length > 1 ? `${l[0]}–${l.at(-1).split('.')[1]}` : l[0])).join(', ')}, only where the console check shows them free.`)
+
+    // ── MAtricks variants: the pool objects the effect recipe lines refer to ─
+    if (matricksNos.length) {
+      comment('')
+      comment(`MAtricks ${matricksNos[0]}–${matricksNos[matricksNos.length - 1]} — how effects spread over the fixtures`)
+      cmd('ClearSelection')
+      MATRICKS_POOL.forEach((variant) => {
+        cmd('Reset Selection MAtricks')
+        for (const [property, value] of Object.entries(variant.matricks)) cmd(`Set Selection MAtricks "${property}" ${value}`)
+        // The phase spread lives in the MAtricks object now, not in each cue (keyword_matricks: "SpeedFromX").
+        cmd(`Set Selection MAtricks "PhaseFromX" ${variant.phase[0]}`)
+        cmd(`Set Selection MAtricks "PhaseToX" ${variant.phase[1]}`)
+        cmd(`Store MAtricks ${matricks[variant.id]} /Overwrite`)
+        cmd(`Label MAtricks ${matricks[variant.id]} ${quote(matricksLabel(variant))}`)
+      })
+      cmd('Reset Selection MAtricks')
+    }
+
+    // ── Sequences: recipe lines only ────────────────────────────────────────
+    // A new group starts a new recipe selection (edit-recipe-mode); ClearSelection first, so a group
+    // left selected by the store before is not tapped off again.
+    const recipeSequence = (key, title, cues, after = () => {}) => {
+      if (sequences[key] == null || !cues.length) return
+      comment('')
+      comment(`${sequences[key]} ${title}`)
+      cmd('EditRecipe')
+      for (const { cue, lines, text } of cues) {
+        cmd('ClearSelection')
+        for (const line of lines) {
+          cmd(groupRef(line.group.maGroupName))
+          cmd(`Preset ${line.preset}`)
+          if (line.matricks) cmd(`MAtricks ${line.matricks}`)
+        }
+        store(key, cue)
+        if (text) labelCue(key, cue, text)
+      }
+      cmd('EditRecipe')
+      cmd(`Cook Sequence ${sequences[key]} /Overwrite`)
+      label(key)
+      after()
+    }
+    const positionLines = (i) => movers.flatMap((g) => {
+      const list = groupPositions(g)
+      return list.length ? [{ group: g, preset: list[i % list.length] }] : []
+    })
+    recipeSequence('base', 'DP Base — intensity (+ position)', [{ cue: 1, lines: [...groups.map((g) => ({ group: g, preset: full })), ...positionLines(0)] }])
+    recipeSequence('colour', 'DP Colour — one cue per palette', colourCues.map((lines, i) => ({ cue: i + 1, lines: lines.length ? lines : groups.map((g) => ({ group: g, preset: full })), text: COLOUR_POOL[i].label })))
+    recipeSequence('position', 'DP Position — one cue per position', Array.from({ length: sequences.position == null ? 0 : positionCount }, (_, i) => ({
+      cue: i + 1, lines: positionLines(i), text: `Position ${positionLines(i).map((l) => `${l.group.maGroupName} ${l.preset}`).join(', ')}`,
+    })))
+    recipeSequence('hit', 'DP Hit — flashed on a drop', [{ cue: 1, lines: [...groups.map((g) => ({ group: g, preset: full })), ...white] }],
+      () => cmd(`Set Sequence ${sequences.hit} Property "Priority" "High"`))
+    const effectCuesOf = (pool, presets, list) => pool.flatMap((entry) => MATRICKS_POOL.map((variant) => ({
+      cue: effectCue(pool, entry.id, variant.id),
+      lines: list.map((g) => ({ group: g, preset: presets[entry.id], matricks: matricks[variant.id] })),
+      text: `${entry.label} ${variant.label}`,
+    })))
+    recipeSequence('dimmer', `DP Dimmer FX — cue = effect×100 + MAtricks variant, on Speed ${beat}`, effectCuesOf(DIMMER_POOL, dimmerFx, groups))
+    recipeSequence('movement', `DP Movement — cue = form×100 + MAtricks variant, on Speed ${move}`, effectCuesOf(MOVEMENT_POOL, moveFx, movers))
+    recipeSequence('strobe', 'DP Strobe — fast dimmer phaser above the effects', strobe ? [{ cue: 1, lines: groups.map((g) => ({ group: g, preset: strobe })) }] : [],
+      () => cmd(`Set Sequence ${sequences.strobe} Property "Priority" "High"`))
+    recipeSequence('beam', 'DP Beam — one cue per beam entry', beams.map((b, i) => ({ cue: i + 1, lines: b.groups.map((g) => ({ group: g, preset: b.preset })), text: b.entry.label })))
+
+    comment('')
+    fresh()
+    cmd('Preview Off')
   }
 
   // ── Base: intensity (+ position) ──────────────────────────────────────────
@@ -447,42 +619,6 @@ export function buildShowPlan(session = {}) {
       }
     }
     label('looks')
-  } else {
-    // ── Colour: one cue per palette ─────────────────────────────────────────
-    if (sequences.colour != null) {
-      comment('')
-      comment(`${sequences.colour} DP Colour — one cue per palette`)
-      COLOUR_POOL.forEach((entry, i) => {
-        fresh()
-        colourParts(colourEntryColors(entry, session), 0, entry.layout)
-        store('colour', i + 1)
-        labelCue('colour', i + 1, entry.label)
-      })
-      label('colour')
-    }
-
-    // ── Position: one cue per position preset ───────────────────────────────
-    if (sequences.position != null) {
-      comment('')
-      comment(`${sequences.position} DP Position — one cue per position preset`)
-      if (ownPositions) {
-        for (let i = 0; i < positionCount; i++) {
-          fresh()
-          const parts = positionParts(i)
-          store('position', i + 1)
-          labelCue('position', i + 1, `Position ${parts.join(', ')}`)
-        }
-      } else {
-        positions.forEach((preset, i) => {
-          fresh()
-          select(movers)
-          cmd(`At Preset ${preset}`)
-          store('position', i + 1)
-          labelCue('position', i + 1, `Position ${preset}`)
-        })
-      }
-      label('position')
-    }
   }
 
   // ── Hit: drop flash ───────────────────────────────────────────────────────
@@ -557,84 +693,6 @@ export function buildShowPlan(session = {}) {
         ])
       }
     }
-  } else {
-    // ── MAtricks variants: pool objects the effect cues are stored with ─────
-    if (matricksNos.length) {
-      comment('')
-      comment(`MAtricks ${matricksNos[0]}–${matricksNos[matricksNos.length - 1]} — how effects spread over the fixtures`)
-      cmd('ClearSelection')
-      MATRICKS_POOL.forEach((variant) => {
-        cmd('Reset Selection MAtricks')
-        for (const [property, value] of Object.entries(variant.matricks)) cmd(`Set Selection MAtricks "${property}" ${value}`)
-        cmd(`Store MAtricks ${matricks[variant.id]} /Overwrite`)
-        cmd(`Label MAtricks ${matricks[variant.id]} ${quote(matricksLabel(variant))}`)
-      })
-      cmd('Reset Selection MAtricks')
-    }
-
-    /** One cue per pool entry × MAtricks variant: the variant switch is a Goto. */
-    const effectCues = (key, pool, list, speedMaster, relative) => {
-      for (const entry of pool) {
-        for (const variant of MATRICKS_POOL) {
-          const cue = effectCue(pool, entry.id, variant.id)
-          fresh()
-          select(list)
-          // `MAtricks n` applies the pool object to the selection; `Call MAtricks n` left it unchanged on onPC 2.5.1.1.
-          cmd(`MAtricks ${matricks[variant.id]}`)
-          phaserLines(entry, { variant, speedMaster, relative }).forEach(cmd)
-          store(key, cue)
-          labelCue(key, cue, `${entry.label} ${variant.label}`)
-        }
-      }
-      label(key)
-    }
-
-    if (sequences.dimmer != null) {
-      comment('')
-      comment(`${sequences.dimmer} DP Dimmer FX — cue = effect×100 + MAtricks variant, on Speed ${beat}`)
-      effectCues('dimmer', DIMMER_POOL, groups, beat, false)
-    }
-    if (sequences.movement != null) {
-      comment('')
-      comment(`${sequences.movement} DP Movement — cue = form×100 + MAtricks variant, on Speed ${move}`)
-      effectCues('movement', MOVEMENT_POOL, movers, move, true)
-    }
-    if (sequences.strobe != null) {
-      comment('')
-      comment(`${sequences.strobe} DP Strobe — fast dimmer phaser above the effects`)
-      fresh()
-      select(groups)
-      phaserLines(STROBE, { speedMaster: beat }).forEach(cmd)
-      store('strobe')
-      label('strobe')
-      cmd(`Set Sequence ${sequences.strobe} Property "Priority" "High"`)
-    }
-    if (sequences.beam != null) {
-      comment('')
-      comment(`${sequences.beam} DP Beam — one cue per beam entry`)
-      BEAM_POOL.forEach((entry, i) => {
-        fresh()
-        if (entry.needs) {
-          select(groups.filter((g) => g.attributes?.[entry.needs]))
-          for (const [attr, value] of Object.entries(entry.values)) cmd(beamValue(attr, value))
-        } else {
-          // every beam attribute, per group, only where the fixture type has it
-          for (const group of groups.filter(hasBeam)) {
-            const has = (attr) => group.attributes?.[BEAM_FLAGS[attr]]
-            cmd(groupRef(group.maGroupName))
-            const phased = entry.steps && Object.keys(entry.steps[0]).every(has)
-            if (phased) phaserLines(entry, { speedMaster: beat }).forEach(cmd)
-            for (const [attr, value] of Object.entries({ ...BEAM_DEFAULTS, ...entry.values })) {
-              if (has(attr) && !(phased && attr in entry.steps[0])) cmd(beamValue(attr, value))
-            }
-            cmd('ClearSelection')
-          }
-        }
-        store('beam', i + 1)
-        labelCue('beam', i + 1, entry.label)
-      })
-      label('beam')
-    }
   }
 
   comment('')
@@ -661,7 +719,7 @@ export function parseScriptText(text = '') {
  * Commands that take the Disco Pilot objects off the console again: only the
  * sequences and MAtricks the console names with the app's own label (or that
  * label with the `#2` grandMA3 adds when the name is taken) (`dump` from the
- * show reader), one number at a time, and the speed masters it labelled back to
+ * show reader), then the presets it labelled, one number at a time, and the speed masters it labelled back to
  * their default name and level. Either layout's labels count, so a show
  * built with the other layout can be cleared too.
  */
@@ -677,6 +735,12 @@ export function removalCommands(plan, dump) {
   const variantLabels = MATRICKS_POOL.map(matricksLabel)
   const matricks = MATRICKS_POOL.map((v, i) => start + i).filter((no) => variantLabels.some((label) => isOwnName(matNames.get(no), label)))
   const numbers = [...sequences].sort((a, b) => a - b)
+  // The app's own presets: a slot in its pools and block whose name is a label this plan gives.
+  // ponytail: a preset label an older plan gave (another palette) is left; widen to any "DP " name in the block if that bites.
+  const presetLabels = (plan.presets || []).map((p) => p.label)
+  const presets = (dump?.presets || [])
+    .filter((p) => Object.values(PRESET_POOLS).includes(p.pool) && p.no >= start && presetLabels.some((label) => isOwnName(p.name, label)))
+    .map((p) => `${p.pool}.${p.no}`)
   // A speed master Build claimed was default-named at its default level (the clobber check allows no other),
   // so it goes back to exactly that: "Speed n" at 60 BPM.
   const speed = new Map((dump?.speed || []).map((m) => [m.no, m.name]))
@@ -687,6 +751,7 @@ export function removalCommands(plan, dump) {
     ...numbers.map((no) => `Off Sequence ${no}`),
     ...numbers.map((no) => `Delete Sequence ${no} /NoConfirmation`),
     ...matricks.map((no) => `Delete MAtricks ${no} /NoConfirmation`),
+    ...presets.map((ref) => `Delete Preset ${ref} /NoConfirmation`),
     ...masters.flatMap((no) => [`Label Master 3.${no} "Speed${no}"`, `Master 3.${no} At BPM 60`]),
   ]
 }
