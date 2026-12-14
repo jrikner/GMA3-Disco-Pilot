@@ -598,6 +598,9 @@ export function createLightingEngine({
     /** @param {{ plan: object, actions?: object, fallbackGenre?: string }} config */
     configure(config = {}) {
       if (config.plan !== undefined && config.plan !== plan) {
+        // Off through the old plan's numbers: the new plan may number the strobe and hit differently.
+        setSequence('strobe', false)
+        setSequence('hit', false)
         plan = config.plan
         // stop() keeps the song's choices across a Setup visit; a plan built another way may lack them
         // (a compact library after a full one): pick again what it did not build before anything is sent.
@@ -621,6 +624,9 @@ export function createLightingEngine({
 
     stop() {
       state.running = false
+      // The look stays on the console, but a strobe or flash has no end once its timer is gone.
+      setSequence('strobe', false)
+      setSequence('hit', false)
       if (hitTimer) { clearTimer(hitTimer); hitTimer = null }
       if (strobeTimer) { clearTimer(strobeTimer); strobeTimer = null }
       songDetector.reset()

@@ -1226,6 +1226,31 @@ test('quiet: a drop with the strobe running, then silence: strobe off and the da
   assert.equal(s.layers?.strobe ?? false, false)
 })
 
+test('stop during a strobe switches it off once; stop with no strobe sends nothing', () => {
+  const { engine, sent, run, advance } = quietRig([{ until: 5000, section: 'verse' }, { until: Infinity, section: 'drop' }])
+  run(1000)
+  assert.equal(engine.getState().active.strobe, true)
+  sent.length = 0
+  engine.stop()
+  advance(60_000)
+  assert.equal(sent.filter((s) => s.action === 'off:strobe').length, 1, sent.map((s) => s.command).join(' · '))
+  assert.equal(engine.getState().active.strobe, false)
+  sent.length = 0
+  engine.stop()
+  advance(60_000)
+  assert.deepEqual(sent, [])
+})
+
+test('a new plan while a strobe runs switches it off through the old plan', () => {
+  const { engine, sent, run } = quietRig([{ until: 5000, section: 'verse' }, { until: Infinity, section: 'drop' }])
+  run(1000)
+  assert.equal(engine.getState().active.strobe, true)
+  const on = sent.find((s) => s.action === 'on:strobe').command
+  sent.length = 0
+  engine.configure({ plan: { sequences: {} } })
+  assert.deepEqual(sent.filter((s) => s.action === 'off:strobe').map((s) => s.command), [on.replace(/^On/, 'Off')])
+})
+
 test('quiet: a manual drop pressed in a quiet breakdown releases its strobe while the silence lasts', () => {
   const { engine, sent, run } = quietRig()
   run(4000, { isSilent: true })
