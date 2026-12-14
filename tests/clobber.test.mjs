@@ -541,3 +541,19 @@ test('readRange covers the stored presets of a no-phaser build above the default
   assert.deepEqual(readRange(targets), { seqFrom: 1201, seqTo: top })
   assert.deepEqual(readRange({}), {})
 })
+
+test('a preset past the reader\'s 400-preset walk is not called missing, and a cut walk frees no slot', () => {
+  const pos = Array.from({ length: 400 }, (_, i) => ({ no: i + 1, name: `P${i + 1}` }))
+  const dump = { seqRange: [901, 1200], seqUsed: [], seq: [], pos, posCut: true, color: [], presets: [{ pool: 2, no: 950, name: 'Mine' }], presetPools: [2] }
+  const ref = checkTargets(dump, { sequences: [], speedMasters: [], presetRefs: ['2.450'] })
+  assert.equal(ref.status, 'not-checked')
+  assert.match(ref.problems[0], /Could not read preset 2\.450: the console has more presets/)
+  // Not cut: a missing preset still fails.
+  assert.equal(checkTargets({ ...dump, posCut: false }, { sequences: [], speedMasters: [], presetRefs: ['2.450'] }).status, 'failed')
+  // Target slots: the operator's preset in the read block still fails, one outside it is not called free.
+  const held = checkTargets(dump, { sequences: [], speedMasters: [], presets: [{ no: '2.950', label: 'DP Full' }] })
+  assert.equal(held.status, 'failed')
+  const beyond = checkTargets(dump, { sequences: [], speedMasters: [], presets: [{ no: '2.1500', label: 'DP Full' }] })
+  assert.equal(beyond.status, 'not-checked')
+  assert.match(readerSource(), /posCut = true break/)
+})

@@ -195,9 +195,12 @@ export function checkTargets(dump, targets) {
   }
   // The operator's presets and groups a recipe refers to must be there, or the line cooks nothing.
   const known = { 2: dump.pos, 4: dump.color }
+  // The reader stops each walk at 400 presets (reply size): a cut list is no proof a preset is missing.
+  const cut = { 2: dump.posCut, 4: dump.colorCut }
   for (const ref of targets.presetRefs || []) {
     const [pool, index] = ref.split('.').map(Number)
     if (!known[pool]) unknown.push(`Preset ${ref} is not one the reader lists.`)
+    else if (cut[pool] && !known[pool].some((p) => p.no === index)) unknown.push(`Could not read preset ${ref}: the console has more presets than the reader lists.`)
     else if (!known[pool].some((p) => p.no === index)) failed.push(`Preset ${ref} is used but does not exist on the console.`)
   }
   if (dump.groups) {

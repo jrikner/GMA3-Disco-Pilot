@@ -158,9 +158,9 @@ local function read()
       push(groups, { no = g.No, name = g.Name, n = n, t = list })
     end)
   end
-  local color, pos = {}, {}
+  local color, pos, colorCut, posCut = {}, {}, false, false
   for i, p in ipairs(DataPool().PresetPools[4]:Children()) do
-    if i > 400 then break end
+    if i > 400 then colorCut = true break end
     local vals, covered, mode = {}, {}, ''
     pcall(function() mode = p:Get('PresetMode', Enums.Roles.Display) end)
     pcall(function()
@@ -188,7 +188,7 @@ local function read()
     push(color, { no = p.No, name = p.Name, c = vals, m = mode, ty = covered })
   end
   for i, p in ipairs(DataPool().PresetPools[2]:Children()) do
-    if i > 400 then break end
+    if i > 400 then posCut = true break end
     local covered, reached, mode = {}, {}, ''
     pcall(function() mode = p:Get('PresetMode', Enums.Roles.Display) end)
     pcall(function()
@@ -279,7 +279,7 @@ local function read()
   local show, preview = '', false
   pcall(function() show = Root().ManetSocket.Showfile end)
   pcall(function() preview = Programmer():Parent().Name == 'Preview' end)
-  return { v = 1, show = show, preview = preview, version = Version(), types = types, groups = groups, color = color, pos = pos, seqUsed = seqUsed, seq = seq, seqRange = { seqLo, seqHi }, mat = mat, matSize = matSize, presets = presets, presetPools = presetPools, speed = speed }
+  return { v = 1, show = show, preview = preview, version = Version(), types = types, groups = groups, color = color, pos = pos, colorCut = colorCut, posCut = posCut, seqUsed = seqUsed, seq = seq, seqRange = { seqLo, seqHi }, mat = mat, matSize = matSize, presets = presets, presetPools = presetPools, speed = speed }
 end
 local ok, result = pcall(read)
 if not ok then
