@@ -24,6 +24,7 @@ const BPM_HOLD_MS = 5000 // small changes are sent at most this often
 const BPM_JUMP = 8 // a change this big is a new track: send it at once
 const BPM_WINDOW_MS = 2000 // the tempo sent is the median of this much detector output
 const BPM_RESYNC_MS = 15000
+const BPM_OCTAVE_HOLD_MS = 8000 // half or double the tempo sent counts as new only after this long
 const DROP_PULSE_BEATS = 16
 const HIT_MIN_MS = 180
 
@@ -66,6 +67,7 @@ export function createLightingEngine({
     lastBpmSent: null,
     lastMoveBpmSent: null,
     lastBpmSentAt: 0,
+    octaveSince: null, // when the tempo first read as half or double the one sent
     active: {}, // sequence key → on?
     moverMode: 'circle',
     lastMoverRotateAt: 0,
@@ -116,10 +118,19 @@ export function createLightingEngine({
 
   function sendBpm({ force = false } = {}) {
     const profile = getProfile(state.genre || fallbackGenre)
-    const bpm = effectiveBpm()
+    let bpm = effectiveBpm()
     if (!Number.isFinite(bpm) || bpm <= 0) return
     const t = now()
     if (!force) {
+      // Detectors flip between a tempo and its half or double (128 and 64): that is the same
+      // music, so hold the tempo sent unless the other reading lasts.
+      const last = state.lastBpmSent
+      const octave = last != null && [0.5, 2].some((r) => Math.abs(bpm / (last * r) - 1) < 0.04)
+      if (!octave) state.octaveSince = null
+      else {
+        state.octaveSince ??= t
+        if (t - state.octaveSince < BPM_OCTAVE_HOLD_MS) bpm = last
+      }
       const change = state.lastBpmSent == null ? Infinity : Math.abs(bpm - state.lastBpmSent)
       const since = t - state.lastBpmSentAt
       const changed = change >= BPM_JUMP || (change >= BPM_CHANGE_MIN && since >= BPM_HOLD_MS)
@@ -136,6 +147,7 @@ export function createLightingEngine({
       emit('bpm:move', plan ? speedMasterBpm(plan.speedMasters.move, move) : '', { bpm: move })
     }
     state.lastBpmSent = bpm
+    state.octaveSince = null
     state.lastMoveBpmSent = move
     state.lastBpmSentAt = t
   }

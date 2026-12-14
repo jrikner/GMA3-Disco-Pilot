@@ -277,3 +277,31 @@ test('the layout BPM tile follows the tempo sent, so a wobbling detector does no
   assert.ok(tileUpdates <= tempoCommands, `${tileUpdates} tile updates for ${tempoCommands} tempo commands`)
   assert.match(shown[bpmTile], new RegExp(`${engine.getState().bpmSent} BPM`))
 })
+
+test('tempo: a detector flipping between a tempo and its half sends no command per flip', () => {
+  const { engine, sent, advance } = rig()
+  engine.start()
+  engine.onFrame(frame({ bpm: 128 }))
+  advance(6000)
+  engine.onFrame(frame({ bpm: 128 }))
+  sent.splice(0)
+  // 128 and 64 swap every 1.5 s for a minute.
+  for (let i = 1; i <= 600; i += 1) {
+    advance(100)
+    engine.onFrame(frame({ bpm: Math.floor(i / 15) % 2 ? 64 : 128 }))
+  }
+  const beats = sent.filter((s) => s.action === 'bpm').map((s) => s.command)
+  assert.ok(beats.length <= 5, `${beats.length} beat commands`)
+  assert.ok(beats.every((c) => c.endsWith('BPM 128')), beats.join(', '))
+  // Half time that holds is a real change: sent once it has lasted 8 s, not before.
+  sent.splice(0)
+  const start = sent.length
+  let firstAt = null
+  for (let i = 1; i <= 120; i += 1) {
+    advance(100)
+    engine.onFrame(frame({ bpm: 64 }))
+    if (firstAt == null && sent.some((s) => s.command.endsWith('BPM 64'))) firstAt = i * 100
+  }
+  assert.ok(sent.length > start)
+  assert.ok(firstAt >= 8000 && firstAt <= 10500, `half time sent after ${firstAt} ms`)
+})
