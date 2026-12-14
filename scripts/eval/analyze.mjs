@@ -29,7 +29,7 @@ export const DIR = process.env.DP_EVAL_DIR || path.join(os.homedir(), 'DiscoPilo
 const SR = 44100
 const DROP_BEATS = 16 // how long the engine treats the music as "in the drop"
 
-function decode(file, channel) {
+export function decode(file, channel) {
   const pan = channel === 'L' ? ['-af', 'pan=mono|c0=c0'] : channel === 'R' ? ['-af', 'pan=mono|c0=c1'] : []
   const raw = execFileSync('ffmpeg', ['-v', 'error', '-i', file, ...pan, '-ac', '1', '-ar', String(SR), '-f', 'f32le', '-'], { maxBuffer: 2 ** 31 - 1 })
   return { pan, samples: new Float32Array(raw.buffer, raw.byteOffset, Math.floor(raw.byteLength / 4)) }
@@ -144,7 +144,7 @@ function analyzeOne(id, file, channel) {
   console.log(JSON.stringify({ duration: samples.length / SR, offlineBpm, drops: live.drops.length, markers: proposeSections(live.frames, offlineBpm) }))
 }
 
-const readTracks = () => fs.readFileSync(path.join(DIR, 'tracks.txt'), 'utf8').split('\n').map((l) => l.trimEnd()).filter(Boolean)
+export const readTracks = () => fs.readFileSync(path.join(DIR, 'tracks.txt'), 'utf8').split('\n').map((l) => l.trimEnd()).filter(Boolean)
   .map((line, k) => { const [file, channel] = line.split('\t'); return { id: String(k + 1).padStart(2, '0'), file, channel } })
 
 async function main(argv) {
