@@ -386,6 +386,13 @@ ipcMain.handle('osc:startReceive', (_, { port } = {}) => {
 
 // ── File Save (LUA plugin download) ─────────────────────────────────────────
 
+ipcMain.handle('plugin:export', async (event, pair) => {
+  if (event.senderFrame !== mainWindow?.webContents.mainFrame) throw Error('Unknown window.')
+  const folder = await require('./exportPlugin.cjs')(app.getPath('downloads'), pair)
+  require('electron').shell.showItemInFolder(folder)
+  return folder
+})
+
 ipcMain.handle('file:save', async (_, { defaultName, content, fileType }) => {
   const { dialog } = require('electron')
   const filters = fileType === 'json' ? [{ name: 'JSON', extensions: ['json'] }]

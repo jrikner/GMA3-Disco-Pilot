@@ -42,9 +42,9 @@ test('status command sends only what changed, or everything with the reply addre
   const before = tileStates({ bpm: 120, genre: 'pop' })
   const after = tileStates({ bpm: 121, genre: 'pop' })
   assert.equal(statusCommand(before, before), null)
-  assert.equal(statusCommand(after, before), `Plugin DiscoPilot "s ${index('bpm') + 1}.${COLORS.info}.121 BPM"`)
+  assert.equal(statusCommand(after, before), `Plugin DiscoPilotDinner "s ${index('bpm') + 1}.${COLORS.info}.121 BPM"`)
   const full = statusCommand(after, after, { full: true, host: '10.0.0.5', port: 9124 })
-  assert.match(full, /^Plugin DiscoPilot "f 10\.0\.0\.5 9124 1\./)
+  assert.match(full, /^Plugin DiscoPilotDinner "f 10\.0\.0\.5 9124 1\./)
   assert.equal(full.split('|').length, TILES.length)
   assert.ok(full.length < 1500, 'fits one command-line command')
   assert.equal((full.match(/"/g) || []).length, 2)
@@ -75,7 +75,7 @@ test('the plugin survives the MA3 command line', () => {
   assert.match(commands.at(-1), /build 300 400 12/)
   assert.ok(!commands.join('').includes('Delete Plugin'))
   assert.ok(commands.at(-1).includes('File already exists'))
-  assert.equal(buildCommand(), 'Plugin DiscoPilot "build 901 901 0"')
+  assert.equal(buildCommand(), 'Plugin DiscoPilotDinner "build 901 901 0"')
 })
 
 test('the build answer is read back', () => {

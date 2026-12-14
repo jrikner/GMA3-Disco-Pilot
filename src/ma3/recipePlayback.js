@@ -11,7 +11,7 @@ export function recipePlayback(plan) {
     if (typeof command !== 'string' || /[\r\n;]/.test(command)) return false
     // The optional on-desk layout receives display text only. Never pass
     // installation, editing or playback commands through the status path.
-    if (action === 'layout') return /^Plugin DiscoPilot "(?:f [\d.]+ 9124 |s )\d+\.\d+\.[^"|;\r\n]*(?:\|\d+\.\d+\.[^"|;\r\n]*)*"$/.test(command)
+    if (action === 'layout') return /^Plugin DiscoPilot(?:Dinner)? "(?:f [\d.]+ 9124 |s )\d+\.\d+\.[^"|;\r\n]*(?:\|\d+\.\d+\.[^"|;\r\n]*)*"$/.test(command)
     const speed = command.match(/^Master 3\.([1-9]\d*) At BPM (\d+(?:\.\d+)?)$/)
     if (speed) return masters.has(speed[1]) && +speed[2] >= 1 && +speed[2] <= 225
     const target = command.match(/^(On|Off|Goto|FaderMaster|FaderTemp) Sequence ([1-9]\d*)(.*)$/)

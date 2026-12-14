@@ -32,6 +32,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
 
   // File operations
+  exportPlugin: (opts) => ipcRenderer.invoke('plugin:export', opts),
   fileSave: (opts) => ipcRenderer.invoke('file:save', opts),
 
   // Profile persistence

@@ -50,6 +50,7 @@ export default function useLiveLayout({ enabled, white, controls }) {
       const status = oscClient.getStatus()
       const command = statusCommand(states, sent, {
         full,
+        legacy: Boolean(useStore.getState().session.layoutInventory && !useStore.getState().session.layoutInventory.plugin),
         host: pickReplyAddress(status.host, status.localAddresses) || '127.0.0.1',
       })
       if (!command) return

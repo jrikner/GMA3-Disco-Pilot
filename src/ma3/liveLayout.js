@@ -41,7 +41,12 @@ export function pressFromAllowed(from, { consoleHost = '', localAddresses = [] }
   return sender === plainAddress(consoleHost) || localAddresses.some((a) => plainAddress(a) === sender)
 }
 export const BUILT_ADDRESS = '/dp/built'
-export const PLUGIN_NAME = 'DiscoPilot'
+export const PLUGIN_NAME = 'DiscoPilotDinner'
+const pluginFile = token => {
+  if (!token) return PLUGIN_NAME
+  if (!/^\w{1,40}$/.test(token)) throw Error('Invalid layout identifier.')
+  return PLUGIN_NAME + '_' + token
+}
 export const KEEPALIVE_MS = 10000
 
 export const DEFAULT_LIVE_CONFIG = {
@@ -172,14 +177,14 @@ export function tileStates(view = {}) {
  * The command that brings the console layout up to date, or null when nothing
  * changed. `full` sends every tile and where presses should go.
  */
-export function statusCommand(states, previous = [], { full = false, host = '', port = LIVE_PORT } = {}) {
+export function statusCommand(states, previous = [], { full = false, host = '', port = LIVE_PORT, legacy = false } = {}) {
   const parts = []
   states.forEach((state, index) => {
     if (full || previous[index] !== state) parts.push(`${index + 1}.${state}`)
   })
   if (!parts.length) return null
   const head = full ? `f ${host} ${port} ` : 's '
-  return `Plugin ${PLUGIN_NAME} "${head}${parts.join('|')}"`
+  return `Plugin ${legacy ? 'DiscoPilot' : PLUGIN_NAME} "${head}${parts.join('|')}"`
 }
 
 /**
@@ -222,7 +227,7 @@ const PLUGIN_LUA = String.raw`
 local HOST, PORT = '@HOST@', @PORT@
 local TILES = @TILES@
 local COLORS = @COLORS@
-local LAYOUT_NAME, PREFIX = 'Disco Pilot', 'DP '
+local LAYOUT_NAME, PREFIX = 'Disco Pilot Dinner', 'DPD '
 local QT, NUL = string.char(34), string.char(0)
 local cache = nil
 local lastSeen, watching = 0, false
@@ -428,7 +433,10 @@ local function Main(display, argument)
       ErrPrintf('Disco Pilot: unknown request %s', tostring(verb))
     end
   end)
-  if not ok then ErrPrintf('Disco Pilot: %s', tostring(problem)) end
+  if not ok then
+    ErrPrintf('Disco Pilot: %s', tostring(problem))
+    if verb == 'build' or verb == 'remove_@TOKEN@' then send('@BUILT@', '@TOKEN@ error ' .. tostring(problem)) end
+  end
 end
 
 return Main
@@ -443,7 +451,7 @@ function checkHost(host) {
 export function pluginSource({ host = '127.0.0.1', port = LIVE_PORT, config = {} } = {}) {
   const live = { ...DEFAULT_LIVE_CONFIG, ...config }
   const values = {
-    TOKEN: /^\w{1,40}$/.test(live.token) ? live.token : 'manual',
+    TOKEN: live.token && /^\w{1,40}$/.test(live.token) ? live.token : 'manual',
     HOST: checkHost(host),
     PORT: Number(port) || LIVE_PORT,
     TILES: luaTiles(live.available),
@@ -457,12 +465,12 @@ export function pluginSource({ host = '127.0.0.1', port = LIVE_PORT, config = {}
   return `${PLUGIN_LUA.trim().replace(/@(\w+)@/g, (_, key) => String(values[key]))}\n`
 }
 
-export function pluginXml() {
+export function pluginXml(token) {
   return [
     '<?xml version="1.0" encoding="UTF-8"?>',
     '<GMA3 DataVersion="2.0.0.0">',
     `  <UserPlugin Name="${PLUGIN_NAME}" Author="Disco Pilot" Version="1.0.0.0">`,
-    `    <ComponentLua Name="${PLUGIN_NAME}" FileName="${PLUGIN_NAME}.lua" />`,
+    `    <ComponentLua Name="${PLUGIN_NAME}" FileName="${pluginFile(token)}.lua" />`,
     '  </UserPlugin>',
     '</GMA3>',
     '',
@@ -479,7 +487,7 @@ export function removeCommand(record) {
   const numbers = [record?.layout, record?.macros?.[0], record?.appearances?.[0]]
   if (!numbers.every((n) => Number.isSafeInteger(n) && n > 0)) throw Error('Missing layout build record.')
   if (!/^\w{1,40}$/.test(record.token)) throw Error('Missing layout identifier.')
-  return `Plugin ${PLUGIN_NAME} "remove_${record.token} ${numbers.join(' ')}"`
+  return `Plugin ${record.plugin === PLUGIN_NAME ? PLUGIN_NAME : 'DiscoPilot'} "remove_${record.token} ${numbers.join(' ')}"`
 }
 
 /**
@@ -498,17 +506,17 @@ for _, p in ipairs(DataPool().Plugins:Children()) do
 end
 while used[slot] do slot = slot + 1 end
 for _, ext in ipairs({'.lua','.xml'}) do
-  local f = io.open(dir .. '@NAME@' .. ext, 'r')
+  local f = io.open(dir .. '@FILE@' .. ext, 'r')
   if f then f:close() error('File already exists') end
 end
 local function write(ext, text)
-  local f = assert(io.open(dir .. '@NAME@' .. ext, 'w'))
+  local f = assert(io.open(dir .. '@FILE@' .. ext, 'w'))
   assert(f:write(text)) assert(f:close())
 end
 local q = string.char(34)
 write('.lua', src)
 write('.xml', ([[@XML@]]):gsub(string.char(39), q))
-assert(Cmd('Import Plugin Library ' .. q .. '@NAME@.xml' .. q .. ' At Plugin ' .. slot) == 'OK')
+assert(Cmd('Import Plugin Library ' .. q .. '@FILE@.xml' .. q .. ' At Plugin ' .. slot) == 'OK')
 assert(DataPool().Plugins[slot].Name == '@NAME@')
 Cmd('Plugin ' .. slot .. ' ' .. q .. '@BUILD@' .. q)
 `
@@ -522,15 +530,27 @@ const SOURCE_PIECE = 900
  */
 export function installCommands({ host, port = LIVE_PORT, config = {} } = {}) {
   const source = flatten(pluginSource({ host, port, config }))
-  const xml = pluginXml().replace(/"/g, "'").replace(/\n/g, ' ')
-  const installer = flatten(INSTALLER_LUA).replace(/@NAME@/g, PLUGIN_NAME).replace('@XML@', xml)
+  const xml = pluginXml(config.token).replace(/"/g, "'").replace(/\n/g, ' ')
+  const installer = flatten(INSTALLER_LUA).replace(/@FILE@/g, pluginFile(config.token)).replace(/@NAME@/g, PLUGIN_NAME).replace('@XML@', xml)
     .replace('@SIZE@', String(new TextEncoder().encode(source).length))
     .replace('@BUILD@', buildCommand(config).split('"')[1])
-  const commands = ['Lua "DP_SRC={}"']
+  const token = config.token || 'manual'
+  // Keep the error reporter separate so each command fits on the console.
+  const report = flatten(`
+    DP_SRC={}
+    DP_FAIL=function(reason)
+      local z=string.char(0)
+      local function pad(s) return s .. string.rep(z,4-s:len()%4) end
+      local udp=require('socket').udp()
+      udp:sendto(pad('${BUILT_ADDRESS}') .. pad(',s') .. pad('${token} error ' .. tostring(reason)), '${checkHost(host ?? '127.0.0.1')}', ${Number(port) || LIVE_PORT})
+      udp:close()
+    end
+  `)
+  const commands = [`Lua "${report}"`]
   for (let i = 0; i < source.length; i += SOURCE_PIECE) {
     commands.push(`Lua "DP_SRC[${1 + i / SOURCE_PIECE}]=[==[${source.slice(i, i + SOURCE_PIECE)}]==]"`)
   }
-  commands.push(`Lua "${installer}"`)
+  commands.push(`Lua "local ok,e=pcall(function() ${installer} end) if not ok then DP_FAIL(e) end DP_FAIL=nil"`)
   return commands
 }
 

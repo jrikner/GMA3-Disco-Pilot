@@ -234,13 +234,29 @@ export default function BuildShow({ busy, setBusy }) {
     URL.revokeObjectURL(url)
   }
 
-  const exportPlugin = async () => {
-    if (problem || !commands.length) return
-    let lua
-    try { lua = generateLuaPlugin(commands) } catch (error) { setExportError(error.message); return }
+  const [exporting, setExporting] = useState(false)
+  const [savedFolder, setSavedFolder] = useState('')
+  const exportPair = async (name, generate) => {
+    setExporting(true)
     setExportError('')
-    await saveFile(`${BUILD_PLUGIN_FILE}.lua`, lua, 'lua')
-    await saveFile(`${BUILD_PLUGIN_FILE}.xml`, generatePluginXml(), 'xml')
+    setSavedFolder('')
+    try {
+      const [lua, xml] = generate()
+      if (window.electronAPI?.exportPlugin) {
+        const folder = await window.electronAPI.exportPlugin({ name, lua, xml })
+        setSavedFolder(folder)
+      } else {
+        await saveFile(name + '.lua', lua, 'lua')
+        await saveFile(name + '.xml', xml, 'xml')
+      }
+    } catch (error) {
+      setExportError(error.message || String(error))
+    } finally { setExporting(false) }
+  }
+
+  const exportPlugin = () => {
+    if (problem || !commands.length) return
+    return exportPair(BUILD_PLUGIN_FILE, () => [generateLuaPlugin(commands), generatePluginXml()])
   }
 
   // ── Live layout on the console ────────────────────────────────────────────
@@ -270,6 +286,7 @@ export default function BuildShow({ busy, setBusy }) {
       const value = String(args?.[0] || '')
       if (address !== BUILT_ADDRESS || !value.startsWith(token + ' ')) return
       const payload = value.slice(token.length + 1)
+      if (payload.startsWith('error ')) { settle({ error: payload.slice(6) }); return }
       if (remove) {
         if (payload === `removed ${record.layout} ${record.macros[0]} ${record.appearances[0]}`) settle(true)
       } else {
@@ -283,17 +300,20 @@ export default function BuildShow({ busy, setBusy }) {
       if (!sent.success) throw Error(sent.error || 'Stopped. Check the console before retrying.')
       timer = setTimeout(() => settle(null), 6000)
       const built = await answer
-      if (!built || !current()) throw Error('No layout confirmation. Existing plugin files and objects are protected. Check the console history for conflicts.')
-      updateSession({ layoutInventory: remove ? null : { ...built, token, endpoint, show: ping.show, available: config.available } })
+      if (built?.error) throw Error(built.error)
+      if (!built || !current()) throw Error('No layout reply on UDP 9124. Check the console history and Plugins pool for DiscoPilotDinner before retrying.')
+      updateSession({ layoutInventory: remove ? null : { ...built, token, plugin: PLUGIN_NAME, endpoint, show: ping.show, available: config.available } })
       updateShow({ liveLayout: !remove })
       setLayoutState(remove ? null : { built })
     } finally { clearTimeout(timer); listener?.() }
   })
 
-  const exportLayoutPlugin = async () => {
-    await saveFile(`${PLUGIN_NAME}.lua`, pluginSource({ host: replyHost(), config: liveConfig(show, plan) }), 'lua')
-    await saveFile(`${PLUGIN_NAME}.xml`, pluginXml(), 'xml')
-  }
+  const exportLayoutPlugin = () => exportPair(PLUGIN_NAME, () => [
+    pluginSource({ host: replyHost(), config: liveConfig(show, plan) }), pluginXml(),
+  ])
+  const exportFeedback = exportError
+    ? <p role="alert" style={{ color: 'var(--red)' }}>{exportError}</p>
+    : savedFolder && <p role="status">Saved both plugin files in {savedFolder}</p>
 
   const layoutConfig = liveConfig(show, plan)
   const pressTiles = layoutTiles(layoutConfig.available).filter((tile) => tile.action).length
@@ -437,8 +457,8 @@ export default function BuildShow({ busy, setBusy }) {
           />
 
           <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
-            <button className={styles.btnSecondary} disabled={!commands.length} onClick={exportPlugin}>
-              Export as Lua Plugin…
+            <button className={styles.btnSecondary} disabled={exporting || !commands.length} onClick={exportPlugin}>
+              Export Lua Plugin to Downloads
             </button>
             <button
               className={`${styles.btnSecondary} ${styles.btnDestructive}`}
@@ -451,7 +471,7 @@ export default function BuildShow({ busy, setBusy }) {
               Remove from Console…
             </button>
           </div>
-          {exportError && <p className={styles.hint} style={{ color: 'var(--red)' }} role="alert">{exportError}</p>}
+          {exportFeedback}
           <p className={styles.hint}>
             Adjust the settings above to regenerate the script. Sending and Lua export use the same recipes.
           </p>
@@ -536,7 +556,7 @@ export default function BuildShow({ busy, setBusy }) {
       <div className={styles.card}>
         <div className={styles.label}>Live layout on the console</div>
         <p style={{ marginBottom: 12 }}>
-          Adds a layout called <strong>Disco Pilot</strong> to your show: tempo, genre and look at a glance, and
+          Adds a layout called <strong>Disco Pilot Dinner</strong> to your show: tempo, genre and look at a glance, and
           tiles to lock a genre, fire a drop, black out, freeze or switch effects, right on the console screen.
           Existing plugin files, layouts and tiles are never automatically replaced. It uses one plugin, {pressTiles} macros and {TILES.length} appearances, placed in free slots.
         </p>
@@ -560,7 +580,7 @@ export default function BuildShow({ busy, setBusy }) {
           <div className={`${styles.notice} ${styles.ok}`} style={{ marginTop: 12 }} role="status">
             Built Layout {layoutState.built.layout} (macros {layoutState.built.macros.join('–')},
             appearances {layoutState.built.appearances.join('–')}). On the console, add a Layout window and
-            pick “Disco Pilot”.
+            pick “Disco Pilot Dinner”.
           </div>
         )}
         {layoutState?.error && (
@@ -597,7 +617,8 @@ export default function BuildShow({ busy, setBusy }) {
             Slots that are already used are skipped: the first free block at or after each number is taken.
           </p>
           <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
-            <button className={styles.btnSecondary} onClick={exportLayoutPlugin}>Export Plugin Files…</button>
+            <button className={styles.btnSecondary} disabled={exporting} onClick={exportLayoutPlugin}>Export Plugin Files to Downloads</button>
+            {exportFeedback}
             <button
               className={`${styles.btnSecondary} ${styles.btnDestructive}`}
               disabled={!session.layoutInventory || !ready}
