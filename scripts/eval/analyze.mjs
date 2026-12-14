@@ -4,9 +4,6 @@
  *   node scripts/eval/analyze.mjs                  every track, one process per track in parallel
  *   node scripts/eval/analyze.mjs --only 01,07     just these ids
  *   node scripts/eval/analyze.mjs --old            sections and drops from the old drop-only detector
- *   node scripts/eval/analyze.mjs --genre          give the detector each track's labelled genre (to compare);
- *                                                  the default gives it none, as the app has none for the first
- *                                                  seconds and the wrong one most of the time
  *
  * Decoding is ~0.4 s a track and the detectors ~3 s, so there is no PCM cache:
  * running the tracks side by side is what makes a re-run take seconds.
@@ -40,16 +37,15 @@ function decode(file, channel) {
 
 /**
  * Feed the live tempo detector and the section detector exactly as the app does.
- * genre: the labelled genre with --genre, else none (the honest default: live, the genre is often unknown or wrong).
  * old: sections and drops from the old drop-only detector instead (--old, kept to compare).
  */
-export function runDetectors(samples, { genre, old = process.env.DP_EVAL_OLD === '1' } = {}) {
+export function runDetectors(samples, { old = process.env.DP_EVAL_OLD === '1' } = {}) {
   let fed = 0
   const frames = []
   const drops = []
   const bars = new Set(), phrases = new Set() // start times, s
   const dropDetector = createDropDetector()
-  const sectionDetector = createSectionDetector({ genre })
+  const sectionDetector = createSectionDetector() // no genre: live it is often unknown or wrong
   const sections = [], sectionDrops = [], dropInfo = []
   startOfflineBPMDetector(SR, (f) => {
     const t = fed / SR
@@ -131,11 +127,11 @@ export function proposeSections(frames, bpm) {
 }
 
 /** One track, in its own process (the live detector keeps its state in the module). Prints one JSON line. */
-function analyzeOne(id, file, channel, genre) {
+function analyzeOne(id, file, channel) {
   const { pan, samples } = decode(file, channel)
   const m4a = path.join(DIR, 'audio', `${id}.m4a`)
   if (!fs.existsSync(m4a)) execFileSync('ffmpeg', ['-v', 'error', '-y', '-i', file, ...pan, '-vn', '-c:a', 'aac', '-b:a', '128k', m4a])
-  const live = runDetectors(samples, { genre })
+  const live = runDetectors(samples)
   const offline = analyzeOfflineTempo(samples, SR)
   const offlineBpm = Number.isFinite(offline?.bpm) ? Number(offline.bpm.toFixed(1)) : null
   const r3 = (v) => Number(v.toFixed(4))
@@ -156,8 +152,7 @@ async function main(argv) {
   for (const d of ['audio', 'analysis']) fs.mkdirSync(path.join(DIR, d), { recursive: true })
   const tracks = readTracks()
   const one = argv.indexOf('--one')
-  if (one >= 0) { const t = tracks.find((x) => x.id === argv[one + 1]); return analyzeOne(t.id, t.file, t.channel, argv[one + 2] || undefined) }
-  const byGenre = argv.includes('--genre')
+  if (one >= 0) { const t = tracks.find((x) => x.id === argv[one + 1]); return analyzeOne(t.id, t.file, t.channel) }
   const only = argv.includes('--only') ? argv[argv.indexOf('--only') + 1].split(',') : null
   const holdout = (process.env.DP_EVAL_HOLDOUT ?? '03,09,14,16').split(',')
   const labelsFile = path.join(DIR, 'labels.json')
@@ -167,7 +162,7 @@ async function main(argv) {
   const self = fileURLToPath(import.meta.url)
   const worker = async () => {
     for (let t; (t = queue.shift());) {
-      const out = await new Promise((resolve, reject) => execFile(process.execPath, [self, '--one', t.id, (byGenre && labels.tracks[t.id]?.genre) || ''], { maxBuffer: 2 ** 26 }, (e, stdout) => (e ? reject(e) : resolve(stdout))))
+      const out = await new Promise((resolve, reject) => execFile(process.execPath, [self, '--one', t.id], { maxBuffer: 2 ** 26 }, (e, stdout) => (e ? reject(e) : resolve(stdout))))
       const r = JSON.parse(out)
       if (!labels.tracks[t.id]) { labels.tracks[t.id] = { reviewed: false, bpm: r.offlineBpm, genre: null, markers: r.markers }; added = true }
       // hold-out tracks report that they ran and nothing else

@@ -180,11 +180,11 @@ export function createSectionDetector() {
       // what led to a drop: how long the bass was away and how long the build ran (the eval's histograms)
       if (next === 'drop') {
         const quietMs = quiet ? now - leftAt : 0
-        // confirmed: out of a build that held RISE_BARS. Out of a long quiet stretch alone was confirmed too at
+        // confirmed: fired from a build (entered after its rise held RISE_BARS). Out of a long quiet stretch alone was confirmed too at
         // first, but half of those were a verse returning (precision 58% against 71% for builds only).
         // ponytail: dropStrength (the time the bass was away over CONFIRM_BARS) separated real from false
         // unconfirmed drops no better than chance on the tuning set; a better cue replaces it, the field stays.
-        dropConfirmed = quiet && buildStart != null
+        dropConfirmed = section === 'build'
         dropStrength = dropConfirmed ? 1 : Math.min(1, quietMs / (CONFIRM_BARS * bar))
         drop = { quietMs, buildMs: quiet && buildStart != null ? now - buildStart : 0, barMs: bar, dropConfirmed, dropStrength }
       }
