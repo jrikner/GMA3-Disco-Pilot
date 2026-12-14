@@ -72,11 +72,8 @@ function readWavMono(file) {
 }
 
 export function runLive(samples, sampleRate) {
-  // The detector reads performance.now(); drive it from the sample position so
-  // the run is deterministic and independent of how fast this machine is.
+  // The detector runs on the sample clock, so the run is the same on any machine.
   let fed = 0
-  const realNow = performance.now
-  performance.now = () => 1000 + (fed / sampleRate) * 1000
   const trace = []
   startOfflineBPMDetector(sampleRate, (frame) => trace.push({ t: fed / sampleRate, bpm: frame.bpm }))
   const chunk = 128 // what an AudioWorklet delivers
@@ -85,7 +82,6 @@ export function runLive(samples, sampleRate) {
     feedBPMDetector(samples.subarray(i, i + chunk))
   }
   stopBPMDetector()
-  performance.now = realNow
   return trace
 }
 

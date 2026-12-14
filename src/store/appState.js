@@ -9,6 +9,7 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import { DEFAULT_SHOW_CONFIG } from '../ma3/showPlan.js'
+import { DEFAULT_OSC_PREFIX } from '../osc/client.js'
 
 export const DEFAULT_SESSION = {
   name: '',
@@ -46,7 +47,7 @@ const useStore = create(persist((set) => ({
   osc: {
     host: '127.0.0.1',
     port: 8000,
-    prefix: 'gma3',
+    prefix: DEFAULT_OSC_PREFIX,
     ready: false,       // socket open — UDP gives no delivery confirmation
     reachable: null,    // did grandMA3 answer: true | false | null (unknown)
     lastError: null,

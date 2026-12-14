@@ -1,0 +1,63 @@
+/**
+ * Live sends share one paced queue: a burst on one beat cannot flood the console's
+ * command line, a newer command replaces an older queued one for the same thing,
+ * and the hit never waits.
+ */
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { LIVE_MAX_PER_SECOND, createSendQueue } from '../src/osc/sendQueue.js'
+
+function clock() {
+  let t = 0
+  const timers = []
+  return {
+    now: () => t,
+    setTimer: (fn, ms) => { timers.push({ fn, at: t + ms }) },
+    run(ms) {
+      const end = t + ms
+      for (;;) {
+        timers.sort((a, b) => a.at - b.at)
+        const next = timers[0]
+        if (!next || next.at > end) break
+        timers.shift()
+        t = next.at
+        next.fn()
+      }
+      t = end
+    },
+  }
+}
+
+test('50 commands in one tick go out paced, superseded ones dropped, the hit first', () => {
+  const c = clock()
+  const sent = []
+  const send = createSendQueue({ send: (command, action) => sent.push({ command, action, t: c.now() }), now: c.now, setTimer: c.setTimer })
+  for (let i = 0; i < 50; i++) {
+    if (i === 25) send('On Sequence 908', 'on:hit')
+    else if (i % 5 === 0) send(`Master 3.1 At BPM ${120 + i}`, 'bpm') // ten tempo commands: only the last counts
+    else send(`Goto Sequence ${900 + (i % 5)} Cue ${i}`, 'look') // four sequences: only each one's last Goto counts
+  }
+  assert.equal(sent[0].command, 'On Sequence 908', 'the hit goes out at once, before the queue')
+  c.run(10_000)
+  const commands = sent.map((s) => s.command)
+  assert.deepEqual(commands.filter((x) => x.startsWith('Master')), ['Master 3.1 At BPM 165'])
+  assert.deepEqual(commands.filter((x) => x.startsWith('Goto')), [46, 47, 48, 49].map((i) => `Goto Sequence ${900 + (i % 5)} Cue ${i}`))
+  assert.equal(sent.length, 6)
+  const gap = 1000 / LIVE_MAX_PER_SECOND
+  for (let i = 1; i < sent.length; i++) assert.ok(sent[i].t - sent[i - 1].t >= gap - 1e-9, `gap before ${sent[i].command}`)
+})
+
+test('a hit clears a queued command for its own sequence, and a quiet queue sends on the next tick', () => {
+  const c = clock()
+  const sent = []
+  const send = createSendQueue({ send: (command) => sent.push(command), now: c.now, setTimer: c.setTimer })
+  send('Off Sequence 901', 'off:colour')
+  send('Off Sequence 908', 'off:hit-late') // queued behind the first
+  send('On Sequence 908', 'on:hit')
+  c.run(1000)
+  assert.deepEqual(sent, ['On Sequence 908', 'Off Sequence 901'])
+  c.run(5000)
+  send('On Sequence 902', 'on:base')
+  c.run(0)
+  assert.equal(sent.at(-1), 'On Sequence 902')
+})

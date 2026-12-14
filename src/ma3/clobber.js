@@ -1,7 +1,7 @@
 /**
  * Clobber check — Build writes to the console only after the console said the
- * exact sequences and speed masters it will write are free (or already the
- * app's own, by name). Pure: the dump comes from the show reader (reader.js).
+ * exact sequences, MAtricks and speed masters it will write are free (or
+ * already the app's own, by name). Pure: the dump comes from the show reader (reader.js).
  *
  * The rule, in one place:
  *   - targets are read from the commands that will be sent, not from settings,
@@ -16,6 +16,15 @@
 export const DEFAULT_CHECKED_RANGE = [901, 1200]
 
 const DEFAULT_SPEED_NAME = /^speed\s*\d+$/i
+// A speed master's level when nothing has moved it (60 BPM). Phasers that name a master
+// do not show in its GetReferences (onPC 2.5.1.1), so a moved level is the sign of use left.
+// ponytail: a phaser on an untouched default master still passes; scanning every cue's phasers closes that.
+const DEFAULT_SPEED_LEVEL = 50
+
+/** Unused as far as the console shows: default name, no references, level never moved. */
+export function speedMasterUntouched(master) {
+  return master.refs === 0 && DEFAULT_SPEED_NAME.test(master.name) && typeof master.fader === 'number' && Math.abs(master.fader - DEFAULT_SPEED_LEVEL) < 0.01
+}
 
 /** The app's label, or that label with the `#2` grandMA3 adds when another object already has the name. */
 export function isOwnName(name, label) {
@@ -29,13 +38,19 @@ const ALLOWED = [
   'ClearSelection',
   'ClearActive',
   `(?:Off )?Group (?:${NAME}|\\d+(?:\\.\\d+)?)`,
-  `Attribute ${NAME} At (?:${NUMBER}|Relative ${NUMBER}|Phase ${NUMBER}(?: Thru ${NUMBER})?|Measure ${NUMBER}|SpeedMaster \\d+)`,
+  `Attribute ${NAME} At (?:${NUMBER}|Relative ${NUMBER}|Phase ${NUMBER}(?: Thru ${NUMBER})?|Measure ${NUMBER}|SpeedMaster \\d+|ChannelSet \\d+)`,
   'At Preset \\d+\\.\\d+',
   'Step \\d+',
   'Store Sequence \\d+ Cue \\d+ /Overwrite',
   `Label Sequence \\d+(?: Cue \\d+)? ${NAME}`,
   `Set Sequence \\d+ Property ${NAME} ${NAME}`,
   `Label Master 3\\.\\d+ ${NAME}`,
+  // MAtricks variants (manual: keyword_matricks, keyword_reset, keyword_store, keyword_call)
+  'Reset Selection MAtricks',
+  `Set Selection MAtricks ${NAME} ${NUMBER}`,
+  'Store MAtricks \\d+ /Overwrite',
+  `Label MAtricks \\d+ ${NAME}`,
+  'MAtricks \\d+',
 ].map((shape) => new RegExp(`^${shape}$`))
 
 /** Why a command list may not be sent or exported, or [] when it may. */
@@ -52,12 +67,13 @@ export function scriptProblems(commands = []) {
 }
 
 /**
- * What a command list writes: `{ sequences, speedMasters }`, each target
- * `{ no, label }` with the label the script gives it (or null).
+ * What a command list writes: `{ sequences, speedMasters, matricks }`, each
+ * target `{ no, label }` with the label the script gives it (or null).
  */
 export function scriptTargets(commands = []) {
   const sequences = new Map()
   const speedMasters = new Map()
+  const matricks = new Map()
   const add = (map, no, label = null) => { if (!map.has(no) || label) map.set(no, label ?? map.get(no) ?? null) }
   for (const command of commands) {
     const text = String(command).trim()
@@ -67,14 +83,17 @@ export function scriptTargets(commands = []) {
     if (seqLabel) add(sequences, Number(seqLabel[1]), seqLabel[2])
     const masterLabel = text.match(/^Label Master 3\.(\d+) "([^"]*)"$/i)
     if (masterLabel) add(speedMasters, Number(masterLabel[1]), masterLabel[2])
+    for (const m of text.matchAll(/\bMAtricks (\d+)/gi)) add(matricks, Number(m[1]))
+    const matLabel = text.match(/^Label MAtricks (\d+) "([^"]*)"$/i)
+    if (matLabel) add(matricks, Number(matLabel[1]), matLabel[2])
   }
   const list = (map) => [...map].sort((a, b) => a[0] - b[0]).map(([no, label]) => ({ no, label }))
-  return { sequences: list(sequences), speedMasters: list(speedMasters) }
+  return { sequences: list(sequences), speedMasters: list(speedMasters), matricks: list(matricks) }
 }
 
 export function targetsKey(targets) {
-  const part = (list) => list.map((t) => `${t.no}=${t.label ?? ''}`).join(',')
-  return `seq:${part(targets.sequences)}|speed:${part(targets.speedMasters)}`
+  const part = (list = []) => list.map((t) => `${t.no}=${t.label ?? ''}`).join(',')
+  return `seq:${part(targets.sequences)}|speed:${part(targets.speedMasters)}|mat:${part(targets.matricks)}`
 }
 
 /**
@@ -96,12 +115,23 @@ export function checkTargets(dump, targets) {
       failed.push(`Sequence ${no} already holds ${names.has(no) ? `"${names.get(no)}"` : 'something'}.`)
     }
   }
+  // The reader leaves `mat` out when it could not read the MAtricks pool: then nothing is known.
+  const mats = dump.mat ? new Map(dump.mat.map((m) => [m.no, m.name])) : null
+  for (const { no, label } of targets.matricks || []) {
+    if (!mats) unknown.push(`MAtricks ${no} could not be read.`)
+    // The pool has a fixed number of slots: a store past it fails, and the reader sees nothing there.
+    else if (!dump.matSize) unknown.push(`The size of the MAtricks pool was not read, so MAtricks ${no} is not known to exist.`)
+    else if (no > dump.matSize) failed.push(`MAtricks ${no} cannot exist: the MAtricks pool ends at ${dump.matSize}.`)
+    else if (no < first || no > last) unknown.push(`MAtricks ${no} is outside the checked block ${first}–${last}.`)
+    else if (mats.has(no) && !isOwnName(mats.get(no), label)) failed.push(`MAtricks ${no} already holds "${mats.get(no)}".`)
+  }
   for (const { no, label } of targets.speedMasters) {
     const master = (dump.speed || []).find((m) => m.no === no)
     if (!master) unknown.push(`Speed master ${no} could not be read.`)
-    else if (!isOwnName(master.name, label) && !(master.refs === 0 && DEFAULT_SPEED_NAME.test(master.name))) {
-      failed.push(`Speed master ${no} is in use (${master.name}, used ${master.refs} times).`)
-    }
+    else if (isOwnName(master.name, label)) continue
+    else if (!(master.refs === 0 && DEFAULT_SPEED_NAME.test(master.name))) failed.push(`Speed master ${no} is in use (${master.name}, used ${master.refs} times).`)
+    else if (typeof master.fader !== 'number') unknown.push(`The level of speed master ${no} (${master.name}) was not read.`)
+    else if (!speedMasterUntouched(master)) failed.push(`Speed master ${no} (${master.name}) has been moved (level ${master.fader}), so something may use it.`)
   }
   const status = failed.length ? 'failed' : unknown.length ? 'not-checked' : 'passed'
   return { status, problems: [...failed, ...unknown] }
@@ -111,7 +141,9 @@ function describe(targets) {
   const seq = targets.sequences.map((t) => t.no)
   const seqText = seq.length ? `sequences ${seq[0]}–${seq[seq.length - 1]}` : 'no sequences'
   const speed = targets.speedMasters.map((t) => t.no).join(' and ')
-  return `${seqText}${speed ? ` and speed master${targets.speedMasters.length > 1 ? 's' : ''} ${speed}` : ''}`
+  const mat = (targets.matricks || []).map((t) => t.no)
+  const matText = mat.length ? `, MAtricks ${mat[0]}–${mat[mat.length - 1]}` : ''
+  return `${seqText}${matText}${speed ? ` and speed master${targets.speedMasters.length > 1 ? 's' : ''} ${speed}` : ''}`
 }
 
 /**
@@ -132,23 +164,80 @@ export function buildGate({ commands = [], check = null, host = '' }) {
   return { ok: true, reason: '' }
 }
 
+/** The live connection a check belongs to: a reconnect makes an older check "not run". */
+export function connectionKey(status = {}) {
+  return `${status.host}:${status.port}#${status.connectionId}`
+}
+
+/**
+ * Why a fresh console read forbids sending these commands, or [] when it allows
+ * them. A build must pass the clobber check again; a removal must be exactly
+ * what `allowedRemoval(dump)` (the names on the console now) allows.
+ */
+export function freshProblems(commands, dump, allowedRemoval = () => []) {
+  if (commands[0] === 'Preview On') {
+    const result = checkTargets(dump, scriptTargets(commands))
+    return result.status === 'passed' ? [] : result.problems
+  }
+  const allowed = allowedRemoval(dump)
+  const same = allowed.length === commands.length && allowed.every((c, i) => c === commands[i])
+  return same ? [] : ['The sequences to remove are no longer all labelled by Disco Pilot. Check the console again.']
+}
+
+/**
+ * Send a build or a removal only on a console read taken just now, so a check
+ * made before the operator stored or loaded something cannot let it through.
+ * `readConsole(commands)` resolves `{ success, dump, error }`; the rest go to runBuild.
+ */
+export async function sendChecked(commands, { readConsole, allowedRemoval, ...io }) {
+  const read = await readConsole(commands)
+  if (!read?.success) {
+    return { success: false, sent: 0, error: `The console could not be read just before sending, so nothing was sent.${read?.error ? ` ${read.error}` : ''}` }
+  }
+  const problems = freshProblems(commands, read.dump, allowedRemoval)
+  if (problems.length) return { success: false, sent: 0, error: `Nothing was sent: the console changed since the check. ${problems.join(' ')}` }
+  return runBuild(commands, io)
+}
+
+// The build asks the console again after this many commands: about 3 s of sending.
+export const PREVIEW_RECHECK_EVERY = 40
+
 /**
  * Send a build: refuse if the operator is in Preview now (the check may be old),
  * then Preview On, then the rest only once the console says it is in Preview, so
  * a lost or refused Preview On never lets the stores reach the live programmer.
  * Lists that do not start with Preview On (removal) are sent as they are.
- * `run(list, offset)` sends commands; `inPreview()` asks the console.
+ * `run(list, offset)` sends commands; `inPreview()` asks the console; `sendOff()`
+ * sends Preview Off when a build stops after Preview On went out.
  */
-export async function runBuild(commands, { run, inPreview }) {
+export async function runBuild(commands, { run, inPreview, sendOff = async () => {} }) {
   if (commands[0] !== 'Preview On') return run(commands, 0)
   if (await inPreview() !== false) {
     return { success: false, sent: 0, error: 'The console is in Preview or did not answer, so nothing was sent. Leave Preview on the console and send again.' }
   }
   const first = await run(commands.slice(0, 1), 0)
   if (!first.success) return first
+  // A build cut short must not leave the console in Preview.
+  const rescue = async (sent, error) => { await sendOff(); return { success: false, sent, error } }
   if (await inPreview() !== true) {
-    return { success: false, sent: 1, error: 'The console did not confirm Preview, so nothing was stored. Check the console and send again.' }
+    return rescue(1, 'The console did not confirm Preview, so nothing was stored. Check the console and send again.')
   }
-  const rest = await run(commands.slice(1), 1)
-  return { ...rest, sent: 1 + rest.sent }
+  // If the operator leaves Preview mid-build, the rest would reach the live programmer: stop.
+  let sent = 1
+  while (sent < commands.length) {
+    // One lost answer is not a reason to stop half way: ask once more before giving up.
+    if (sent > 1 && await inPreview() !== true && await inPreview() !== true) {
+      return rescue(sent, `The console left Preview during the build, so it stopped after ${sent} of ${commands.length} commands and sent Preview Off. Check the console before sending again.`)
+    }
+    const part = await run(commands.slice(sent, sent + PREVIEW_RECHECK_EVERY), sent)
+    sent += part.sent
+    if (!part.success) return rescue(sent, part.error)
+  }
+  // A lost Preview Off would leave the console in Preview while the app says it is done.
+  if (await inPreview() !== false) {
+    // UDP sends succeed into a closed port: only an answer after Preview Off says the console took the build
+    // (onPC 2.5.1.1 quit 3.5 minutes into a build and the remaining commands still "sent").
+    return rescue(commands.length, `All ${commands.length} commands were sent, but the console did not answer after the build or did not confirm it left Preview. Preview Off was sent again: check that grandMA3 is running, that Preview is off, and read the show again.`)
+  }
+  return { success: true, sent }
 }

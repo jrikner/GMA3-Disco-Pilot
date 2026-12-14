@@ -8,6 +8,8 @@ import useStore from '../store/appState.js'
 import * as oscClient from '../osc/client.js'
 import { listActions } from '../engine/lightingEngine.js'
 import { fillTemplate } from '../ma3/commands.js'
+import { dashboardDecision } from '../ma3/sendGate.js'
+import { currentGate, liveSend } from '../engine/show.js'
 import ConsoleConnection from '../wizard/ConsoleConnection.jsx'
 import ui from '../wizard/Wizard.module.css'
 import styles from './Dashboard.module.css'
@@ -22,7 +24,10 @@ export default function ConsolePanel({ plan, onClose }) {
   const test = (action) => {
     const override = session.actions?.[action.id]
     const command = fillTemplate(override?.trim() ? override : action.command, { bpm: 120 })
-    if (command && command !== '-') oscClient.sendCmd(command, { action: 'test' })
+    if (!command || command === '-') return
+    // A test press goes through the same gate as the show: the app's numbers only after a check.
+    if (!dashboardDecision(command, currentGate()).send) { oscClient.note(`Not sent (console not checked): ${command}`); return }
+    liveSend(command, 'test')
   }
 
   useEffect(() => {

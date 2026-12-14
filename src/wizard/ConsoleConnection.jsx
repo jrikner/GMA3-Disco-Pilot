@@ -31,9 +31,12 @@ export default function ConsoleConnection({ compact = false }) {
     }
     // UDP gives no delivery confirmation, so ask grandMA3 to answer.
     const ping = await pingConsole()
-    updateOsc({ ready: true, reachable: ping.success, lastError: ping.success ? null : 'grandMA3 did not answer' })
+    const portInUse = /reply port/i.test(ping.error || '')
+    updateOsc({ ready: true, reachable: ping.success, lastError: ping.success ? null : portInUse ? ping.error : 'grandMA3 did not answer' })
     if (ping.success) {
       setResult({ tone: 'ok', msg: `grandMA3 ${ping.version} answered. Its Command Line History shows "Disco Pilot connected".` })
+    } else if (portInUse) {
+      setResult({ tone: 'bad', msg: ping.error })
     } else if (res.reachable === false) {
       setResult({ tone: 'bad', msg: `Nothing answers at ${osc.host}. Check the address and that both machines are on the same network. This computer: ${mine || 'no network address'}.` })
     } else {

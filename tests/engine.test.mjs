@@ -3,15 +3,19 @@ import assert from 'node:assert/strict'
 import { createLightingEngine, listActions, lookHoldBeats, movementBpm } from '../src/engine/lightingEngine.js'
 import { buildShowPlan } from '../src/ma3/showPlan.js'
 import { getProfile } from '../src/profiles/genreProfiles.js'
+import { sectionRow } from '../src/engine/looks.js'
+import { TILES, layoutView, statusCommand, tileStates } from '../src/ma3/liveLayout.js'
 
+// The old 24-cue layout, kept as the fallback (`looks: 'cues'`); the layered engine is tested below.
 const plan = buildShowPlan({
   fixtureGroups: [
     { maGroupName: 'Movers', attributes: { pt: true, rgb: true } },
     { maGroupName: 'Pars', attributes: { rgb: true } },
   ],
+  show: { looks: 'cues' },
 })
 
-function rig(config = {}) {
+function rig({ random = () => 0, createSections, ...config } = {}) {
   let t = 1_000_000
   const sent = []
   const timers = []
@@ -20,7 +24,8 @@ function rig(config = {}) {
     now: () => t,
     setTimer: (fn, ms) => { const timer = { fn, at: t + ms }; timers.push(timer); return timer },
     clearTimer: (timer) => { const i = timers.indexOf(timer); if (i >= 0) timers.splice(i, 1) },
-    random: () => 0,
+    random,
+    ...(createSections && { createSections }),
   })
   engine.configure({ plan, fallbackGenre: 'pop', ...config })
   const advance = (ms) => {
@@ -195,6 +200,11 @@ test('blackout turns everything off and nothing leaks until restore', () => {
   engine.triggerDrop()
   engine.nextLook()
   assert.deepEqual(take().filter((c) => !c.startsWith('Off')), [])
+  // A console that returns during blackout is told again to stay dark, and nothing else.
+  engine.resync()
+  const again = take()
+  for (const n of [901, 902, 903, 906, 907]) assert.ok(again.includes(`Off Sequence ${n}`), `resync: Off ${n}`)
+  assert.deepEqual(again.filter((c) => !c.startsWith('Off')), [])
   engine.setBlackout(false)
   const on = take()
   assert.ok(on.some((c) => c.startsWith('Goto Sequence 901 Cue 2'))) // edm was remembered
@@ -248,4 +258,725 @@ test('action list covers every command the engine sent in a busy run', () => {
   const known = new Set(listActions(plan).map((a) => a.id))
   for (const s of sent) assert.ok(known.has(s.action), `unlisted action ${s.action}`)
   assert.equal(movementBpm(128, getProfile('hiphop')), 8)
+})
+
+// ── Sections ──────────────────────────────────────────────────────────────────
+
+const FRAME_MS = 4096 / 44.1 // the tempo detector's frame rate
+const seeded = (seed) => () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32)
+
+/** 8 s without bass, a verse to 26 s, a breakdown that turns into a 12 s build, the drop at 46 s, then 34 s of drop and verse. */
+function plantedSong() {
+  const r = seeded(7), frames = []
+  for (let t = 0; t < 80; t += FRAME_MS / 1000) {
+    let low = 1, rms = 0.3
+    if (t < 8) { low = 0.08; rms = 0.12 }
+    if (t >= 26 && t < 46) { low = 0.08; rms = t < 34 ? 0.12 : Math.min(0.3, 0.12 * 1.08 ** (t - 34)) }
+    frames.push(frame({
+      t, energy: rms, rms, lowBandEnergy: low * (0.9 + 0.2 * r()), midBandEnergy: 0.2, spectralFlux: rms * 10 * (0.9 + 0.2 * r()),
+    }))
+  }
+  return frames
+}
+
+function playSong(engine, advance, frames, onEach = () => {}) {
+  let last = frames[0].t
+  for (const f of frames) {
+    advance((f.t - last) * 1000)
+    last = f.t
+    engine.onFrame(f)
+    onEach(f)
+  }
+}
+
+test('sections: breakdown, build and drop set state and fire their actions; the drop lasts while the section does', () => {
+  const { engine, sent, advance, now } = rig({
+    actions: { sectionChanged: 'Section {section}', buildProgress: 'Build {progress}' },
+  })
+  engine.start()
+  engine.lockGenre('hiphop') // no dimmer pulse of its own; acts on drops now
+  const start = now()
+  sent.length = 0
+  const seen = {}
+  playSong(engine, advance, plantedSong(), (f) => {
+    const s = engine.getState()
+    if (Math.abs(f.t - 44) < 0.05) seen.build = s
+    if (Math.abs(f.t - 50) < 0.05) seen.drop = s
+    if (Math.abs(f.t - 79) < 0.05) seen.after = s
+  })
+  const at = (s) => (s.t - start) / 1000
+  const sections = sent.filter((s) => s.action === 'sectionChanged').map((s) => `${s.command}@${at(s).toFixed(1)}`)
+  const order = sections.map((s) => s.split('@')[0].split(' ')[1])
+  // (the detector may call the bass coming in a build for a frame before the first verse)
+  assert.deepEqual(order.slice(order.indexOf('verse')), ['verse', 'breakdown', 'build', 'drop', 'verse'], sections.join(', '))
+
+  assert.equal(seen.build.section, 'build')
+  assert.ok(seen.build.buildProgress > 0 && seen.build.buildProgress <= 1)
+  assert.equal(typeof seen.build.confidence, 'number')
+  assert.equal(seen.drop.section, 'drop')
+  assert.equal(seen.drop.inDrop, true)
+  assert.equal(seen.drop.active.pulse, true, 'pulse on in the drop')
+  assert.equal(seen.after.section, 'verse')
+  assert.equal(seen.after.inDrop, false)
+  assert.equal(seen.after.active.pulse, false, 'pulse off once the drop is over')
+
+  // one hit for the one drop, at the drop
+  const hits = sent.filter((s) => s.action === 'on:hit').map(at)
+  assert.equal(hits.length, 1, `hits at ${hits}`)
+  assert.ok(hits[0] >= 46 && hits[0] < 47, `hit at ${hits[0]}`)
+
+  // build progress goes out during the build, at most 4 times a second
+  const progress = sent.filter((s) => s.action === 'buildProgress')
+  assert.ok(progress.filter((s) => at(s) > 34 && at(s) < 47).length >= 4, `${progress.length} build updates`)
+  for (let i = 1; i < progress.length; i++) assert.ok(progress[i].t - progress[i - 1].t >= 250)
+  assert.ok(progress.every((s) => at(s) < 47), 'none after the drop')
+})
+
+test('sections: a genre that does not act on drops tracks the section but fires no hit', () => {
+  const { engine, sent, advance } = rig()
+  engine.start()
+  engine.lockGenre('latin')
+  sent.length = 0
+  let inDrop = false
+  playSong(engine, advance, plantedSong(), () => { inDrop ||= engine.getState().inDrop })
+  assert.ok(!sent.some((s) => s.action === 'on:hit'))
+  assert.equal(inDrop, false)
+})
+
+test('sections: silent frames send nothing and clear the section', () => {
+  const { engine, sent, advance } = rig({ actions: { sectionChanged: 'Section {section}', buildProgress: 'Build {progress}' } })
+  engine.start()
+  engine.lockGenre('hiphop')
+  playSong(engine, advance, plantedSong().filter((f) => f.t < 20))
+  assert.equal(engine.getState().section, 'verse')
+  sent.length = 0
+  const r = seeded(3)
+  for (let i = 0; i < 300; i++) {
+    advance(FRAME_MS)
+    engine.onFrame(frame({ isSilent: true, lowBandEnergy: r(), midBandEnergy: r(), spectralFlux: r() * 5 }))
+  }
+  assert.deepEqual(sent, [])
+  assert.equal(engine.getState().section, null)
+})
+
+test('the action list names the section actions', () => {
+  const ids = listActions(plan).map((a) => a.id)
+  assert.ok(ids.includes('sectionChanged') && ids.includes('buildProgress'))
+})
+
+// ── Look changes on musical boundaries ───────────────────────────────────────
+
+/** A fake beat clock at 128 BPM: every frame carries where the bar tracker says the beat is. */
+function beatClockFrames({ seconds, downbeatConfidence, startMs = 0 }) {
+  const beat = 60000 / 128, out = []
+  let phraseStartMs = null
+  for (let ms = startMs; ms < startMs + seconds * 1000; ms += 100) {
+    const beats = Math.floor(ms / beat)
+    if (beats % 32 === 0) phraseStartMs = beats * beat // 8-bar phrases
+    out.push(frame({ ms, beatInBar: (beats % 4) + 1, barStartMs: Math.floor(beats / 4) * 4 * beat, phraseStartMs, downbeatConfidence }))
+  }
+  return out
+}
+
+function looksDuring(frames, { genre = 'techno' } = {}) {
+  const { engine, sent, advance } = rig()
+  engine.start()
+  engine.lockGenre(genre)
+  sent.length = 0
+  const changes = []
+  for (const f of frames) {
+    advance(100)
+    const before = sent.length
+    engine.onFrame(f)
+    if (sent.slice(before).some((s) => s.action.startsWith('look:'))) changes.push(f)
+  }
+  return changes
+}
+
+test('looks: with a confident downbeat, every automatic change lands on the first beat of a phrase', () => {
+  const changes = looksDuring(beatClockFrames({ seconds: 120, downbeatConfidence: 0.9 }))
+  assert.ok(changes.length >= 3, `${changes.length} changes`)
+  for (const f of changes) {
+    assert.equal(f.beatInBar, 1, `change at ${f.ms} ms on beat ${f.beatInBar}`)
+    assert.ok(f.ms - f.phraseStartMs < 200, `change at ${f.ms} ms, phrase began at ${f.phraseStartMs}`)
+  }
+})
+
+test('looks: without a confident downbeat, they fall back to a bar count from the tempo', () => {
+  const changes = looksDuring(beatClockFrames({ seconds: 120, downbeatConfidence: 0.3 }))
+  const hold = lookHoldBeats(getProfile('techno')) * (60000 / 128)
+  assert.ok(changes.length >= 3)
+  for (let i = 1; i < changes.length; i++) {
+    const gap = changes[i].ms - changes[i - 1].ms
+    assert.ok(gap >= hold && gap < hold + 200, `gap ${gap} ms`)
+  }
+})
+
+test('looks: a section change moves the look at once', () => {
+  const { engine, sent, advance } = rig({ actions: { sectionChanged: 'Section {section}' } })
+  engine.start()
+  engine.lockGenre('latin') // does not act on drops, so the drop is a plain section change
+  sent.length = 0
+  const looks = [], sections = []
+  playSong(engine, advance, plantedSong(), (f) => {
+    if (sent.some((s) => s.action.startsWith('look:'))) looks.push(f.t)
+    if (sent.some((s) => s.action === 'sectionChanged')) sections.push(f.t)
+    sent.length = 0
+  })
+  const bar = 4 * 60 / 128
+  const later = sections.filter((t) => t > 20) // breakdown, build, drop, verse
+  assert.equal(later.length, 4, `sections at ${sections}`)
+  for (const at of later) {
+    assert.ok(looks.some((t) => t <= at && at - t < bar), `look change by ${at.toFixed(1)}s: ${looks.map((t) => t.toFixed(1))}`)
+  }
+})
+
+// ── Layered looks (the default layout) ────────────────────────────────────────
+
+const layeredPlan = buildShowPlan({
+  fixtureGroups: [
+    { maGroupName: 'Movers', attributes: { pt: true, rgb: true, zoom: true } },
+    { maGroupName: 'Pars', attributes: { rgb: true } },
+  ],
+  show: { positionPreset: '2.1, 2.2, 2.3' },
+})
+
+function layeredRig(seed = 3, config = {}) {
+  return rig({ plan: layeredPlan, random: seeded(seed), ...config })
+}
+
+/**
+ * A section detector that plays a script: [{ until (ms since the first frame), section, confirmed?, strength? }].
+ * A drop is confirmed with strength 1 unless the step says otherwise; outside drops both are false/0, as the detector's.
+ */
+function scriptedSections(script) {
+  return () => {
+    let first = null, last = null
+    return {
+      update({ nowMs }) {
+        first ??= nowMs
+        const ms = nowMs - first
+        const i = script.findIndex((s) => ms < s.until)
+        const step = script[i < 0 ? script.length - 1 : i]
+        const from = i > 0 ? script[i - 1].until : 0
+        const buildProgress = step.section === 'build' ? Math.min(1, (ms - from) / (step.until - from)) : 0
+        const changed = step.section !== last
+        last = step.section
+        const drop = step.section === 'drop'
+        const dropConfirmed = drop && (step.confirmed ?? true)
+        const dropStrength = drop ? (step.strength ?? (dropConfirmed ? 1 : 0)) : 0
+        return { section: step.section, buildProgress, confidence: 0.9, changed, dropConfirmed, dropStrength }
+      },
+    }
+  }
+}
+
+/** Plays the planted song through a layered engine; returns what was sent with the state at each frame. */
+function playLayered(genre, { seed = 3 } = {}) {
+  const r = layeredRig(seed)
+  r.engine.start()
+  r.engine.lockGenre(genre)
+  const start = r.now()
+  r.sent.length = 0
+  const frames = []
+  playSong(r.engine, r.advance, plantedSong(), (f) => {
+    const s = r.engine.getState()
+    frames.push({ t: f.t, section: s.section, identity: s.identity, matricks: s.matricks, layers: s.layers, active: { ...s.active }, bpmSent: r.sent.length })
+  })
+  const at = (x) => (x.t - start) / 1000
+  return { ...r, frames, at }
+}
+
+const ids = (sent, prefix) => sent.filter((s) => s.action.startsWith(prefix))
+
+test('layered: start sends the whole layer state once; resync sends it all again', () => {
+  const { engine, take } = layeredRig()
+  engine.start()
+  const cmds = take()
+  assert.ok(cmds.includes('On Sequence 902'), 'base')
+  assert.ok(cmds.some((c) => /^Goto Sequence 901 Cue \d+ Fade/.test(c)), 'colour')
+  assert.ok(cmds.some((c) => /^Goto Sequence 903 Cue [1-3] Fade [\d.]+$/.test(c)), 'position')
+  assert.ok(cmds.includes('Off Sequence 908'), 'hit off')
+  assert.ok(cmds.some((c) => c.startsWith('Master 3.1 At BPM')))
+  assert.equal(new Set(cmds).size, cmds.length, 'nothing twice')
+  engine.onFrame(frame())
+  engine.onFrame(frame())
+  assert.ok(!take().some((c) => c.startsWith('Goto Sequence 901')), 'colour is not re-sent while it holds')
+  engine.resync()
+  const again = take()
+  assert.ok(again.includes('On Sequence 902') && again.some((c) => c.startsWith('Goto Sequence 901')) && again.some((c) => c.startsWith('Goto Sequence 903')))
+  const state = engine.getState()
+  assert.ok(state.identity.colour && state.identity.movement && state.layers)
+})
+
+test('layered: a labelled song keeps its palette and form from start to end', () => {
+  const { sent, frames } = playLayered('edm')
+  assert.equal(frames[0].identity.genre, 'edm', 'the palette is chosen for the locked genre')
+  assert.equal(new Set(frames.map((f) => f.identity.colour)).size, 1, 'one palette')
+  assert.equal(new Set(frames.map((f) => `${f.identity.movement}/${f.identity.position}`)).size, 1, 'one form')
+  assert.deepEqual(ids(sent, 'colour:'), [], 'no colour change inside the song')
+  assert.deepEqual(ids(sent, 'position:'), [], 'no position change inside the song')
+  const forms = new Set(ids(sent, 'movement:').map((s) => s.action.split(':')[1]))
+  assert.equal(forms.size, 1, [...forms].join(', '))
+  assert.equal([...forms][0], frames[0].identity.movement)
+})
+
+test('layered: a breakdown emits no movement and no strobe', () => {
+  const { sent, frames, at } = playLayered('edm')
+  const breakdown = frames.filter((f) => f.section === 'breakdown' && f.t > 20)
+  assert.ok(breakdown.length > 20, `${breakdown.length} breakdown frames`)
+  for (const f of breakdown) {
+    assert.equal(f.active.movement, false, `movement at ${f.t}`)
+    assert.ok(!f.active.strobe, `strobe at ${f.t}`)
+    if (f.layers.dimmer) assert.equal(f.layers.dimmer.effect, 'breathe')
+  }
+  const [from, to] = [breakdown[0].t, breakdown.at(-1).t]
+  const during = sent.filter((s) => at(s) > from + 0.01 && at(s) <= to)
+  assert.ok(!during.some((s) => s.action.startsWith('movement:') || s.action === 'on:strobe'), during.map((s) => s.command).join(' · '))
+  assert.ok(sent.some((s) => s.action === 'off:movement' && Math.abs(at(s) - from) < 0.2), 'movement goes off as the breakdown starts')
+})
+
+test('layered: the build ramps rate and level monotonically toward the drop', () => {
+  const r = layeredRig()
+  r.engine.start()
+  r.engine.lockGenre('edm')
+  // a scripted build: drive the section state through the detector's outputs by a long riser
+  const seen = []
+  playSong(r.engine, r.advance, plantedSong(), () => {
+    const s = r.engine.getState()
+    if (s.section === 'build') seen.push(s.layers)
+  })
+  assert.ok(seen.length > 10, `${seen.length} build frames`)
+  for (let i = 1; i < seen.length; i++) {
+    assert.ok(seen[i].movement.rate >= seen[i - 1].movement.rate, 'movement rate')
+    assert.ok(seen[i].dimmer.rate >= seen[i - 1].dimmer.rate, 'dimmer rate')
+    assert.ok(seen[i].dimmer.intensity >= seen[i - 1].dimmer.intensity, 'level')
+  }
+  assert.ok(seen.at(-1).dimmer.intensity > seen[0].dimmer.intensity, 'the level rose')
+})
+
+test('layered: the speed masters follow the section rate', () => {
+  const r = layeredRig()
+  r.engine.start()
+  r.engine.lockGenre('edm')
+  r.engine.setManualBpm(120)
+  r.take()
+  r.engine.triggerDrop() // a manual drop holds the drop row for its 16 beats
+  const drop = r.take()
+  assert.ok(drop.includes('Master 3.2 At BPM 60'), drop.join(' · ')) // edm drop: movement at twice its rate (120/4 × 2)
+  r.advance(16 * 500 + 100)
+  r.engine.onFrame(frame({ bpm: 120, lowBandEnergy: 1, energy: 0.3 }))
+  assert.ok(r.take().includes('Master 3.2 At BPM 30'), 'back to the verse rate')
+})
+
+test('layered: drops count per song; the verse steps up after one, a new song starts slow again', () => {
+  const r = layeredRig(3, { createSections: scriptedSections([{ until: Infinity, section: 'verse' }]) })
+  r.engine.start()
+  r.engine.lockGenre('edm')
+  r.engine.setManualBpm(120)
+  const verse = () => { r.advance(100); r.engine.onFrame(frame({ bpm: 120 })); return r.take() }
+  verse()
+  assert.equal(r.engine.getState().layers.movement.rate, 0.5, 'first verse: half rate')
+  r.engine.triggerDrop()
+  r.advance(16 * 500 + 100)
+  assert.ok(verse().includes('Master 3.2 At BPM 30'), 'the verse after a drop')
+  r.engine.nextLook()
+  assert.ok([...r.take(), ...verse()].includes('Master 3.2 At BPM 15'), 'a new song has had no drop')
+})
+
+test('layered: looks fade into each other, a breakdown fades down, a drop snaps', () => {
+  const BAR = 4 * 60000 / 120
+  const r = layeredRig(3, { createSections: scriptedSections([
+    { until: 8 * BAR, section: 'verse' }, { until: 16 * BAR, section: 'breakdown' }, { until: 24 * BAR, section: 'build' }, { until: Infinity, section: 'drop' },
+  ]) })
+  r.engine.start()
+  r.engine.lockGenre('edm')
+  r.engine.setManualBpm(120)
+  const sent = []
+  for (let ms = 0; ms < 26 * BAR; ms += 100) {
+    r.advance(100)
+    r.engine.onFrame(frame({ bpm: 120 }))
+    sent.push(...r.take().map((c) => ({ c, t: ms })))
+  }
+  const effects = (from, to) => sent.filter((s) => s.t >= from && s.t < to && /^Goto Sequence 90[456] /.test(s.c)).map((s) => s.c)
+  const breakdown = effects(8 * BAR, 8 * BAR + 500)
+  assert.ok(breakdown.length && breakdown.every((c) => c.endsWith(' Fade 2')), `into the breakdown over a bar: ${breakdown}`)
+  const build = effects(16 * BAR, 16 * BAR + 500)
+  assert.ok(build.length && build.every((c) => c.endsWith(' Fade 0.8')), `a short crossfade: ${build}`)
+  const drop = effects(24 * BAR, 24 * BAR + 500)
+  assert.ok(drop.length && drop.every((c) => c.endsWith(' Fade 0')), `onto the drop: a snap: ${drop}`)
+  assert.ok(sent.some((s) => /^Goto Sequence 901 Cue \d+ Fade 4$/.test(s.c)), 'colour over 2 bars')
+})
+
+test('layered: an EDM drop strobes for exactly 4 bars, then keeps moving without strobe', () => {
+  const { sent, frames, at } = playLayered('edm')
+  const on = sent.filter((s) => s.action === 'on:strobe')
+  const off = sent.filter((s) => s.action === 'off:strobe')
+  assert.equal(on.length, 1, `strobe on at ${on.map(at)}`)
+  const dropAt = frames.find((f) => f.section === 'drop').t
+  assert.ok(Math.abs(at(on[0]) - dropAt) < 0.1, `strobe on at ${at(on[0])}, drop at ${dropAt}`)
+  const bars = (at(off.at(-1)) - at(on[0])) / (4 * 60 / 128)
+  assert.ok(bars >= 4 && bars < 4 + 0.1 / 1.875 + 0.06, `strobe lasted ${bars.toFixed(3)} bars`)
+  const after = frames.filter((f) => f.section === 'drop' && f.t > at(off.at(-1)))
+  assert.ok(after.length > 10, 'the drop goes on after the strobe')
+  assert.ok(after.every((f) => f.active.movement && !f.active.strobe))
+})
+
+test('layered: a pop or hip-hop drop does not strobe; the genre row decides', () => {
+  for (const genre of ['pop', 'hiphop']) {
+    const { sent, frames } = playLayered(genre)
+    assert.ok(frames.some((f) => f.section === 'drop'), `${genre} has a drop`)
+    assert.ok(!sent.some((s) => s.action === 'on:strobe'), `${genre} strobed`)
+  }
+  // before its first drop pop's verse stands still, edm's moves slowly
+  const firstVerse = (frames) => {
+    const drop = frames.find((f) => f.section === 'drop').t
+    return frames.filter((f) => f.section === 'verse' && f.t > 10 && f.t < drop)
+  }
+  const pop = firstVerse(playLayered('pop').frames)
+  const edm = firstVerse(playLayered('edm').frames)
+  assert.ok(pop.length && edm.length)
+  assert.ok(pop.every((f) => !f.active.movement) && edm.every((f) => f.active.movement))
+})
+
+test('layered: the MAtricks variant changes on section changes, never repeats, palette and form stay', () => {
+  const { sent, frames } = playLayered('edm')
+  const changes = []
+  for (let i = 1; i < frames.length; i++) {
+    if (frames[i].section !== frames[i - 1].section) changes.push({ from: frames[i - 1].matricks, to: frames[i].matricks, t: frames[i].t })
+  }
+  const real = changes.filter((c) => c.t > 20)
+  assert.ok(real.length >= 3, `${real.length} section changes`)
+  for (const c of real) assert.notEqual(c.to, c.from, `variant held at ${c.t}`)
+  for (const layer of ['movement:', 'dimmer:']) {
+    const variants = ids(sent, layer).map((s) => s.action.split(':')[2])
+    assert.ok(new Set(variants).size >= 3, `${layer} re-spread`)
+    for (let i = 1; i < variants.length; i++) assert.notEqual(variants[i], variants[i - 1], `${layer} no immediate repeat`)
+  }
+  assert.equal(new Set(frames.map((f) => f.identity.colour)).size, 1)
+})
+
+test('layered: a trusted phrase start switches the variant; an untrusted one does not', () => {
+  for (const [confidence, expectChanges] of [[0.9, true], [0.3, false]]) {
+    const { engine, sent, advance } = layeredRig(3, { createSections: scriptedSections([{ until: Infinity, section: 'verse' }]) })
+    engine.start()
+    engine.lockGenre('techno')
+    sent.length = 0
+    for (const f of beatClockFrames({ seconds: 120, downbeatConfidence: confidence })) {
+      advance(100)
+      engine.onFrame(f)
+    }
+    const switches = ids(sent, 'movement:').length
+    assert.equal(switches > 1, expectChanges, `confidence ${confidence}: ${switches} switches`)
+    assert.deepEqual(ids(sent, 'colour:'), [])
+  }
+})
+
+test('layered: a tempo jump that holds is a new song with a new palette and form', () => {
+  const { engine, sent, advance } = layeredRig()
+  engine.start()
+  engine.lockGenre('edm')
+  advance(25000) // past the settle time of the song the engine started with
+  for (let i = 0; i < 100; i++) { advance(100); engine.onFrame(frame({ bpm: 128 })) }
+  const before = engine.getState().identity
+  sent.length = 0
+  for (let i = 0; i < 100; i++) { advance(100); engine.onFrame(frame({ bpm: 140 })) }
+  const after = engine.getState().identity
+  assert.notEqual(after.colour, before.colour)
+  assert.notEqual(after.movement, before.movement)
+  assert.equal(ids(sent, 'colour:').length, 1, 'the new palette goes out once')
+  // silence alone sends nothing; the next sound is a new song
+  advance(25000)
+  sent.length = 0
+  for (let i = 0; i < 50; i++) { advance(100); engine.onFrame(frame({ isSilent: true })) }
+  assert.deepEqual(sent, [])
+  advance(100)
+  engine.onFrame(frame({ bpm: 140 }))
+  assert.notEqual(engine.getState().identity.colour, after.colour)
+})
+
+test('layered: manual controls — next look, drop, blackout and restore', () => {
+  const { engine, take, advance } = layeredRig()
+  engine.start()
+  engine.lockGenre('edm')
+  take()
+  const first = engine.getState().identity
+  engine.nextLook()
+  assert.notEqual(engine.getState().identity.colour, first.colour)
+  assert.ok(take().some((c) => c.startsWith('Goto Sequence 901')))
+  engine.setManualBpm(120)
+  take()
+  engine.triggerDrop()
+  const drop = take()
+  assert.equal(drop[0], 'On Sequence 908')
+  assert.ok(drop.includes('On Sequence 907'), 'edm drop strobes')
+  advance(500)
+  assert.ok(take().includes('Off Sequence 908'))
+  engine.setBlackout(true)
+  const off = take()
+  for (let n = 901; n <= 908; n++) assert.ok(off.includes(`Off Sequence ${n}`), `Off ${n}`)
+  engine.onFrame(frame())
+  engine.nextLook()
+  assert.ok(!take().some((c) => !c.startsWith('Off')))
+  engine.setBlackout(false)
+  const on = take()
+  assert.ok(on.includes('On Sequence 902') && on.some((c) => c.startsWith('Goto Sequence 901')))
+  engine.setDisabled('movement', true)
+  assert.ok(!engine.getState().active.movement)
+})
+
+test('layered: a console that returns during blackout is told only to stay dark', () => {
+  const { engine, take } = layeredRig()
+  engine.start()
+  engine.lockGenre('edm')
+  engine.setBlackout(true)
+  take()
+  engine.resync()
+  const again = take()
+  for (let n = 901; n <= 908; n++) assert.ok(again.includes(`Off Sequence ${n}`), `resync: Off ${n}`)
+  assert.deepEqual(again.filter((c) => !c.startsWith('Off')), [])
+})
+
+test('layered: a rate change during a half-time flip keeps the full tempo', () => {
+  const { engine, sent, advance } = layeredRig(3, { createSections: scriptedSections([{ until: 11500, section: 'verse' }, { until: 1e9, section: 'drop' }]) })
+  engine.start()
+  engine.lockGenre('edm')
+  for (let i = 0; i < 99; i++) { advance(100); engine.onFrame(frame({ bpm: 128 })) }
+  sent.splice(0)
+  // The detector reads half time just as the drop changes the layer rates, which forces a tempo send.
+  for (let i = 0; i < 30; i++) { advance(100); engine.onFrame(frame({ bpm: 64 })) }
+  const beats = sent.filter((s) => s.action === 'bpm').map((s) => s.command)
+  assert.ok(beats.length > 0, 'the rate change sent the tempo')
+  assert.ok(beats.every((c) => !/BPM (32|64)$/.test(c)), beats.join(', '))
+})
+
+test('layered: the action list covers every command a busy run sent', () => {
+  const { engine, sent, advance } = layeredRig()
+  engine.start()
+  for (const g of ['techno', 'edm', 'hiphop', 'pop', 'eighties', 'latin', 'rock', 'corporate']) {
+    engine.lockGenre(g)
+    playSong(engine, advance, plantedSong().filter((f) => f.t < 60))
+    engine.triggerDrop()
+    engine.nextLook()
+    advance(1000)
+  }
+  engine.setBlackout(true)
+  const known = new Set(listActions(layeredPlan).map((a) => a.id))
+  for (const s of sent) assert.ok(known.has(s.action), `unlisted action ${s.action}`)
+})
+
+test('layered: the old 24-cue path is still one setting away', () => {
+  assert.equal(layeredPlan.mode, 'layers')
+  assert.equal(plan.mode, 'cues')
+  const { engine, take } = rig()
+  engine.start()
+  assert.equal(take()[0], 'Goto Sequence 901 Cue 41 Fade 1.5')
+})
+
+test('layered: a build ramps the speed masters in whole doublings up to the drop, and fits under 225 BPM', () => {
+  const BAR = 4 * 60000 / 128
+  for (const bpm of [128, 96]) {
+    const r = layeredRig(3, { createSections: scriptedSections([
+      { until: 8 * BAR, section: 'verse' }, { until: 24 * BAR, section: 'build' }, { until: Infinity, section: 'drop' },
+    ]) })
+    r.engine.start()
+    r.engine.lockGenre('edm')
+    r.sent.length = 0
+    const masters = { 'Master 3.1': [], 'Master 3.2': [] }
+    for (let ms = 0; ms < 26 * BAR; ms += 100) {
+      r.advance(100)
+      r.engine.onFrame(frame({ bpm }))
+      if (ms >= 8 * BAR && ms < 24 * BAR) {
+        for (const s of r.sent.splice(0)) {
+          const m = s.command.match(/^(Master 3\.[12]) At BPM ([\d.]+)$/)
+          if (m) masters[m[1]].push(Number(m[2]))
+        }
+      } else r.sent.length = 0
+    }
+    const move = masters['Master 3.2'], beat = masters['Master 3.1']
+    const base = bpm / 4 // layered movement runs at a quarter of the beat in every genre
+    // the verse before the first drop ran at half the base: the build starts at the base and doubles for its last bar
+    assert.deepEqual([...new Set(move)], [base, base * 2], `movement at ${bpm}: ${move}`)
+    assert.ok(r.sent.length === 0 && move.at(-1) === base * 2)
+    for (let i = 1; i < move.length; i++) assert.ok(move[i] >= move[i - 1])
+    for (let i = 1; i < beat.length; i++) assert.ok(beat[i] >= beat[i - 1], `beat at ${bpm}: ${beat}`)
+    for (const b of beat) assert.ok(b <= 225 && [0.5, 1, 2].some((k) => b === Math.round(bpm * k)), `beat ${b} is a doubling of ${bpm}`)
+    assert.equal(Math.max(...beat), bpm >= 113 ? bpm : bpm * 2, `peak at ${bpm}`)
+  }
+})
+
+test('layered: one track does not change identity twice when the genre detector catches up', () => {
+  const { engine, advance } = layeredRig()
+  engine.start()
+  engine.onGenre('edm')
+  advance(25000)
+  for (let i = 0; i < 100; i++) { advance(100); engine.onFrame(frame({ bpm: 128 })) }
+  for (let i = 0; i < 60; i++) { advance(100); engine.onFrame(frame({ bpm: 100 })) } // the next track
+  const jumped = engine.getState().identity
+  advance(3000)
+  engine.onGenre('hiphop') // the genre detector catches up seconds later: one correction, to this song's genre
+  const song = engine.getState().identity
+  assert.equal(song.genre, 'hiphop')
+  assert.notEqual(song.colour, jumped.colour)
+  for (const g of ['edm', 'hiphop', 'latin']) { advance(2000); engine.onGenre(g) } // then the detector flaps
+  assert.deepEqual(engine.getState().identity, song, 'same song, same identity')
+  advance(30000)
+  engine.onGenre('pop')
+  assert.notDeepEqual(engine.getState().identity, song, 'a later genre change is a new song')
+})
+
+test('layered: with the drop switch off, a detected drop plays as a verse', () => {
+  const { engine, sent, advance } = layeredRig(3, { createSections: scriptedSections([{ until: 5000, section: 'verse' }, { until: Infinity, section: 'drop' }]) })
+  engine.start()
+  engine.lockGenre('edm')
+  engine.setDropDetection(false)
+  for (let i = 0; i < 100; i++) { advance(100); engine.onFrame(frame()) }
+  assert.ok(!sent.some((s) => s.action === 'on:strobe' || s.action === 'on:hit'))
+})
+
+test('sections: a genre change mid-song keeps the section detector; stop and silence start it afresh', () => {
+  let made = 0
+  const script = scriptedSections([{ until: 2000, section: 'verse' }, { until: Infinity, section: 'breakdown' }])
+  const { engine, advance } = layeredRig(3, { createSections: (...args) => { made++; assert.equal(args.length, 0, 'no genre'); return script() } })
+  engine.start()
+  engine.onGenre('edm')
+  for (let i = 0; i < 30; i++) { advance(100); engine.onFrame(frame()) }
+  assert.equal(engine.getState().section, 'breakdown')
+  engine.onGenre('techno')
+  advance(100)
+  engine.onFrame(frame())
+  assert.equal(engine.getState().section, 'breakdown', 'the genre change did not restart the sections')
+  assert.equal(made, 1)
+  engine.onFrame(frame({ isSilent: true }))
+  advance(100)
+  engine.onFrame(frame())
+  assert.equal(made, 2, 'after silence')
+  engine.stop()
+  engine.start()
+  engine.onFrame(frame())
+  assert.equal(made, 3, 'after stop')
+})
+
+/** At 120 BPM (a bar is 2 s): verse, an unconfirmed drop of `strength`, verse, a confirmed drop, verse. */
+function unsureThenSureDrop(strength) {
+  const r = layeredRig(3, { createSections: scriptedSections([
+    { until: 4000, section: 'verse' }, { until: 12000, section: 'drop', confirmed: false, strength },
+    { until: 16000, section: 'verse' }, { until: 30000, section: 'drop' }, { until: Infinity, section: 'verse' },
+  ]) })
+  r.engine.start()
+  r.engine.lockGenre('edm')
+  r.engine.setManualBpm(120)
+  r.sent.length = 0
+  const seen = []
+  for (let ms = 0; ms < 34000; ms += 100) {
+    r.advance(100)
+    r.engine.onFrame(frame({ bpm: 120 }))
+    seen.push({ ms, state: r.engine.getState() })
+  }
+  const at = (s) => s.t - (r.now() - 34000) - 100 // the loop's ms of the frame that sent it
+  return { ...r, seen, at }
+}
+
+test('drops: a confirmed drop strobes for the genre\'s strobe bars and fires the hit; it counts for the verses', () => {
+  const { sent, seen, at } = unsureThenSureDrop(0)
+  const on = sent.filter((s) => s.action === 'on:strobe').map(at)
+  const off = sent.filter((s) => s.action === 'off:strobe').map(at)
+  assert.deepEqual(on, [16000], `strobe on at ${on}`)
+  assert.equal(off.at(-1) - on[0], sectionRow('edm', 'drop').strobeBars * 2000, `strobe off at ${off}`)
+  const hits = sent.filter((s) => s.action === 'on:hit').map(at)
+  assert.deepEqual(hits, [16000], `hits at ${hits}`)
+  assert.ok(seen.filter((f) => f.ms >= 16000 && f.ms < 30000).every((f) => f.state.dropConfirmed), 'the state says the drop is confirmed')
+  assert.equal(seen.find((f) => f.ms === 32000).state.dropConfirmed, false, 'and not after it')
+  const verseAfter = seen.find((f) => f.ms === 32000).state.layers
+  assert.equal(verseAfter.movement.rate, sectionRow('edm', 'verse', 1).movement.rate, 'the verse steps up after the confirmed drop')
+})
+
+test('drops: an unconfirmed drop with low strength plays the strong verse, with no strobe and no hit', () => {
+  const { sent, seen, at } = unsureThenSureDrop(0.5)
+  const during = seen.filter((f) => f.ms >= 4100 && f.ms < 12000)
+  const strong = sectionRow('edm', 'verse') // the last verse row: the one after the first drop
+  for (const f of during) {
+    assert.equal(f.state.section, 'drop')
+    assert.equal(f.state.dropConfirmed, false)
+    assert.equal(f.state.layers.strobe, false)
+    assert.equal(f.state.layers.movement.rate, strong.movement.rate)
+    assert.equal(f.state.layers.dimmer.intensity, strong.dimmer.intensity)
+    assert.equal(f.state.inDrop, false)
+  }
+  assert.ok(!sent.some((s) => (s.action === 'on:strobe' || s.action === 'on:hit') && at(s) < 16000), sent.filter((s) => at(s) < 16000).map((s) => s.action).join(' '))
+  const verseBetween = seen.find((f) => f.ms === 14000).state.layers
+  assert.equal(verseBetween.movement.rate, sectionRow('edm', 'verse', 0).movement.rate, 'an unconfirmed drop does not step the verses up')
+})
+
+test('drops: an unconfirmed drop with strength 1 fires the hit but no strobe', () => {
+  const { sent, at } = unsureThenSureDrop(1)
+  const early = sent.filter((s) => at(s) < 16000)
+  assert.deepEqual(early.filter((s) => s.action === 'on:hit').map(at), [4000])
+  assert.ok(!early.some((s) => s.action === 'on:strobe' || s.action === 'drop'))
+})
+
+test('drops: the manual Drop button is a full, confirmed drop', () => {
+  const { engine, take } = layeredRig(3, { createSections: scriptedSections([{ until: Infinity, section: 'verse' }]) })
+  engine.start()
+  engine.lockGenre('edm')
+  engine.setManualBpm(120)
+  engine.onFrame(frame({ bpm: 120 }))
+  take()
+  engine.triggerDrop()
+  const cmds = take()
+  assert.equal(cmds[0], 'On Sequence 908', 'hit')
+  assert.ok(cmds.includes('On Sequence 907'), 'strobe')
+  assert.equal(engine.getState().dropConfirmed, true)
+})
+
+test('the layout BPM tile follows the tempo sent, so a wobbling detector does not flood the console', () => {
+  const { engine, sent, advance } = rig()
+  engine.start()
+  const bpmTile = TILES.findIndex((t) => t.id === 'bpm')
+  let shown = tileStates(layoutView(engine.getState()))
+  let tileUpdates = 0
+  // 60 s of detector output wobbling between 127 and 129.9, ten frames a second; the layout ticks once a second.
+  for (let i = 1; i <= 600; i += 1) {
+    advance(100)
+    engine.onFrame(frame({ bpm: 127 + ((i * 7919) % 30) / 10 }))
+    if (i % 10 === 0) {
+      const states = tileStates(layoutView(engine.getState()))
+      if (statusCommand(states, shown) && states[bpmTile] !== shown[bpmTile]) tileUpdates += 1
+      shown = states
+    }
+  }
+  const tempoCommands = sent.filter((s) => s.action === 'bpm').length - 1 // after the one at start
+  assert.ok(tempoCommands <= 5, `${tempoCommands} tempo commands`)
+  assert.ok(tileUpdates <= tempoCommands, `${tileUpdates} tile updates for ${tempoCommands} tempo commands`)
+  assert.match(shown[bpmTile], new RegExp(`${engine.getState().bpmSent} BPM`))
+})
+
+test('tempo: a detector flipping between a tempo and its half sends no command per flip', () => {
+  const { engine, sent, advance } = rig()
+  engine.start()
+  engine.onFrame(frame({ bpm: 128 }))
+  advance(6000)
+  engine.onFrame(frame({ bpm: 128 }))
+  sent.splice(0)
+  // 128 and 64 swap every 1.5 s for a minute.
+  for (let i = 1; i <= 600; i += 1) {
+    advance(100)
+    engine.onFrame(frame({ bpm: Math.floor(i / 15) % 2 ? 64 : 128 }))
+  }
+  const beats = sent.filter((s) => s.action === 'bpm').map((s) => s.command)
+  assert.ok(beats.length <= 5, `${beats.length} beat commands`)
+  assert.ok(beats.every((c) => c.endsWith('BPM 128')), beats.join(', '))
+  // Half time that holds is a real change: sent once it has lasted 8 s, not before. (2 s of the
+  // full tempo first, so the minute's last stretch of half time is out of the median window.)
+  for (let i = 1; i <= 20; i += 1) { advance(100); engine.onFrame(frame({ bpm: 128 })) }
+  sent.splice(0)
+  const start = sent.length
+  let firstAt = null
+  for (let i = 1; i <= 120; i += 1) {
+    advance(100)
+    engine.onFrame(frame({ bpm: 64 }))
+    if (firstAt == null && sent.some((s) => s.command.endsWith('BPM 64'))) firstAt = i * 100
+  }
+  assert.ok(sent.length > start)
+  assert.ok(firstAt >= 8000 && firstAt <= 10500, `half time sent after ${firstAt} ms`)
 })

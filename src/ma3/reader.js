@@ -1,7 +1,7 @@
 /**
  * Show reader — a read-only Lua chunk the app pushes to the console to learn
  * what is in the running show (fixture types, groups, colour and position
- * presets, used sequences and their names, speed masters).
+ * presets, used sequences and their names, MAtricks, speed masters).
  *
  * It travels as command-line text (`Lua "..."` over OSC, the app's only way
  * in), so the source must survive the MA3 command line. Verified on onPC
@@ -151,7 +151,22 @@ local function read()
   end
   for i, p in ipairs(DataPool().PresetPools[2]:Children()) do
     if i > 400 then break end
-    push(pos, { no = p.No, name = p.Name })
+    local covered, mode = {}, ''
+    pcall(function() mode = p:Get('PresetMode', Enums.Roles.Display) end)
+    pcall(function()
+      local typeSeen = {}
+      for _, e in pairs(GetPresetData(p, false, false)) do
+        if type(e) == 'table' and e.ui_channel_index then
+          local ch = GetUIChannel(e.ui_channel_index)
+          local ti = ch and typeOf(ch.sf_index)
+          if ti and not typeSeen[ti] then
+            typeSeen[ti] = true
+            push(covered, ti)
+          end
+        end
+      end
+    end)
+    push(pos, { no = p.No, name = p.Name, m = mode, ty = covered })
   end
   local seqUsed, seq = {}, {}
   for i = seqLo, seqHi do
@@ -161,17 +176,31 @@ local function read()
       push(seq, { no = i, name = s.Name })
     end
   end
+  local mat, matSize = nil, nil
+  pcall(function()
+    local pool, found = DataPool().MAtricks, {}
+    local size = pool:Count()
+    for i = seqLo, math.min(seqHi, size) do
+      local m = pool[i]
+      if m then push(found, { no = i, name = m.Name }) end
+    end
+    mat, matSize = found, size
+  end)
   local speed = {}
   for i = 1, 16 do
     pcall(function()
       local m = ShowData().Masters.Speed[i]
-      if m then push(speed, { no = i, name = m.Name, refs = rawlen(m:GetReferences() or {}) }) end
+      if m then
+        local okLevel, level = pcall(function() return m:GetFader({}) end)
+        if not okLevel or type(level) ~= 'number' then level = nil end
+        push(speed, { no = i, name = m.Name, refs = rawlen(m:GetReferences() or {}), fader = level })
+      end
     end)
   end
   local show, preview = '', false
   pcall(function() show = Root().ManetSocket.Showfile end)
   pcall(function() preview = Programmer():Parent().Name == 'Preview' end)
-  return { v = 1, show = show, preview = preview, version = Version(), types = types, groups = groups, color = color, pos = pos, seqUsed = seqUsed, seq = seq, seqRange = { seqLo, seqHi }, speed = speed }
+  return { v = 1, show = show, preview = preview, version = Version(), types = types, groups = groups, color = color, pos = pos, seqUsed = seqUsed, seq = seq, seqRange = { seqLo, seqHi }, mat = mat, matSize = matSize, speed = speed }
 end
 local ok, result = pcall(read)
 if not ok then

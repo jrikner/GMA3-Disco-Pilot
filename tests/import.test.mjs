@@ -6,7 +6,10 @@ import { createAssembler, pickReplyAddress } from '../src/ma3/importShow.js'
 import { recommend, buildPatch, classifyType, presetRgb, uncoveredGroups } from '../src/ma3/recommend.js'
 
 // A real answer from onPC 2.5.1.1 (scripts/capture-show-dump.mjs).
-const dump = JSON.parse(fs.readFileSync(new URL('./fixtures/show-dump.json', import.meta.url)))
+const captured = JSON.parse(fs.readFileSync(new URL('./fixtures/show-dump.json', import.meta.url)))
+// The capture predates the level read: these are the speed master levels the same show read back later.
+const LEVELS = { 4: 55.8, 5: 13, 16: 100 }
+const dump = { ...captured, speed: captured.speed.map((m) => ({ ...m, fader: LEVELS[m.no] ?? 50 })) }
 
 test('reader survives the MA3 command line', () => {
   assert.doesNotMatch(readerSource(), /["\\\n]|--|\]==\]/)
@@ -94,9 +97,17 @@ test('numbers move off sequences and speed masters the show already uses', () =>
   assert.equal(numbers.seqConflict, true) // 901 and 902 hold the operator's sequences
   for (let n = numbers.seqStart; n < numbers.seqStart + 7; n += 1) assert.ok(!dump.seqUsed.includes(n))
   assert.match(numbers.beatConflict, /SongSpd/)
-  assert.deepEqual([numbers.beatSpeedMaster, numbers.moveSpeedMaster], [4, 5])
+  // 4 and 5 have default names and no references, but their levels were moved: phasers may use them.
+  assert.deepEqual([numbers.beatSpeedMaster, numbers.moveSpeedMaster], [6, 7])
   const free = recommend({ ...dump, seqUsed: [], speed: dump.speed.map((m) => ({ ...m, refs: 0, name: `Speed${m.no}` })) }).numbers
   assert.deepEqual([free.seqStart, free.beatSpeedMaster, free.moveSpeedMaster, free.seqConflict], [901, 1, 2, false])
+})
+
+test('a position preset named by the word alone ticks no other presets', () => {
+  const pos = ['Home', 'Crowd', 'Singer', 'Ceiling', 'Mirror ball', 'FOH'].map((name, i) => ({ no: i + 1, name }))
+  const { position } = recommend({ ...dump, pos })
+  assert.equal(position.name, 'Home')
+  assert.deepEqual(position.more, [])
 })
 
 test('apply builds session rows only for what was ticked', () => {
@@ -107,7 +118,7 @@ test('apply builds session rows only for what was ticked', () => {
   assert.equal(patch.show.colorMode, 'presets')
   assert.equal(patch.show.colorPresets.red, '4.3')
   assert.equal(patch.show.positionPreset, '')
-  assert.equal(patch.show.beatSpeedMaster, 4)
+  assert.equal(patch.show.beatSpeedMaster, 6)
   const moving = buildPatch(rec, { groupNos: [1], useColors: false, usePosition: true, useNumbers: false })
   assert.equal(moving.show.positionPreset, '2.1001, 2.1003, 2.1005, 2.1006, 2.1009, 2.1010') // straight down, fans, ambient, creatives
   const untouched = buildPatch(rec, { groupNos: [], useColors: false, usePosition: false, useNumbers: false })
@@ -118,12 +129,51 @@ test('apply builds session rows only for what was ticked', () => {
 test('a sequence start outside the checked block is "not checked", never free', () => {
   const far = recommend(dump, { seqStart: 1301 }).numbers
   assert.equal(far.seqConflict, 'not-checked')
-  assert.ok(far.seqStart >= 901 && far.seqStart + 6 <= 1200, 'suggests a block that was checked')
+  assert.ok(far.seqStart >= 901 && far.seqStart + 7 <= 1200, 'suggests a block that was checked')
   // The reader can be told to look at the exact block as well.
-  const reader = buildReaderCommands({ host: '192.168.1.20', token: 'abc', seqFrom: 1301, seqTo: 1307 })
-  assert.match(reader.at(-1), /f\('192\.168\.1\.20',9124,'abc',1301,1307\)/)
+  const reader = buildReaderCommands({ host: '192.168.1.20', token: 'abc', seqFrom: 1301, seqTo: 1308 })
+  assert.match(reader.at(-1), /f\('192\.168\.1\.20',9124,'abc',1301,1308\)/)
   assert.throws(() => buildReaderCommands({ host: '1.2.3.4', token: 'abc', seqFrom: '1); os.exit(' }))
-  const checked = { ...dump, seqRange: [901, 1307] }
-  assert.equal(recommend(checked, { seqStart: 1301 }).numbers.seqConflict, false)
-  assert.equal(recommend({ ...checked, seqUsed: [...dump.seqUsed, 1303] }, { seqStart: 1301 }).numbers.seqConflict, true)
+  const checked = { ...dump, seqRange: [901, 1310] } // room for the 9 MAtricks from 1301
+  assert.equal(recommend({ ...checked, seqRange: [800, 1200] }, { seqStart: 801 }).numbers.seqConflict, false)
+  assert.equal(recommend({ ...checked, seqRange: [800, 1200], seqUsed: [...dump.seqUsed, 803] }, { seqStart: 801 }).numbers.seqConflict, true)
+  // The MAtricks pool ends at 1000 (onPC 2.5.1.1): a checked, empty block past it is still not free.
+  const past = recommend(checked, { seqStart: 1301 }).numbers
+  assert.equal(past.seqConflict, true)
+  assert.ok(past.seqStart + 7 <= 1000, `suggests ${past.seqStart}`)
+})
+
+test('a block whose MAtricks numbers are taken is not recommended', () => {
+  const taken = recommend({ ...dump, mat: [{ no: 905, name: 'Operator wings' }] }, { seqStart: 903 }).numbers
+  assert.equal(taken.seqConflict, true)
+  assert.ok(taken.seqStart > 905, `suggests ${taken.seqStart}`)
+})
+
+test('positions: per group, only presets that reach the group, never aimed at the crowd or the ceiling', () => {
+  // Group A presets were stored for the spots (type 1), Group B for the washes (type 2).
+  const typed = { ...dump, pos: dump.pos.map((p) => ({ ...p, ty: /^Group A/.test(p.name) ? [1] : /^Group B/.test(p.name) ? [2] : [] })) }
+  const rec = recommend(typed)
+  const names = (no) => rec.groupPositions[no].map((p) => p.name)
+  assert.ok(names(1).length >= 2 && names(1).every((n) => n.startsWith('Group A')), names(1).join(', '))
+  assert.ok(names(2).every((n) => n.startsWith('Group B')), names(2).join(', '))
+  assert.equal(names(1)[0], 'Group A Straight Down', 'position words first')
+  for (const no of Object.keys(rec.groupPositions)) {
+    for (const n of names(no)) assert.ok(!/blind|audience|\bup\b|release|remove/i.test(n), n)
+  }
+  assert.ok(!rec.groupPositions[3], 'a group without pan and tilt gets no positions')
+  assert.ok(!rec.groupPositions[8], 'no preset holds values for the beams: nothing is offered')
+  const patch = buildPatch(rec, { groupNos: [1, 2, 8], useColors: false, usePosition: true, useNumbers: false })
+  assert.deepEqual(Object.keys(patch.show.groupPositions), ['SPOT -klar', 'WASH -klar'])
+  assert.ok(patch.show.groupPositions['SPOT -klar'].startsWith('2.1001'))
+  // the unsafe-name rule on its own, including a word at the start of a name
+  const named = recommend({ ...dump, pos: ['Down', 'Up', 'Audience Down', 'Blind', 'Release', 'Remove pos', 'Front'].map((name, i) => ({ no: i + 1, name, ty: [1] })) })
+  assert.deepEqual(named.groupPositions[1].map((p) => p.name), ['Down', 'Front'])
+  assert.deepEqual([named.position.name, ...named.position.more.map((p) => p.name)], ['Down', 'Front'])
+  assert.deepEqual(recommend(dump).groupPositions, {}, 'an older reader: no per-group lists')
+})
+
+test('the recommended block leaves room for every MAtricks variant', () => {
+  // MAtricks 909 taken: a block starting at 901 would overwrite it with the ninth variant
+  const rec = recommend({ ...dump, seqUsed: [], mat: [{ no: 909, name: 'Operator' }], matSize: 1000 }).numbers
+  assert.ok(rec.seqStart > 909, `start ${rec.seqStart}`)
 })

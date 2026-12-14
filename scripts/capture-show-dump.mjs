@@ -1,11 +1,15 @@
 // Runs the show reader against a console and saves the answer as JSON.
-//   node scripts/capture-show-dump.mjs [consoleHost] [oscPort] [oscAddress] [replyHost] [outFile]
+//   node scripts/capture-show-dump.mjs [consoleHost] [oscPort] [oscPrefix] [replyHost] [outFile]
+// The prefix defaults to the app's (DEFAULT_OSC_PREFIX); pass "" for a line with no prefix.
 import { Client, Server } from 'node-osc'
 import fs from 'node:fs'
 import { buildReaderCommands, IMPORT_ADDRESS, IMPORT_PORT } from '../src/ma3/reader.js'
 import { createAssembler } from '../src/ma3/importShow.js'
+import { DEFAULT_OSC_PREFIX, cmdAddress } from '../src/osc/client.js'
 
-const [host = '127.0.0.1', port = '8000', address = '/cmd', replyHost = '127.0.0.1', outFile = 'tests/fixtures/show-dump.json'] = process.argv.slice(2)
+const [host = '127.0.0.1', port = '8000', prefix = DEFAULT_OSC_PREFIX, replyHost = '127.0.0.1', outFile = 'tests/fixtures/show-dump.json'] = process.argv.slice(2)
+const address = cmdAddress(prefix)
+console.log(`sending to ${address}`)
 const token = `t${Date.now()}`
 const assembler = createAssembler(token)
 const server = new Server(IMPORT_PORT, '0.0.0.0')

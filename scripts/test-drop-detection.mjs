@@ -60,10 +60,8 @@ function buildDropPositiveCase({
     }
 
     let beatLockStrength = nowMs < dropAtMs ? 0.74 : 0.68
-    let tempoLocked = true
     if (weakBeatAtDrop && nowMs >= dropAtMs && nowMs <= (dropAtMs + FRAME_MS)) {
       beatLockStrength = 0.28
-      tempoLocked = false
     }
 
     const onsetThreshold = 0.02
@@ -81,7 +79,6 @@ function buildDropPositiveCase({
       onsetStrength,
       onsetThreshold,
       beatLockStrength,
-      tempoLocked,
     })
   }
 
@@ -117,7 +114,6 @@ function buildSteadyNegativeCase({ name, bpm, seed, durationMs = 180000 }) {
       onsetStrength: isOnset ? 0.037 : 0.012,
       onsetThreshold: 0.02,
       beatLockStrength: 0.69,
-      tempoLocked: true,
     })
   }
 
@@ -148,7 +144,6 @@ function buildSpokenNoiseNegativeCase({ name, seed, durationMs = 180000 }) {
       onsetStrength,
       onsetThreshold: 0.02,
       beatLockStrength: 0.18,
-      tempoLocked: false,
     })
   }
 

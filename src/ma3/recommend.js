@@ -4,8 +4,9 @@
  * operator reviews before anything is applied.
  */
 
-import { DEFAULT_SHOW_CONFIG, NAMED_COLORS, SEQUENCE_SLOTS, hslToRgbPercent } from './showPlan.js'
-import { DEFAULT_CHECKED_RANGE } from './clobber.js'
+import { DEFAULT_SHOW_CONFIG, MATRICKS_POOL_SIZE, NAMED_COLORS, SEQUENCE_SLOTS, hslToRgbPercent } from './showPlan.js'
+import { DEFAULT_CHECKED_RANGE, speedMasterUntouched } from './clobber.js'
+import { MATRICKS_POOL } from '../engine/looks.js'
 
 // Groups that are a slice of another group make poor default picks.
 const SUBSET_NAME = /\b(odd|even|left|right|inner|outer|every|half|sl|sr|mirror)\b|\d\s*\/\s*\d/i
@@ -42,8 +43,11 @@ export function classifyType(type) {
     colorWheel: has('Color1') || has('Color2') || (cmy && !rgb),
     strobe: has('Shutter'),
     dimmer: attrs.includes('Dimmer'),
-    zoom: attrs.includes('Zoom') || attrs.includes('Iris'),
+    zoom: attrs.includes('Zoom'),
+    iris: attrs.includes('Iris'),
     gobo: has('Gobo'),
+    prism: has('Prism'),
+    frost: has('Frost'),
   }
   const name = `${type.name} ${type.mode}`
   let fixtureType = 'Other'
@@ -132,36 +136,70 @@ function recommendColors(dump) {
   return out
 }
 
+/** Position presets never offered: aimed at the crowd or the ceiling, or not a position at all. */
+export const UNSAFE_POSITION = /blind|audience|\bup\b|release|remove/
+
 function recommendPosition(dump) {
   for (const [rank, word] of POSITION_WORDS.entries()) {
-    const hit = dump.pos.find((p) => String(p.name ?? '').toLowerCase().includes(word))
+    const hit = dump.pos.find((p) => String(p.name ?? '').toLowerCase().includes(word) && !UNSAFE_POSITION.test(String(p.name).toLowerCase()))
     if (!hit) continue
     // Siblings for the looks to cycle through: same name prefix ("Group A …"), nothing aimed at the crowd or ceiling.
+    // With no prefix (the word starts the name) only presets that name a position word qualify.
     // ponytail: name-prefix heuristic; read real pan/tilt values from the presets if it picks badly.
     const name = String(hit.name).toLowerCase()
     const prefix = name.slice(0, name.indexOf(word))
+    // A name that starts with the word ("Home") has no prefix, which every preset would match: then only
+    // presets that are themselves named by a position word join, never "Crowd" or "Mirror ball".
     const more = dump.pos.filter((p) => {
       const n = String(p.name ?? '').toLowerCase().trim()
-      return p !== hit && n.startsWith(prefix) && !/blind|audience|\bup\b|release|remove/.test(n)
+      const family = prefix ? n.startsWith(prefix) : POSITION_WORDS.some((w) => n.includes(w))
+      return p !== hit && family && !UNSAFE_POSITION.test(n)
     }).slice(0, MAX_LOOK_POSITIONS - 1)
     return { preset: `2.${hit.no}`, name: hit.name, strong: rank < 3, more: more.map((p) => ({ preset: `2.${p.no}`, name: p.name })) }
   }
   return null
 }
 
+/**
+ * Position presets per mover group: only presets that hold values for the group's
+ * fixture type (or universal ones), never an unsafe name; position words first.
+ * Empty when the reader did not say which types a preset covers (an older reader).
+ */
+function recommendGroupPositions(dump, groups) {
+  if (!dump.pos.some((p) => Array.isArray(p.ty))) return {}
+  const rank = (p) => {
+    const n = String(p.name ?? '').toLowerCase()
+    const i = POSITION_WORDS.findIndex((w) => n.includes(w))
+    return i < 0 ? POSITION_WORDS.length : i
+  }
+  const out = {}
+  for (const g of groups.filter((row) => row.attributes.pt)) {
+    const list = dump.pos
+      .filter((p) => (/universal/i.test(p.m || '') || (p.ty || []).includes(g.typeIndex)) && !UNSAFE_POSITION.test(String(p.name ?? '').toLowerCase()))
+      .sort((a, b) => rank(a) - rank(b) || a.no - b.no)
+      .slice(0, MAX_LOOK_POSITIONS)
+    if (list.length) out[g.no] = list.map((p) => ({ preset: `2.${p.no}`, name: p.name }))
+  }
+  return out
+}
+
 function recommendNumbers(dump, show) {
-  const used = new Set(dump.seqUsed || [])
-  const size = SEQUENCE_SLOTS.length
+  // The layered build writes MAtricks of the same numbers as its sequences: either taken makes a block unfree.
+  const used = new Set([...(dump.seqUsed || []), ...(dump.mat || []).map((m) => m.no)])
+  // the block holds the sequences and, from the same start, one MAtricks per variant
+  const size = Math.max(SEQUENCE_SLOTS.length, MATRICKS_POOL.length)
   // Past the block the reader checked nothing is known, so a start there is not free.
   const [first, last] = dump.seqRange || DEFAULT_CHECKED_RANGE
   const checked = (start) => start >= first && start + size - 1 <= last
-  const free = (start) => checked(start) && Array.from({ length: size }, (_, i) => start + i).every((n) => !used.has(n))
+  // The MAtricks pool ends long before the sequence pool: a block past its end is never free.
+  const fits = (start) => start + size - 1 <= (dump.matSize ?? MATRICKS_POOL_SIZE)
+  const free = (start) => checked(start) && fits(start) && Array.from({ length: size }, (_, i) => start + i).every((n) => !used.has(n))
   let seqStart = null
   for (const start of [show.seqStart, ...Array.from({ length: 300 - size }, (_, i) => 901 + i)]) {
     if (free(start)) { seqStart = start; break }
   }
 
-  const speedFree = (dump.speed || []).filter((m) => m.refs === 0 && /^speed\s*\d+$/i.test(m.name)).map((m) => m.no)
+  const speedFree = (dump.speed || []).filter(speedMasterUntouched).map((m) => m.no)
   const keep = (no) => speedFree.includes(no)
   const spare = speedFree.filter((no) => no !== show.beatSpeedMaster && no !== show.moveSpeedMaster)
   const beatSpeedMaster = keep(show.beatSpeedMaster) ? show.beatSpeedMaster : spare.shift() ?? null
@@ -169,7 +207,9 @@ function recommendNumbers(dump, show) {
 
   const describe = (no) => {
     const m = (dump.speed || []).find((x) => x.no === no)
-    return m ? `${m.name}, used ${m.refs} times` : 'unknown'
+    if (!m) return 'unknown'
+    if (m.refs === 0 && /^speed\s*\d+$/i.test(m.name)) return typeof m.fader === 'number' ? `${m.name}, level moved to ${m.fader}` : `${m.name}, level not read`
+    return `${m.name}, used ${m.refs} times`
   }
   return {
     seqStart,
@@ -204,6 +244,7 @@ export function recommend(dump, show = DEFAULT_SHOW_CONFIG) {
     colors,
     usePresets: Object.keys(colors).length >= 6 && uncoveredGroups({ groups, colors }, ticked).length === 0,
     position: recommendPosition(dump),
+    groupPositions: recommendGroupPositions(dump, groups),
     numbers: recommendNumbers(dump, { ...DEFAULT_SHOW_CONFIG, ...show }),
   }
 }
@@ -218,6 +259,10 @@ export function buildPatch(rec, { groupNos, useColors, usePosition, useNumbers }
   }
   if (usePosition && rec.position) {
     next.positionPreset = [rec.position, ...(rec.position.more || [])].map((p) => p.preset).join(', ')
+  }
+  if (usePosition) {
+    const own = picked.filter((g) => rec.groupPositions?.[g.no])
+    next.groupPositions = Object.fromEntries(own.map((g) => [g.maGroupName, rec.groupPositions[g.no].map((p) => p.preset).join(', ')]))
   }
   if (useNumbers) {
     for (const key of ['seqStart', 'beatSpeedMaster', 'moveSpeedMaster']) {

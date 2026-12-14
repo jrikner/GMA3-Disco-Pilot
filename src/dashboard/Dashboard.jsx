@@ -14,16 +14,22 @@ import { setContextWeights } from '../audio/genreDetector.js'
 import { silentDefaultAlternative } from '../audio/capture.js'
 import { getProfile, TONIGHT_CONTEXTS } from '../profiles/genreProfiles.js'
 import { buildShowPlan } from '../ma3/showPlan.js'
-import { engine, onShowEvent } from '../engine/show.js'
+import { currentGate, engine, onShowEvent, setGateTargets } from '../engine/show.js'
+import { consoleKey, gateStatus, onTrustChange, ownProblems, planTargets, recordVerified, setSendAnyway } from '../ma3/sendGate.js'
 import * as oscClient from '../osc/client.js'
 import useAudioPipeline, { MIN_INPUT_GAIN, MAX_INPUT_GAIN } from './useAudioPipeline.js'
 import ConsolePanel from './ConsolePanel.jsx'
 import useLiveLayout from './useLiveLayout.js'
-import { pingConsole } from '../ma3/importShow.js'
+import { importShow, pingConsole } from '../ma3/importShow.js'
 import { createConsoleWatch, PING_TIMEOUT_MS } from '../osc/heartbeat.js'
 import styles from './Dashboard.module.css'
 
+// Layered and 24-cue layouts have different effect sequences; only the plan's own are shown.
 const EFFECTS = [
+  { key: 'movement', label: 'Movement' },
+  { key: 'dimmer', label: 'Dimmer effect' },
+  { key: 'strobe', label: 'Strobe' },
+  { key: 'beam', label: 'Beam' },
   { key: 'pulse', label: 'Dimmer pulse' },
   { key: 'circle', label: 'Movers: circle' },
   { key: 'pan', label: 'Movers: pan' },
@@ -76,6 +82,7 @@ export default function Dashboard() {
   // ── Engine lifecycle ──────────────────────────────────────────────────────
 
   useEffect(() => {
+    setGateTargets(planTargets(plan))
     engine.configure({
       plan,
       actions: session.actions || {},
@@ -93,10 +100,12 @@ export default function Dashboard() {
         updateOsc({
           ready: Boolean(result?.success),
           reachable: ping ? ping.success : null,
-          lastError: result?.success ? (ping.success ? null : 'grandMA3 did not answer') : (result?.error || 'Not connected'),
+          lastError: result?.success ? (ping.success ? null : /reply port/i.test(ping.error || '') ? ping.error : 'grandMA3 did not answer') : (result?.error || 'Not connected'),
         })
       }
       if (!cancelled) engine.start()
+      // Build may have run in an earlier session: a read of the app's own labels opens the gate.
+      if (!cancelled) autoVerify.current?.()
     }
     boot()
     // Keep asking the console to answer; when it comes back, put the show back on it.
@@ -114,6 +123,7 @@ export default function Dashboard() {
       onFound: () => {
         updateOsc({ ready: true, reachable: true, lastError: null })
         engine.resync()
+        autoVerify.current?.()
       },
     })
     watch.start()
@@ -239,6 +249,41 @@ export default function Dashboard() {
     return () => window.removeEventListener('keydown', handler)
   }, [])
 
+  // ── Send gate: the app's sequences and speed masters only after a check ──
+
+  const [, setTrustVersion] = useState(0)
+  const [verifying, setVerifying] = useState(false)
+  const [verifyError, setVerifyError] = useState('')
+  useEffect(() => onTrustChange(() => setTrustVersion((v) => v + 1)), [])
+  const gate = gateStatus(currentGate())
+  const gateWasOk = useRef(gate.ok)
+  useEffect(() => {
+    // Commands held back while the gate was shut: put the whole show on the console now.
+    if (gate.ok && !gateWasOk.current) engine.resync()
+    gateWasOk.current = gate.ok
+  }, [gate.ok])
+
+  const verifyConsole = async () => {
+    setVerifying(true)
+    setVerifyError('')
+    const targets = planTargets(plan)
+    const numbers = targets.sequences.map((t) => t.no)
+    const result = await importShow(numbers.length ? { seqFrom: Math.min(...numbers), seqTo: Math.max(...numbers) } : {})
+    setVerifying(false)
+    if (!result.success) { setVerifyError(result.error || 'The console could not be read.'); return }
+    const problems = ownProblems(result.dump, targets)
+    if (problems.length) { setVerifyError(`Disco Pilot's sequences are not on the console: ${problems.join(' ')} Build the show in Setup first.`); return }
+    recordVerified(consoleKey(oscClient.getStatus()), targets)
+  }
+  // The boot and the console watch run once per visit: they reach the latest verify through this.
+  const autoVerify = useRef(null)
+  autoVerify.current = () => { if (!gateStatus(currentGate()).ok && oscClient.isReady()) void verifyConsole() }
+
+  const toggleSendAnyway = (on) => {
+    setSendAnyway(on)
+    oscClient.note(on ? 'Send anyway switched on by the operator: no console check' : 'Send anyway switched off')
+  }
+
   // ── Derived ───────────────────────────────────────────────────────────────
 
   const stage = engine.getState()
@@ -262,9 +307,9 @@ export default function Dashboard() {
           {consoleStatus.ready
             ? `Sending to ${osc.host}:${osc.port} · ${consoleStatus.sentCount} sent`
             : 'Console not connected'}
-          {consoleStatus.ready && osc.reachable === false && (
+          {consoleStatus.ready && (osc.reachable === false || /reply port/i.test(osc.lastError || '')) && (
             <span style={{ color: 'var(--orange)', marginLeft: 6 }} role="status">
-              {/lost/i.test(osc.lastError || '') ? 'Console lost, reconnecting…' : 'grandMA3 not answering'}
+              {/reply port/i.test(osc.lastError || '') ? 'Reply port in use' : /lost/i.test(osc.lastError || '') ? 'Console lost, reconnecting…' : 'grandMA3 not answering'}
             </span>
           )}
         </button>
@@ -326,10 +371,13 @@ export default function Dashboard() {
         style={dropFlash ? { boxShadow: 'inset 0 0 0 2px var(--orange)' } : {}}
       >
         <div className={styles.panelHead}>
-          <h2 className={styles.panelTitle}>
-            Tempo
-            {dropFlash && <span className={`${styles.badge} ${styles.badgeOrange}`} style={{ marginLeft: 8 }}>Drop</span>}
-          </h2>
+          <div style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
+            <h2 className={styles.panelTitle}>
+              Tempo
+              {dropFlash && <span className={`${styles.badge} ${styles.badgeOrange}`} style={{ marginLeft: 8 }}>Drop</span>}
+            </h2>
+            <span className={styles.footnote} aria-live="polite">{stage.section && `Section: ${stage.section === 'drop' && !stage.dropConfirmed ? 'drop (unsure)' : stage.section}`}</span>
+          </div>
           <button
             className={`${styles.btnSmall} ${live.isCapturing ? styles.btnOn : styles.btnAccent}`}
             onClick={() => (live.isCapturing
@@ -445,10 +493,12 @@ export default function Dashboard() {
           </div>
         )}
         <div className={styles.stageLook} style={{ color: stage.blackout ? 'var(--red)' : (genreColors[stage.genre] || 'var(--label-2)') }}>
-          {stage.blackout ? 'Blackout' : stage.genre ? `${stageProfile.label} · look ${stage.variant + 1}` : '—'}
+          {stage.blackout ? 'Blackout'
+            : stage.identity ? `${stageProfile.label} · ${stage.identity.colour} · ${stage.identity.movement}`
+              : stage.genre ? `${stageProfile.label} · look ${stage.variant + 1}` : '—'}
         </div>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, margin: '10px 0 16px' }}>
-          {[{ key: 'base', label: 'Base' }, ...EFFECTS, { key: 'hit', label: 'Flash' }].map((item) => (
+          {[{ key: 'base', label: 'Base' }, ...EFFECTS.filter((e) => plan.sequences[e.key] != null), { key: 'hit', label: 'Flash' }].map((item) => (
             <span key={item.key} className={`${styles.pill} ${stage.active[item.key] ? styles.pillOn : ''}`}>
               {item.label}
             </span>
@@ -472,6 +522,21 @@ export default function Dashboard() {
       {/* Live controls */}
       <section className={`${styles.panel} ${styles.controlsPanel}`}>
         <h2 className={styles.panelTitle}>Live Controls</h2>
+        {(!gate.ok || gate.via === 'override') && (
+          <div className={styles.footnote} style={{ color: 'var(--orange)', marginBottom: 10 }} role="alert">
+            {gate.ok ? 'Sending anyway: the console was not checked for these numbers.' : gate.reason}
+            <div style={{ display: 'flex', gap: 10, alignItems: 'center', marginTop: 6, flexWrap: 'wrap' }}>
+              <button className={styles.btnSmall} disabled={verifying || !consoleStatus.ready} onClick={verifyConsole}>
+                {verifying ? 'Reading console…' : 'Verify Console'}
+              </button>
+              <label>
+                <input type="checkbox" checked={gate.via === 'override'} onChange={(e) => toggleSendAnyway(e.target.checked)} />
+                {' '}Send anyway
+              </label>
+            </div>
+            {verifyError && <div style={{ color: 'var(--red)', marginTop: 6 }}>{verifyError}</div>}
+          </div>
+        )}
         <div className={styles.overrideGrid}>
           <button className={`${styles.overrideBtn} ${overrides.manualBpm ? styles.active : ''}`} onClick={tap}>
             <span>{overrides.manualBpm ? `Tapped ${overrides.manualBpm} BPM` : 'Tap Tempo'}</span><kbd>Space</kbd>
