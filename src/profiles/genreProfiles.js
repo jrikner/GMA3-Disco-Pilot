@@ -163,7 +163,6 @@ export function getProfile(genreId) {
   return GENRE_PROFILES[genreId] || GENRE_PROFILES.unknown
 }
 
-export const ALL_GENRES = Object.keys(GENRE_PROFILES).filter(g => g !== 'unknown')
 
 export const TONIGHT_CONTEXTS = [
   { id: 'edm',       label: 'EDM / Electronic' },

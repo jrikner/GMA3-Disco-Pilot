@@ -58,12 +58,6 @@ export async function connect({ host, port, prefix = DEFAULT_OSC_PREFIX }) {
   return result
 }
 
-export async function disconnect() {
-  ready = false
-  notify()
-  return api()?.oscDisconnect?.()
-}
-
 export function isReady() {
   return ready
 }

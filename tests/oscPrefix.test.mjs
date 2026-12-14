@@ -32,7 +32,6 @@ test('a ping that gets no answer says to check the OSC prefix and names the addr
     assert.match(ping.error, /OSC prefix/)
     assert.match(ping.error, /\/gma3\/cmd/)
   } finally {
-    await oscClient.disconnect()
     delete globalThis.window
   }
 })
