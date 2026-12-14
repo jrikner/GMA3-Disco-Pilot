@@ -269,8 +269,10 @@ export const SECTION_TABLE = {
 }
 /**
  * Fade times between looks, in beats (the engine converts with the tempo). A change
- * onto a drop snaps; everything else fades. Intensity (FaderMaster) and switching a
- * layer off are not faded: neither command has a fade proven on the console.
+ * onto a drop snaps; everything else fades. `FaderMaster Sequence n At x Fade t` fades on the
+ * console (sequenceLevel), and at 0 switches the sequence off; `Off Sequence n` has no fade that
+ * shows (the playback is off at once). So a layer fades out by its master, then the master goes
+ * back up only with or after its next Goto (raising it alone restarts the sequence at cue 1).
  */
 export const FADE_BEATS = { effect: 1.5, colour: 8, breakdown: 4, drop: 0 }
 
