@@ -191,3 +191,10 @@ test('the recommended block leaves room for every MAtricks variant', () => {
   const rec = recommend({ ...dump, seqUsed: [], mat: [{ no: 909, name: 'Operator' }], matSize: 1000 }).numbers
   assert.ok(rec.seqStart > 909, `start ${rec.seqStart}`)
 })
+
+test('positions: a global preset still reaches a mixed group it holds, even when that group\'s main type is another', () => {
+  // Group 16 made a mix of washes (type 18, its main type) and spots (type 1); the preset holds only spot data.
+  const groups = dump.groups.map((g) => (g.no === 16 ? { ...g, t: [[18, 20], [1, 8]], n: 28 } : g))
+  const rec = recommend({ ...dump, groups, pos: [{ no: 5, name: 'Home', m: 'Global', ty: [1], gr: [16] }] })
+  assert.deepEqual((rec.groupPositions[16] || []).map((p) => p.name), ['Home'])
+})

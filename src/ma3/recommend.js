@@ -188,7 +188,7 @@ function recommendGroupPositions(dump, groups) {
   const out = {}
   for (const g of groups.filter((row) => row.attributes.pt)) {
     const list = dump.pos
-      .filter((p) => (/universal/i.test(p.m || '') || (Array.isArray(p.gr) && !/global/i.test(p.m || '') ? p.gr.includes(g.no) : (p.ty || []).includes(g.typeIndex)))
+      .filter((p) => (/universal/i.test(p.m || '') || (Array.isArray(p.gr) ? p.gr.includes(g.no) || (/global/i.test(p.m || '') && (p.ty || []).includes(g.typeIndex)) : (p.ty || []).includes(g.typeIndex)))
         && !UNSAFE_POSITION.test(String(p.name ?? '').toLowerCase()))
       .sort((a, b) => rank(a) - rank(b) || a.no - b.no)
       .slice(0, MAX_LOOK_POSITIONS)
