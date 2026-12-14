@@ -124,9 +124,9 @@ test('steady pink noise through the engine: no section change, no drop', () => {
   assert.equal(pinkRun.confirmedAt, null)
 })
 
-// Measured: the tempo tracker reads 73 then 144 BPM out of pink noise (tempoConfidence at most 0.095; the
-// planted verse and drop run 0.55 to 0.63) and the engine relays it with no confidence gate.
-test('steady pink noise sends no detected tempo to the console', { todo: 'the engine relays a tempo read from noise' }, () => {
+// The tempo tracker reads 73 then 144 BPM out of pink noise, at tempoConfidence 0.095 at most (the planted
+// verse and drop run 0.55 to 0.63); the engine keeps the last tempo below BPM_MIN_CONFIDENCE.
+test('steady pink noise sends no detected tempo to the console', () => {
   const detected = tempoSent(pinkRun.sent).filter((s) => !/BPM (60|30)$/.test(s.command)) // the fallback 120 at the breakdown rate
   assert.deepEqual(detected, [], show(detected))
 })

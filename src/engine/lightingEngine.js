@@ -45,6 +45,9 @@ const BPM_JUMP = 8 // a change this big is a new track: send it at once
 const BPM_WINDOW_MS = 2000 // the tempo sent is the median of this much detector output
 const BPM_RESYNC_MS = 15000
 const BPM_OCTAVE_HOLD_MS = 8000 // half or double the tempo sent counts as new only after this long
+// ponytail: the section detector's groove bar, reused. Pink noise peaks near 0.1, music runs 0.14 to 0.41
+// (median per reviewed track), so frames below it keep the last tempo. Tune with real low-confidence tracks.
+const BPM_MIN_CONFIDENCE = 0.15
 const DROP_PULSE_BEATS = 16
 const HIT_MIN_MS = 180
 // ponytail: guessed, not tuned. The bar tracker's downbeat confidence (0.25 is chance) above which
@@ -536,7 +539,7 @@ export function createLightingEngine({
         return
       }
       const t = now()
-      if (Number.isFinite(frame.bpm) && frame.bpm > 0) {
+      if (Number.isFinite(frame.bpm) && frame.bpm > 0 && (frame.tempoConfidence ?? 1) >= BPM_MIN_CONFIDENCE) {
         // A median over a short window ignores wobble and one-frame outliers,
         // and still follows a real tempo change within about half the window.
         bpmWindow = bpmWindow.filter((x) => t - x.t < BPM_WINDOW_MS)
