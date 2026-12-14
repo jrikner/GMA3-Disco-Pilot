@@ -196,6 +196,7 @@ export default function Dashboard() {
   useLiveLayout({
     enabled: Boolean(session.show?.liveLayout),
     white: whiteOn,
+    layered: plan.mode === 'layers',
     controls: {
       lockGenre: setLockedGenre,
       unlockGenre: clearLockedGenre,

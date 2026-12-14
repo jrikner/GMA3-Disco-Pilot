@@ -74,6 +74,38 @@ test("a layer's Goto stays ahead of its master raise when either is replaced in 
   assert.deepEqual(sent, ['Goto Sequence 904 Cue 102 Fade 0.8', 'FaderMaster Sequence 904 At 100 Fade 0.8'])
 })
 
+test('an Off drops a queued master or temp raise of its sequence and keeps a queued level 0', () => {
+  const c = clock()
+  const sent = []
+  const send = createSendQueue({ send: (command) => sent.push(command), now: c.now, setTimer: c.setTimer })
+  // The dimmer effect switched on, then off before any of it went out.
+  send('Goto Sequence 905 Cue 101', 'dimmer:pulse:spread')
+  send('FaderMaster Sequence 905 At 100 Fade 0.8', 'level:dimmer')
+  send('FaderTemp Sequence 904 At 60 Fade 0.8', 'size:movement')
+  send('FaderMaster Sequence 906 At 0 Fade 2', 'off:beam') // a fade out stays
+  send('Off Sequence 905', 'off:dimmer')
+  send('Off Sequence 904', 'off:movement')
+  send('Off Sequence 906', 'off:beam')
+  c.run(5000)
+  assert.deepEqual(sent, ['Off Sequence 905', 'FaderMaster Sequence 906 At 0 Fade 2', 'Off Sequence 904', 'Off Sequence 906'])
+})
+
+test("the movement restart's own Off cancels neither the master raise before it nor the temp raise after it", () => {
+  const c = clock()
+  const sent = []
+  const send = createSendQueue({ send: (command) => sent.push(command), now: c.now, setTimer: c.setTimer })
+  const restart = [
+    ['FaderTemp Sequence 904 At 0', 'stop:movement'],
+    ['Goto Sequence 904 Cue 101', 'movement:circle:spread'],
+    ['FaderMaster Sequence 904 At 100 Fade 0', 'level:movement'],
+    ['Off Sequence 904', 'restart:movement'],
+    ['FaderTemp Sequence 904 At 60 Fade 0.8', 'size:movement'],
+  ]
+  for (const [command, action] of restart) send(command, action)
+  c.run(5000)
+  assert.deepEqual(sent, restart.map(([command]) => command))
+})
+
 test('a movement restart (temp 0, Goto, Off, temp level) keeps its order; a newer temp level replaces the older', () => {
   const c = clock()
   const sent = []

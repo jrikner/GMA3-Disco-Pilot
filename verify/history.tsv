@@ -127,3 +127,7 @@ ts	id	event	commit	hash	note	result
 2026-12-14T06:17:53Z	build-postcondition	run	797c512	f2b185e38e4f9dd1	exit 0, 256.6 s	holds
 2026-12-14T06:17:54Z	build-invariants	run	797c512	f2b185e38e4f9dd1	exit 0, 256.2 s	holds
 2026-12-14T06:24:14Z	build-invariants	sync	797c512	f2b185e38e4f9dd1	Read the diff: sendGate.js changed the header text, added recentLines (log display) and widened the sequence match to Seq abbreviations and Thru ranges (holds more, never less); showPlan.js moved one warning line. check.mjs and the clobber and sendGate tests pass.	holds
+2026-12-14T06:08:25Z	engine-invariants	run	89df23d	a996d892ead8d809	exit 0, 0.4 s	holds
+2026-12-14T06:08:25Z	build-parts	run	89df23d	25252469c08f69cc	exit 0, 0.6 s	holds
+2026-12-14T06:08:26Z	engine-invariants	sync	89df23d	a996d892ead8d809	Off forgets the layer's sent master so a re-enable resends it; tempo, section and quiet-breakdown behaviour untouched; verify/engine.mjs passes	holds
+2026-12-14T06:08:26Z	build-parts	sync	89df23d	25252469c08f69cc	resume now skips only segments whose part passed read-back in this attempt and still read complete; splitting, per-part read-back and stop on incomplete unchanged; tests/buildParts.test.mjs passes	holds

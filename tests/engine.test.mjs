@@ -3,9 +3,10 @@ import assert from 'node:assert/strict'
 import { createLightingEngine, listActions, lookHoldBeats, movementBpm } from '../src/engine/lightingEngine.js'
 import { QUIET_TO_BREAKDOWN_MS } from '../src/audio/sectionDetector.js'
 import { buildShowPlan } from '../src/ma3/showPlan.js'
+import { TEST_VALUES, testCommand } from '../src/ma3/commands.js'
 import { getProfile } from '../src/profiles/genreProfiles.js'
 import { sectionRow } from '../src/engine/looks.js'
-import { TILES, layoutView, statusCommand, tileStates } from '../src/ma3/liveLayout.js'
+import { TILES, applyPress, layoutView, statusCommand, tileStates } from '../src/ma3/liveLayout.js'
 
 // The old 24-cue layout, kept as the fallback (`looks: 'cues'`); the layered engine is tested below.
 const plan = buildShowPlan({
@@ -1256,4 +1257,57 @@ test('freeze: with no strobe running, Freeze sends nothing', () => {
   engine.setFrozen(true)
   run(30000)
   assert.equal(sent.length, 0, sent.map((x) => x.command).join(' · '))
+})
+
+test('layered: an effect switched off and on again sends its master again (an Off drops a queued raise)', () => {
+  const { engine, take } = layeredRig()
+  engine.start()
+  engine.lockGenre('edm')
+  engine.triggerDrop()
+  const dimmer = layeredPlan.sequences.dimmer
+  assert.ok(take().some((c) => c.startsWith(`FaderMaster Sequence ${dimmer} At `)), 'the drop runs the dimmer effect')
+  engine.setDisabled('dimmer', true)
+  assert.ok(take().includes(`Off Sequence ${dimmer}`))
+  engine.setDisabled('dimmer', false)
+  const on = take()
+  const goto = on.findIndex((c) => c.startsWith(`Goto Sequence ${dimmer} `))
+  const level = on.findIndex((c) => c.startsWith(`FaderMaster Sequence ${dimmer} At `))
+  assert.ok(goto >= 0 && level > goto, on.join(' | '))
+})
+
+test('a Test press fills every placeholder an action can hold, and refuses one it has no value for', () => {
+  for (const p of [plan, layeredPlan]) {
+    for (const action of listActions(p)) {
+      // Labels name the placeholders too: {section} and {progress} live only in operator commands.
+      for (const [, key] of `${action.label} ${action.command}`.matchAll(/\{(\w+)\}/g)) assert.ok(key in TEST_VALUES, `${action.id}: {${key}}`)
+      assert.deepEqual(testCommand(action.command).missing, [], action.id)
+    }
+  }
+  const colour = listActions(layeredPlan).find((a) => a.id.startsWith('colour:'))
+  assert.match(testCommand(colour.command).command, /^Goto Sequence \d+ Cue 1 Fade 1$/)
+  assert.deepEqual(testCommand('Go+ Sequence 12 {speed}'), { command: 'Go+ Sequence 12 {speed}', missing: ['speed'] })
+})
+
+test('layered: the console effect tiles switch the layers they stand for and show what the engine does', () => {
+  const { engine, take } = layeredRig()
+  engine.start()
+  engine.lockGenre('edm')
+  engine.triggerDrop()
+  take()
+  const disabled = {}
+  const controls = { toggleEffect: (key) => { disabled[key] = !disabled[key]; engine.setDisabled(key, disabled[key]) } }
+  const tile = (id) => tileStates(layoutView(engine.getState(), { disabled, layered: true }))[TILES.findIndex((t) => t.id === id)]
+  assert.ok(engine.getState().active.dimmer && engine.getState().active.movement)
+  assert.match(tile('fx:pulse'), /^2\.Dim Pulse$/, 'a running dimmer effect shows on')
+  assert.ok(applyPress('fx:pulse', controls, { layered: true }))
+  assert.ok(take().includes(`Off Sequence ${layeredPlan.sequences.dimmer}`))
+  assert.equal(engine.getState().active.dimmer, false)
+  assert.match(tile('fx:pulse'), /^4\.Dim Pulse OFF$/)
+  applyPress('fx:tilt', controls, { layered: true })
+  assert.equal(engine.getState().active.movement, false)
+  for (const id of ['fx:circle', 'fx:pan', 'fx:tilt']) assert.match(tile(id), / OFF$/, id)
+  // The 24-cue layout keeps its own keys.
+  const pressed = []
+  applyPress('fx:pan', { toggleEffect: (key) => pressed.push(key) })
+  assert.deepEqual(pressed, ['pan'])
 })

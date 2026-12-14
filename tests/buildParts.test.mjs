@@ -108,7 +108,9 @@ test('resume skips complete sequences and rebuilds an incomplete one from its st
   // The console quit after the first part and a few cues of the second.
   const half = parts[1].commands.slice(0, parts[1].commands.findIndex((c, i) => i > 0 && /^Store Sequence/.test(c) && parts[1].commands.slice(0, i).filter((x) => /^Store Sequence/.test(x)).length >= 3))
   const dump = after(after(empty, parts[0].commands), half)
-  const resumed = resumeParts(commands, dump).parts
+  // The first part passed its read-back; the second was cut short.
+  const passed = parts[0].segments.map((s) => s.key)
+  const resumed = resumeParts(commands, dump, { passed }).parts
   const keys = resumed.flatMap((p) => p.segments.map((s) => s.key))
   for (const s of parts[0].segments.filter((x) => x.key.startsWith('seq:'))) assert.ok(!keys.includes(s.key), `${s.key} skipped`)
   const firstOfSecond = parts[1].segments.find((s) => s.key.startsWith('seq:'))
@@ -118,7 +120,10 @@ test('resume skips complete sequences and rebuilds an incomplete one from its st
   assert.equal(checkTargets(dump, scriptTargets(resumed[0].commands)).status, 'passed')
   // All built: nothing left to send.
   const done = parts.reduce((d, p) => after(d, p.commands), empty)
-  assert.equal(resumeParts(commands, done).parts.length, 0)
+  const all = parts.flatMap((p) => p.segments.map((s) => s.key))
+  assert.equal(resumeParts(commands, done, { passed: all }).parts.length, 0)
+  // A console that only looks complete is not skipped: nothing passed in this attempt, everything goes.
+  assert.equal(resumeParts(commands, done).parts.length, parts.length)
 })
 
 /** A console that runs what it is sent (`after`), can quit, and can be in Preview. */
@@ -159,15 +164,18 @@ test('a console in Preview at start blocks the build until the operator leaves i
 
 test('a console that stops answering stops the build with the part named, and Send again resumes', async () => {
   const commands = commandsOf(session)
-  const console_ = fakeConsole({ quitAfterPart: 1 })
+  // Part 1 passes its read-back; the console quits after part 2 ran, before its read-back.
+  const console_ = fakeConsole({ quitAfterPart: 2 })
   const stopped = await sendInParts(commands, console_.io)
   assert.equal(stopped.success, false)
-  assert.match(stopped.error, /^Part 1 of \d+ failed/)
+  assert.match(stopped.error, /^Part 2 of \d+ failed/)
   console_.state.alive = true
   const total = splitParts(commands).parts.length
-  const resumed = await sendInParts(commands, { ...console_.io, resume: true })
+  const first = splitParts(commands).parts[0].segments.map((s) => s.key)
+  assert.deepEqual(stopped.passed, first)
+  const resumed = await sendInParts(commands, { ...console_.io, passed: stopped.passed })
   assert.equal(resumed.success, true, resumed.error)
-  assert.equal(resumed.parts, total - 1)
+  assert.equal(resumed.parts, total - 1, 'part 1 is not sent again; part 2, unverified, is')
   // A Send that is not a resume rebuilds everything, whatever is already there.
   assert.equal((await sendInParts(commands, console_.io)).parts, total)
 })
@@ -247,4 +255,41 @@ test('the clobber check refuses the recipe shapes the console ignored', () => {
     assert.ok(scriptProblems(['Preview On', line, 'Preview Off']).length, line)
   }
   assert.deepEqual(scriptProblems(['Preview On', 'At Preset 2.1', 'Assign MAtricks 901 At Sequence 903 Cue 1 Part 0.2', 'Store Preset 1.903 /Universal /Overwrite /NoConfirmation', 'Preview Off']), [])
+})
+
+test('a retry after a cut skips nothing this attempt did not see pass, however complete the console looks', async () => {
+  // An older build, complete on the console; then the same show with one position preset changed:
+  // same labels, cue and recipe-line counts, so the read cannot tell the two apart.
+  const before = commandsOf(session)
+  const commands = commandsOf({ ...session, show: { ...session.show, positionPreset: '2.2, 2.1, 2.1001' } })
+  const console_ = fakeConsole()
+  assert.equal((await sendInParts(before, console_.io)).success, true)
+  const old = new Set(scriptSegments(before).segments.map((s) => s.lines.join('\n')))
+  const changed = scriptSegments(commands).segments.filter((s) => !old.has(s.lines.join('\n')))
+  assert.ok(changed.length && changed.every((s) => s.key.startsWith('seq:')))
+  const { segmentComplete } = await import('../src/ma3/buildParts.js')
+  assert.ok(changed.every((s) => segmentComplete(s, console_.state.dump)), 'the old build reads as complete')
+  // The new build is cut before its first sequence is stored.
+  const run = console_.io.run
+  let cut = false
+  console_.io.run = async (list, offset) => {
+    const at = list.findIndex((c) => /^Store Sequence /.test(c))
+    if (!cut && at >= 0) {
+      cut = true
+      await run(list.slice(0, at), offset)
+      return { success: false, sent: at, error: 'stopped' }
+    }
+    return run(list, offset)
+  }
+  console_.io.sendOff = async () => { await run(['Preview Off']) }
+  const stopped = await sendInParts(commands, console_.io)
+  assert.equal(stopped.success, false)
+  assert.deepEqual(stopped.passed, [])
+  const todo = resumeParts(commands, console_.state.dump, { passed: stopped.passed }).parts.flatMap((p) => p.segments.map((s) => s.key))
+  for (const s of changed) assert.ok(todo.includes(s.key), `${s.key} is to be sent again`)
+  const sent = []
+  console_.io.run = async (list, offset) => { sent.push(...list); return run(list, offset) }
+  const retry = await sendInParts(commands, { ...console_.io, passed: stopped.passed })
+  assert.equal(retry.success, true, retry.error)
+  for (const s of changed) assert.ok(sent.join('\n').includes(s.lines.join('\n')), `${s.key} rebuilt`)
 })

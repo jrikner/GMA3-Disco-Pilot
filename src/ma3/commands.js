@@ -63,6 +63,15 @@ export function fillTemplate(template, values = {}) {
   ))
 }
 
+/** What a Test press fills in: one value for every placeholder an action's command can hold. */
+export const TEST_VALUES = { bpm: 120, fade: 1, level: 100, size: 50, section: 'drop', progress: 0.5 }
+
+/** A command to test now; `missing` names any placeholder left unfilled (then it is not sent). */
+export function testCommand(template) {
+  const command = fillTemplate(template, TEST_VALUES)
+  return { command, missing: [...command.matchAll(/\{(\w+)\}/g)].map((m) => m[1]) }
+}
+
 /**
  * A sequence's master level, 0–100, optionally faded (manual: keyword_fadermaster).
  * Read back on onPC 2.5.1.1: `At 20 Fade 3` moved the master 100 → 90 → 63 → 34 → 20 over 3 s;
