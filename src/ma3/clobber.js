@@ -91,6 +91,12 @@ export function scriptProblems(commands = []) {
  * What a command list writes: `{ sequences, speedMasters, matricks }`, each
  * target `{ no, label }` with the label the script gives it (or null).
  */
+/** The block the reader must cover for these targets (importShow's seqFrom–seqTo): sequences, MAtricks and stored presets. */
+export function readRange({ sequences = [], matricks = [], presets = [] }) {
+  const numbers = [...sequences, ...matricks].map((t) => t.no).concat(presets.map((p) => Number(p.no.split('.')[1])))
+  return numbers.length ? { seqFrom: Math.min(...numbers), seqTo: Math.max(...numbers) } : {}
+}
+
 export function scriptTargets(commands = []) {
   const sequences = new Map()
   const speedMasters = new Map()

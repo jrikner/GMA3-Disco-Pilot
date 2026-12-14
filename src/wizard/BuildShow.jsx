@@ -6,7 +6,7 @@ import {
 } from '../ma3/showPlan.js'
 import { BUILD_PLUGIN_FILE, generateLuaPlugin, generatePluginXml } from '../ma3/luaExport.js'
 import { importShow, pickReplyAddress, pingConsole } from '../ma3/importShow.js'
-import { buildGate, checkTargets, connectionKey, keepCheck, scriptTargets, sendChecked, targetsKey } from '../ma3/clobber.js'
+import { buildGate, checkTargets, connectionKey, keepCheck, readRange, scriptTargets, sendChecked, targetsKey } from '../ma3/clobber.js'
 import { sendInParts, splitParts } from '../ma3/buildParts.js'
 import { consoleKey, forgetChecks, recordPassed } from '../ma3/sendGate.js'
 import {
@@ -56,12 +56,8 @@ export default function BuildShow() {
   const gate = buildGate({ commands, check, host: consoleId })
   const removal = check?.host === consoleId ? removalCommands(plan, check.dump) : []
 
-  // Reads the console, covering the sequences and MAtricks these commands name.
-  const readFor = (list) => {
-    const { sequences, matricks } = scriptTargets(list)
-    const numbers = [...sequences, ...matricks].map((t) => t.no)
-    return importShow(numbers.length ? { seqFrom: Math.min(...numbers), seqTo: Math.max(...numbers) } : {})
-  }
+  // Reads the console, covering the sequences, MAtricks and presets these commands name.
+  const readFor = (list) => importShow(readRange(scriptTargets(list)))
 
   const checkConsole = async () => {
     setChecking(true)

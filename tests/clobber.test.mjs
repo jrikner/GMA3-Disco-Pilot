@@ -12,7 +12,7 @@ import { execFileSync } from 'node:child_process'
 import { buildShowPlan, CUE_SLOTS, parseScriptText, REMOVAL_INTERVAL_MS, removalCommands, scriptToText, SEQUENCE_SLOTS } from '../src/ma3/showPlan.js'
 import { readerSource } from '../src/ma3/reader.js'
 import {
-  PREVIEW_RECHECK_EVERY, buildGate, checkTargets, connectionKey, isOwnName, keepCheck, runBuild, scriptProblems, scriptTargets, sendChecked, targetsKey,
+  PREVIEW_RECHECK_EVERY, buildGate, checkTargets, connectionKey, isOwnName, keepCheck, readRange, runBuild, scriptProblems, scriptTargets, sendChecked, targetsKey,
 } from '../src/ma3/clobber.js'
 import { generateLuaPlugin } from '../src/ma3/luaExport.js'
 import { MATRICKS_POOL } from '../src/engine/looks.js'
@@ -517,4 +517,14 @@ test('the Lua plugin runs the same check and refuses on a clash', { skip: !hasLu
   assert.match(inPreview, /Preview/)
   // Preview On did not take: only Preview On and Preview Off went out.
   assert.match(run([], defaults, { previewWorks: false }), /Preview did not start[\s\S]*SENT 2\b/)
+})
+
+test('readRange covers the stored presets of a no-phaser build above the default block', () => {
+  const targets = scriptTargets(commandsOf({ fixtureGroups: [pars], show: { seqStart: 1201, buildPhasers: false } }))
+  assert.deepEqual(targets.matricks, [])
+  const top = Math.max(...targets.presets.map((p) => Number(p.no.split('.')[1])))
+  const lastSeq = Math.max(...targets.sequences.map((t) => t.no))
+  assert.ok(top > lastSeq, `presets end at ${top}, sequences at ${lastSeq}`)
+  assert.deepEqual(readRange(targets), { seqFrom: 1201, seqTo: top })
+  assert.deepEqual(readRange({}), {})
 })
