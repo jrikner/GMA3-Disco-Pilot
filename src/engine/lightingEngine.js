@@ -553,6 +553,13 @@ export function createLightingEngine({
     applySequences()
   }
 
+  /** Frozen: switch the strobe off once its bars have run out, and change nothing else. */
+  function strobeDue() {
+    const { section, since, strong } = currentSection()
+    const s = sectionState(state.identity, state.genre || fallbackGenre, section, state.buildPeak, (now() - since) / (4 * beatMs()), strong ? Infinity : state.drops, { unsure: strong })
+    if (!s.strobe) setSequence('strobe', false)
+  }
+
   /** The hit: one full-intensity flash for a beat. */
   function flashHit() {
     setSequence('hit', true, { force: true })
@@ -626,7 +633,9 @@ export function createLightingEngine({
 
     /** Called ~10×/s with the BPM detector frame. */
     onFrame(frame = {}) {
-      if (!state.running || state.frozen) return
+      if (!state.running) return
+      // Freeze holds the look, but a running strobe still ends at its own deadline (the hit ends by its timer).
+      if (state.frozen) { if (state.active.strobe && layered() && !state.blackout) strobeDue(); return }
       const t = now()
       state.silent = Boolean(frame.isSilent)
       // Quiet from the first silent or far-below-level frame (the detector calls it silent only ~3 s in).

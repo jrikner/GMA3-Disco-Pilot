@@ -1235,3 +1235,25 @@ test('quiet: a manual drop pressed in a quiet breakdown releases its strobe whil
   assert.ok(!s.active.strobe)
   assert.equal(s.inDrop, false)
 })
+
+test('freeze: a drop then Freeze still ends the strobe at its deadline and releases the hit; nothing else moves', () => {
+  for (const extra of [{}, { isSilent: true }]) {
+    const { engine, sent, run } = quietRig()
+    engine.triggerDrop()
+    run(500)
+    engine.setFrozen(true)
+    assert.equal(engine.getState().active.strobe, true, 'strobe running when Freeze is pressed')
+    sent.length = 0
+    run(120000, extra)
+    assert.deepEqual(sent.map((x) => x.action), ['off:strobe'], sent.map((x) => x.command).join(' · '))
+    assert.ok(sent[0].t - 1_005_000 <= 8100, `strobe off at ${sent[0].t}`)
+    assert.equal(engine.getState().active.hit, false)
+  }
+})
+
+test('freeze: with no strobe running, Freeze sends nothing', () => {
+  const { engine, sent, run } = quietRig()
+  engine.setFrozen(true)
+  run(30000)
+  assert.equal(sent.length, 0, sent.map((x) => x.command).join(' · '))
+})
