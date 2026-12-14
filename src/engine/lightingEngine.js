@@ -96,8 +96,7 @@ export function createLightingEngine({
   // test clip that the old drop detector catches; drop the old one once the section detector does.
   const dropDetector = createDropDetector()
   const songDetector = createSongChangeDetector()
-  let sectionDetector = null // made on the first non-silent frame, for the genre on stage
-  let sectionGenre = null
+  let sectionDetector = null // one per song: made on the first non-silent frame, dropped on stop and after silence
 
   const state = {
     running: false,
@@ -524,10 +523,7 @@ export function createLightingEngine({
         if (result.triggered && state.section !== 'drop' && dropActs() && OLD_DROP_GENRES.has(state.genre)) triggerDrop({ auto: true })
       }
 
-      if (!sectionDetector || sectionGenre !== state.genre) {
-        sectionDetector = createSections({ genre: state.genre })
-        sectionGenre = state.genre
-      }
+      sectionDetector ??= createSections() // no genre: a genre change mid-song keeps the section
       const section = sectionDetector.update({ ...frame, bpm: effectiveBpm(), nowMs: t })
       if (section.changed) state.sectionSince = t
       state.section = section.section

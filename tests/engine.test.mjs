@@ -801,3 +801,26 @@ test('layered: with the drop switch off, a detected drop plays as a verse', () =
   for (let i = 0; i < 100; i++) { advance(100); engine.onFrame(frame()) }
   assert.ok(!sent.some((s) => s.action === 'on:strobe' || s.action === 'on:hit'))
 })
+
+test('sections: a genre change mid-song keeps the section detector; stop and silence start it afresh', () => {
+  let made = 0
+  const script = scriptedSections([{ until: 2000, section: 'verse' }, { until: Infinity, section: 'breakdown' }])
+  const { engine, advance } = layeredRig(3, { createSections: (...args) => { made++; assert.equal(args.length, 0, 'no genre'); return script() } })
+  engine.start()
+  engine.onGenre('edm')
+  for (let i = 0; i < 30; i++) { advance(100); engine.onFrame(frame()) }
+  assert.equal(engine.getState().section, 'breakdown')
+  engine.onGenre('techno')
+  advance(100)
+  engine.onFrame(frame())
+  assert.equal(engine.getState().section, 'breakdown', 'the genre change did not restart the sections')
+  assert.equal(made, 1)
+  engine.onFrame(frame({ isSilent: true }))
+  advance(100)
+  engine.onFrame(frame())
+  assert.equal(made, 2, 'after silence')
+  engine.stop()
+  engine.start()
+  engine.onFrame(frame())
+  assert.equal(made, 3, 'after stop')
+})
