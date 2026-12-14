@@ -124,7 +124,7 @@ export default function useAudioPipeline() {
         isSilent: frame.isSilent,
       })
     }
-    frameStep(frame, { frozen, locked, pipeline: genrePipelineRef.current, applyGenre, engine })
+    frameStep(frame, { frozen, locked, published: state.live.genre, pipeline: genrePipelineRef.current, applyGenre, engine })
   }, [applyGenre, updateLive])
 
   const handleGenreResult = useCallback((result) => {

@@ -1284,6 +1284,24 @@ test('a new plan (compact library, another block) after a full one: every cue th
   assert.ok(checked > 5, `${checked} seeds kept a choice the compact plan lacks`)
 })
 
+test('frame step: a tempo genre found under a lock reaches the display and the engine once unlocked', () => {
+  const { engine } = layeredRig()
+  engine.start()
+  const pipeline = createGenrePipeline()
+  let live = 'unknown', locked = 'rock'
+  const applyGenre = (genre) => { live = genre; engine.onGenre(genre) }
+  engine.lockGenre('rock')
+  const step = () => frameStep(frame({ bpm: 90 }), { frozen: false, locked, published: live, pipeline, applyGenre, engine })
+  for (let i = 0; i < 60; i++) step()
+  assert.equal(pipeline.genre, 'hiphop', 'the fallback picked a genre under the lock')
+  assert.equal(engine.getState().genre, 'rock')
+  locked = null
+  engine.unlockGenre()
+  step()
+  assert.equal(live, 'hiphop')
+  assert.equal(engine.getState().genre, 'hiphop')
+})
+
 test('freeze through the dashboard\'s frame step: frames stop at the guard and the strobe still ends at its bars', () => {
   const { engine, sent, advance } = quietRig()
   const pipeline = createGenrePipeline()
