@@ -438,7 +438,10 @@ function layeredRig(seed = 3, config = {}) {
   return rig({ plan: layeredPlan, random: seeded(seed), ...config })
 }
 
-/** A section detector that plays a script: [{ until (ms since the first frame), section, progress? }]. */
+/**
+ * A section detector that plays a script: [{ until (ms since the first frame), section, confirmed?, strength? }].
+ * A drop is confirmed with strength 1 unless the step says otherwise; outside drops both are false/0, as the detector's.
+ */
 function scriptedSections(script) {
   return () => {
     let first = null, last = null
@@ -452,7 +455,10 @@ function scriptedSections(script) {
         const buildProgress = step.section === 'build' ? Math.min(1, (ms - from) / (step.until - from)) : 0
         const changed = step.section !== last
         last = step.section
-        return { section: step.section, buildProgress, confidence: 0.9, changed }
+        const drop = step.section === 'drop'
+        const dropConfirmed = drop && (step.confirmed ?? true)
+        const dropStrength = drop ? (step.strength ?? (dropConfirmed ? 1 : 0)) : 0
+        return { section: step.section, buildProgress, confidence: 0.9, changed, dropConfirmed, dropStrength }
       },
     }
   }
