@@ -25,7 +25,7 @@
 <canvas id="bar" aria-label="Sections: detected on top, your marks below. Click to seek."></canvas>
 <audio id="audio" controls></audio>
 <div id="now"></div>
-<small>Simulation of what the look engine would ask the console for, from sections detected live. Top strip: detected sections and drops (white ticks). Bottom strip: your marks. The build ramp here uses the build's full length, known only in hindsight.</small>
+<small>Simulation of what the look engine would ask the console for, from sections detected live. Top strip: detected sections and drops (white ticks: confirmed, out of a build; grey: unsure, played as a strong verse with no strobe). Bottom strip: your marks. The build ramp here uses the build's full length, known only in hindsight.</small>
 <script>
 const COL = { verse: '#3a6ea5', build: '#d9a441', drop: '#d94f4f', breakdown: '#5b5f6b' }
 const N = 12
@@ -91,7 +91,7 @@ function draw() {
   const cur = render(s, t, beat)
   // short fades between looks, a snap only onto a drop (the engine's FADE_BEATS)
   const prev = tr.sections[tr.sections.indexOf(s) - 1]
-  const fb = s.section === 'drop' ? data.fadeBeats.drop : s.section === 'breakdown' ? data.fadeBeats.breakdown : data.fadeBeats.effect
+  const fb = s.section === 'drop' && !s.unsure ? data.fadeBeats.drop : s.section === 'breakdown' ? data.fadeBeats.breakdown : data.fadeBeats.effect
   const k = prev && fb > 0 ? Math.min(1, (t - s.t) / (fb * beat)) : 1
   const old = k < 1 ? render({ ...prev, end: s.t }, t, beat).out : null
   const { st, strobing, m, dim, prog } = cur
@@ -115,7 +115,7 @@ function draw() {
   })
   g.globalCompositeOperation = 'source-over'
 
-  $('sec').textContent = s.section + (strobing ? ' · strobe' : '')
+  $('sec').textContent = (s.unsure ? 'drop (unsure)' : s.section) + (strobing ? ' · strobe' : '')
   $('sec').style.color = COL[s.section]
   const row = (key, v) => `<div><b>${key}</b>${v}</div>`
   $('now').innerHTML = row('Genre', tr.genre) + row('Tempo', Math.round(tr.bpm) + ' BPM') + row('Palette (held for the song)', tr.identity.colour)
@@ -136,8 +136,8 @@ function drawBar(t) {
   }
   g.fillStyle = '#9aa0ad'
   for (let i = 0; i < tr.rms.length; i += 4) { const v = tr.rms[i] * h * 0.6; g.fillRect(X(i * tr.dt), h * 0.5 - v / 2, 1, Math.max(1, v)) }
+  for (const d of tr.drops) { g.fillStyle = d.confirmed ? '#fff' : '#777'; g.fillRect(X(d.t ?? d), 0, 2, h * 0.38) }
   g.fillStyle = '#fff'
-  for (const d of tr.drops) g.fillRect(X(d.t ?? d), 0, 2, h * 0.38)
   g.fillRect(X(t), 0, 2, h)
 }
 

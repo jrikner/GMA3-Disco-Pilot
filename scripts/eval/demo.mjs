@@ -1,6 +1,8 @@
 /**
  * Demo data:  node scripts/eval/demo.mjs  → <eval dir>/demo.json, shown by demo.html (serve.mjs, /demo).
- * Runs the app's real look chooser and section table over each track's live-detected sections.
+ * Runs the app's real look chooser and section table over each track's live-detected sections,
+ * with the engine's drop rule: a confirmed drop (out of a build) is the drop row; an unconfirmed one
+ * plays the genre's strongest verse row, no strobe, and does not count as a drop for the verses.
  * ponytail: build progress is the fraction of the detected build segment (known only in hindsight);
  * the app uses the detector's causal buildProgress. Good enough to watch, not a measurement.
  */
@@ -31,17 +33,20 @@ const tracks = read('index.json').map(({ id, name }) => {
   previous = identity
   let drops = 0
   let matricks = 'spread'
+  const confirmedAt = new Set((a.live.dropInfo ?? []).filter((d) => d.dropConfirmed === true).map((d) => d.t))
   const sections = a.live.sections.map((s, i, all) => {
     if (i) matricks = nextMatricks(matricks, rng, [matricks])
-    const dropsSoFar = drops
-    if (s.section === 'drop') drops++
-    const state = (p, bars) => sectionState(identity, genre, s.section, p, bars, dropsSoFar)
+    const unsure = s.section === 'drop' && !confirmedAt.has(s.t)
+    const dropsSoFar = unsure ? Infinity : drops
+    if (s.section === 'drop' && !unsure) drops++
+    const state = (p, bars) => sectionState(identity, genre, unsure ? 'verse' : s.section, p, bars, dropsSoFar)
     let strobeBars = 0
     while (strobeBars < 16 && state(0, strobeBars).strobe) strobeBars++
     return {
       t: s.t,
       end: all[i + 1]?.t ?? a.duration,
       section: s.section,
+      unsure,
       matricks,
       strobeBars,
       ramp: Array.from({ length: 11 }, (_, k) => state(k / 10, 99)), // build: by progress; others: all equal
@@ -56,7 +61,7 @@ const tracks = read('index.json').map(({ id, name }) => {
       movement: byId(MOVEMENT_POOL, identity.movement), dimmer: byId(DIMMER_POOL, identity.dimmer),
     },
     sections,
-    drops: a.live.drops,
+    drops: a.live.drops.map((t) => ({ t, confirmed: confirmedAt.has(t) })),
     marks: label.reviewed ? label.markers : null,
   }
 })
