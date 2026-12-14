@@ -68,7 +68,7 @@ test('every store from the programmer starts with our groups knocked out; layere
     for (const command of commands) {
       // Layered: the cues are recipe lines, so only the app's own presets are stored from the programmer.
       if (layered && command.startsWith('Store Sequence')) {
-        assert.ok(!chunk.some((c) => /^(Attribute|At |Step)/.test(c)), `no programmer values for ${command}`)
+        assert.ok(!chunk.some((c) => /^(Attribute|At (?!Preset \d)|Step)/.test(c)), `no programmer values for ${command}`)
         chunk = []
       } else if (command.startsWith(layered ? 'Store Preset' : 'Store Sequence')) {
         const firstValue = chunk.findIndex((c) => /^(Attribute|At |Step)/.test(c))

@@ -31,7 +31,7 @@ test('no layered cue holds a programmer value: values are set only to store the 
     const cmds = commandsOf(session)
     let values = false
     for (const c of cmds) {
-      if (/^(Attribute|At |Step )/.test(c)) values = true
+      if (/^(Attribute|At (?!Preset \d)|Step )/.test(c)) values = true
       if (c.startsWith('Store Preset')) values = false
       if (c.startsWith('Store Sequence')) assert.equal(values, false, `values before ${c}`)
     }
@@ -55,13 +55,13 @@ test('every recipe line names a group and a preset that exist; effects name a MA
       if (!recipe) continue
       const g = c.match(/^Group "(.*)"$/)
       if (g) { assert.ok(dump.groups.some((x) => x.name === g[1]), g[1]); line = { group: g[1] } }
-      const p = c.match(/^Preset (\d+\.\d+)$/)
+      const p = c.match(/^At Preset (\d+\.\d+)$/)
       if (p) {
         assert.ok(line?.group, `${c} has a group`)
         assert.ok(stored.has(`Preset ${p[1]}`) || known.has(p[1]), `${c} is the operator's or stored before`)
         line.preset = p[1]
       }
-      const m = c.match(/^MAtricks (\d+)$/)
+      const m = c.match(/^Assign MAtricks (\d+) At Sequence \d+ Cue \d+ Part 0\.\d+$/)
       if (m) assert.ok(line?.preset && stored.has(`MAtricks ${m[1]}`), c)
     }
     assert.equal(recipe, false, 'edit recipe mode is left again')
@@ -72,14 +72,15 @@ test('every recipe line names a group and a preset that exist; effects name a MA
   const at = cmds.indexOf(`Store Sequence ${plan.sequences.dimmer} Cue 102 /Overwrite`)
   const lines = cmds.slice(cmds.lastIndexOf('ClearSelection', at) + 1, at)
   assert.deepEqual(lines.filter((c) => c.startsWith('Group')), ['Group "Movers"', 'Group "Pars"'])
-  assert.deepEqual(lines.filter((c) => c.startsWith('MAtricks')), [`MAtricks ${plan.matricks.unison}`, `MAtricks ${plan.matricks.unison}`])
+  // the variant's MAtricks on each line, by line number, right after the store (keyword_matricks: Assign … At Cue 1 Part 0.1)
+  assert.deepEqual(cmds.slice(at + 1, at + 3), [1, 2].map((k) => `Assign MAtricks ${plan.matricks.unison} At Sequence ${plan.sequences.dimmer} Cue 102 Part 0.${k}`))
 })
 
 test('presets mode refers to the operator\'s colour presets and stores no colour of its own', () => {
   const plan = buildShowPlan(sessions[1])
   const cmds = plan.script.filter((l) => l.type === 'cmd').map((l) => l.text)
   assert.ok(!plan.presets.some((p) => p.ref.startsWith('4.')))
-  assert.ok(cmds.includes('Preset 4.1') && cmds.includes('Preset 4.3'))
+  assert.ok(cmds.includes('At Preset 4.1') && cmds.includes('At Preset 4.3'))
 })
 
 test('the clobber check refuses a preset slot that holds a foreign preset, or presets it could not read', () => {

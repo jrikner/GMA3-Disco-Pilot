@@ -24,15 +24,22 @@ function after(dump, commands) {
   const mat = new Map((dump.mat || []).map((m) => [m.no, { ...m }]))
   const speed = (dump.speed || []).map((m) => ({ ...m }))
   const presets = (dump.presets || []).map((p) => ({ ...p }))
+  let recipe = false
+  let pending = 0
   for (const c of commands) {
+    if (c === 'EditRecipe') recipe = !recipe
+    if (recipe && /^At Preset /.test(c)) pending += 1
     let m = c.match(/^Store Sequence (\d+) Cue (\d+)/)
     if (m) {
       const no = Number(m[1])
       if (!seq.has(no)) seq.set(no, { no, name: `Sequence ${no}`, cueSet: new Set() })
       seq.get(no).cueSet.add(m[2])
       seq.get(no).cues = seq.get(no).cueSet.size
+      seq.get(no).lines = (seq.get(no).lines ?? 0) + pending
+      pending = 0
     }
     if ((m = c.match(/^Label Sequence (\d+) "([^"]*)"$/))) seq.get(Number(m[1])).name = m[2]
+    if ((m = c.match(/^Assign MAtricks \d+ At Sequence (\d+) /))) seq.get(Number(m[1])).mats = (seq.get(Number(m[1])).mats ?? 0) + 1
     if ((m = c.match(/^Store MAtricks (\d+)/))) mat.set(Number(m[1]), mat.get(Number(m[1])) ?? { no: Number(m[1]), name: `MAtricks ${m[1]}` })
     if ((m = c.match(/^Label MAtricks (\d+) "([^"]*)"$/))) mat.get(Number(m[1])).name = m[2]
     if ((m = c.match(/^Label Master 3\.(\d+) "([^"]*)"$/))) speed.find((s) => s.no === Number(m[1])).name = m[2]
@@ -80,10 +87,10 @@ test('a part never splits a sequence, and a part using MAtricks holds their stor
   for (const part of parts) {
     const stores = new Set(part.commands.map((c) => c.match(/^Store Sequence (\d+)/)?.[1]).filter(Boolean))
     for (const no of stores) { assert.ok(!seen.has(no), `sequence ${no} in two parts`); seen.add(no) }
-    const applied = part.commands.filter((c) => /^MAtricks \d+$/.test(c)).map((c) => c.split(' ')[1])
+    const applied = part.commands.filter((c) => /^Assign MAtricks \d+ /.test(c)).map((c) => c.split(' ')[2])
     for (const no of applied) {
       assert.ok(part.commands.includes(`Store MAtricks ${no} /Overwrite`), `MAtricks ${no} stored in the part`)
-      assert.ok(part.commands.indexOf(`Store MAtricks ${no} /Overwrite`) < part.commands.indexOf(`MAtricks ${no}`))
+      assert.ok(part.commands.indexOf(`Store MAtricks ${no} /Overwrite`) < part.commands.findIndex((c) => c.startsWith(`Assign MAtricks ${no} `)))
     }
   }
 })
@@ -203,4 +210,41 @@ test('a part cut short inside edit recipe mode leaves the mode before Preview Of
 test('a sequence bigger than the part limit is one part, and the plan warns', () => {
   const big = splitParts(commandsOf(session), { max: 500 })
   assert.ok(big.warnings.some((w) => /^Sequence \d+ alone is \d+ commands, more than the 500/.test(w)), big.warnings.join(' '))
+})
+
+test('edit recipe mode opens and closes inside each sequence\'s own segment', () => {
+  for (const segment of scriptSegments(commandsOf(session)).segments) {
+    assert.equal(segment.lines.filter((c) => c === 'EditRecipe').length % 2, 0, segment.key)
+  }
+})
+
+test('a sequence whose recipe lines are short of their MAtricks, or an empty preset, is not complete', async () => {
+  const { segmentComplete, verifyPart } = await import('../src/ma3/buildParts.js')
+  const commands = commandsOf(session)
+  const { parts } = splitParts(commands, { max: 100000 })
+  const done = after(empty, commands)
+  const effect = parts[0].segments.find((s) => s.lines.some((c) => c.startsWith('Assign MAtricks ')))
+  const no = Number(effect.key.slice(4))
+  assert.ok(segmentComplete(effect, done))
+  // Cut after the last cue's store, before its Assign lines (seen order on onPC 2.5.1.1: store, then Assign).
+  const short = { ...done, seq: done.seq.map((s) => (s.no === no ? { ...s, mats: s.mats - 1 } : s)) }
+  assert.equal(segmentComplete(effect, short), false)
+  // Cues stored with edit recipe mode off hold no recipe lines.
+  const bare = { ...done, seq: done.seq.map((s) => (s.no === no ? { ...s, lines: 0 } : s)) }
+  assert.equal(segmentComplete(effect, bare), false)
+  assert.match(verifyPart(parts[0], empty, bare).join(' '), new RegExp(`Sequence ${no} has 0 of \\d+ recipe lines`))
+  assert.match(verifyPart(parts[0], empty, short).join(' '), new RegExp(`Sequence ${no} has a MAtricks on \\d+ of \\d+ recipe lines`))
+  // A preset that a blocked store left empty still has its label.
+  const preset = parts[0].segments.find((s) => s.key.startsWith('def:Preset'))
+  const [pool, pno] = preset.key.slice(11).split('.').map(Number)
+  const hollow = { ...done, presets: done.presets.map((p) => (p.pool === pool && p.no === pno ? { ...p, d: 0 } : p)) }
+  assert.equal(segmentComplete(preset, hollow), false)
+  assert.match(verifyPart(parts[0], empty, hollow).join(' '), /is empty/)
+})
+
+test('the clobber check refuses the recipe shapes the console ignored', () => {
+  for (const line of ['Preset 2.1', 'MAtricks 901', 'Cook Sequence 903 /Overwrite', 'Store Preset 1.903 /Universal /Overwrite']) {
+    assert.ok(scriptProblems(['Preview On', line, 'Preview Off']).length, line)
+  }
+  assert.deepEqual(scriptProblems(['Preview On', 'At Preset 2.1', 'Assign MAtricks 901 At Sequence 903 Cue 1 Part 0.2', 'Store Preset 1.903 /Universal /Overwrite /NoConfirmation', 'Preview Off']), [])
 })

@@ -187,9 +187,11 @@ const variantsOf = (ids) => (ids?.length ? MATRICKS_POOL.filter((m) => ids.inclu
 
 /**
  * What each section does inside a song's identity, per genre. Data, not code:
- *   movement   null = off, or { rate }       the movement speed master runs at a quarter of the tempo
+ *   movement   null = off, or { rate, size }  the movement speed master runs at a quarter of the tempo
  *              (one master beat per bar) × rate, and a form's cycle is 2 master beats, so
  *              rate 1 = one cycle per 2 bars, 0.5 = 4 bars, 2 = 1 bar. A verse stays at 1 or below.
+ *              size: the movement sequence's temp fader in percent (the owner: at temp 50 a relative
+ *              pan/tilt phaser swings half as far); a drop row's unsureSize is for a drop not out of a build.
  *   dimmer     null = off, or { rate, intensity, effect? }   rate × the beat; intensity 0–100
  *              (`effect` overrides the song's dimmer effect, e.g. a slow one in a breakdown)
  *   strobeBars strobe for this many bars from the start of the section
@@ -206,74 +208,74 @@ const STILL_BREAKDOWN = { movement: null, dimmer: null, strobeBars: 0, beam: 'wi
 export const SECTION_TABLE = {
   edm: {
     verse: [
-      { movement: { rate: 0.5 }, dimmer: { rate: 0.5, intensity: 40 }, strobeBars: 0, beam: null },
-      { movement: { rate: 1 }, dimmer: { rate: 0.5, intensity: 60 }, strobeBars: 0, beam: 'song' },
+      { movement: { rate: 0.5, size: 40 }, dimmer: { rate: 0.5, intensity: 40 }, strobeBars: 0, beam: null },
+      { movement: { rate: 1, size: 60 }, dimmer: { rate: 0.5, intensity: 60 }, strobeBars: 0, beam: 'song' },
     ],
-    build: { movement: { rate: [1, 2] }, dimmer: { rate: [0.5, 2], intensity: [60, 100] }, strobeBars: 0, beam: 'tight' },
-    drop: { movement: { rate: 2 }, dimmer: { rate: 1, intensity: 100 }, strobeBars: 4, beam: 'song' },
+    build: { movement: { rate: [1, 2], size: [60, 100] }, dimmer: { rate: [0.5, 2], intensity: [60, 100] }, strobeBars: 0, beam: 'tight' },
+    drop: { movement: { rate: 2, size: 100, unsureSize: 70 }, dimmer: { rate: 1, intensity: 100 }, strobeBars: 4, beam: 'song' },
     breakdown: BREAKDOWN,
   },
   techno: {
     verse: [
-      { movement: { rate: 0.5 }, dimmer: { rate: 0.5, intensity: 40 }, strobeBars: 0, beam: 'tight' },
-      { movement: { rate: 1 }, dimmer: { rate: 0.5, intensity: 70 }, strobeBars: 0, beam: 'song' },
+      { movement: { rate: 0.5, size: 40 }, dimmer: { rate: 0.5, intensity: 40 }, strobeBars: 0, beam: 'tight' },
+      { movement: { rate: 1, size: 60 }, dimmer: { rate: 0.5, intensity: 70 }, strobeBars: 0, beam: 'song' },
     ],
-    build: { movement: { rate: [1, 2] }, dimmer: { rate: [0.5, 2], intensity: [70, 100] }, strobeBars: 0, beam: 'tight' },
-    drop: { movement: { rate: 2 }, dimmer: { rate: 1, intensity: 100 }, strobeBars: 2, beam: 'song' },
+    build: { movement: { rate: [1, 2], size: [60, 100] }, dimmer: { rate: [0.5, 2], intensity: [70, 100] }, strobeBars: 0, beam: 'tight' },
+    drop: { movement: { rate: 2, size: 100, unsureSize: 70 }, dimmer: { rate: 1, intensity: 100 }, strobeBars: 2, beam: 'song' },
     breakdown: BREAKDOWN,
   },
   rock: {
     verse: [
-      { movement: { rate: 0.5 }, dimmer: null, strobeBars: 0, beam: null },
-      { movement: { rate: 1 }, dimmer: { rate: 0.5, intensity: 50 }, strobeBars: 0, beam: 'song' },
+      { movement: { rate: 0.5, size: 40 }, dimmer: null, strobeBars: 0, beam: null },
+      { movement: { rate: 1, size: 60 }, dimmer: { rate: 0.5, intensity: 50 }, strobeBars: 0, beam: 'song' },
     ],
-    build: { movement: { rate: [1, 2] }, dimmer: { rate: [1, 2], intensity: [50, 100] }, strobeBars: 0, beam: 'tight' },
-    drop: { movement: { rate: 2 }, dimmer: { rate: 1, intensity: 100 }, strobeBars: 1, beam: 'song' },
+    build: { movement: { rate: [1, 2], size: [60, 100] }, dimmer: { rate: [1, 2], intensity: [50, 100] }, strobeBars: 0, beam: 'tight' },
+    drop: { movement: { rate: 2, size: 100, unsureSize: 70 }, dimmer: { rate: 1, intensity: 100 }, strobeBars: 1, beam: 'song' },
     breakdown: STILL_BREAKDOWN,
   },
   pop: {
     verse: [
       { movement: null, dimmer: null, strobeBars: 0, beam: null },
-      { movement: { rate: 1 }, dimmer: { rate: 1, intensity: 50 }, strobeBars: 0, beam: 'song' },
+      { movement: { rate: 1, size: 60 }, dimmer: { rate: 1, intensity: 50 }, strobeBars: 0, beam: 'song' },
     ],
-    build: { movement: { rate: [1, 2] }, dimmer: { rate: [1, 2], intensity: [40, 90] }, strobeBars: 0, beam: null },
-    drop: { movement: { rate: 2 }, dimmer: { rate: 1, intensity: 90 }, strobeBars: 0, beam: 'song' },
+    build: { movement: { rate: [1, 2], size: [60, 100] }, dimmer: { rate: [1, 2], intensity: [40, 90] }, strobeBars: 0, beam: null },
+    drop: { movement: { rate: 2, size: 100, unsureSize: 70 }, dimmer: { rate: 1, intensity: 90 }, strobeBars: 0, beam: 'song' },
     breakdown: STILL_BREAKDOWN,
   },
   hiphop: {
     verse: [
-      { movement: { rate: 0.25 }, dimmer: null, strobeBars: 0, beam: null },
-      { movement: { rate: 0.5 }, dimmer: { rate: 1, intensity: 50 }, strobeBars: 0, beam: 'song' },
+      { movement: { rate: 0.25, size: 40 }, dimmer: null, strobeBars: 0, beam: null },
+      { movement: { rate: 0.5, size: 60 }, dimmer: { rate: 1, intensity: 50 }, strobeBars: 0, beam: 'song' },
     ],
-    build: { movement: { rate: [0.5, 1] }, dimmer: { rate: [1, 2], intensity: [40, 80] }, strobeBars: 0, beam: null },
-    drop: { movement: { rate: 1 }, dimmer: { rate: 1, intensity: 80 }, strobeBars: 0, beam: 'song' },
+    build: { movement: { rate: [0.5, 1], size: [60, 100] }, dimmer: { rate: [1, 2], intensity: [40, 80] }, strobeBars: 0, beam: null },
+    drop: { movement: { rate: 1, size: 100, unsureSize: 70 }, dimmer: { rate: 1, intensity: 80 }, strobeBars: 0, beam: 'song' },
     breakdown: STILL_BREAKDOWN,
   },
   eighties: {
     verse: [
       { movement: null, dimmer: { rate: 0.5, intensity: 30 }, strobeBars: 0, beam: null },
-      { movement: { rate: 1 }, dimmer: { rate: 1, intensity: 50 }, strobeBars: 0, beam: 'song' },
+      { movement: { rate: 1, size: 60 }, dimmer: { rate: 1, intensity: 50 }, strobeBars: 0, beam: 'song' },
     ],
-    build: { movement: { rate: [1, 2] }, dimmer: { rate: [1, 2], intensity: [50, 90] }, strobeBars: 0, beam: null },
-    drop: { movement: { rate: 2 }, dimmer: { rate: 1, intensity: 90 }, strobeBars: 0, beam: 'song' },
+    build: { movement: { rate: [1, 2], size: [60, 100] }, dimmer: { rate: [1, 2], intensity: [50, 90] }, strobeBars: 0, beam: null },
+    drop: { movement: { rate: 2, size: 100, unsureSize: 70 }, dimmer: { rate: 1, intensity: 90 }, strobeBars: 0, beam: 'song' },
     breakdown: BREAKDOWN,
   },
   latin: {
     verse: [
-      { movement: { rate: 0.5 }, dimmer: null, strobeBars: 0, beam: null },
-      { movement: { rate: 1 }, dimmer: { rate: 1, intensity: 40 }, strobeBars: 0, beam: 'song' },
+      { movement: { rate: 0.5, size: 40 }, dimmer: null, strobeBars: 0, beam: null },
+      { movement: { rate: 1, size: 60 }, dimmer: { rate: 1, intensity: 40 }, strobeBars: 0, beam: 'song' },
     ],
-    build: { movement: { rate: [1, 2] }, dimmer: { rate: [1, 2], intensity: [40, 80] }, strobeBars: 0, beam: null },
-    drop: { movement: { rate: 2 }, dimmer: { rate: 1, intensity: 80 }, strobeBars: 0, beam: 'song' },
+    build: { movement: { rate: [1, 2], size: [60, 100] }, dimmer: { rate: [1, 2], intensity: [40, 80] }, strobeBars: 0, beam: null },
+    drop: { movement: { rate: 2, size: 100, unsureSize: 70 }, dimmer: { rate: 1, intensity: 80 }, strobeBars: 0, beam: 'song' },
     breakdown: STILL_BREAKDOWN,
   },
   corporate: {
     verse: [
       { movement: null, dimmer: null, strobeBars: 0, beam: null },
-      { movement: { rate: 0.25 }, dimmer: null, strobeBars: 0, beam: 'song' },
+      { movement: { rate: 0.25, size: 60 }, dimmer: null, strobeBars: 0, beam: 'song' },
     ],
     build: { movement: null, dimmer: { rate: 0.5, intensity: [30, 60], effect: 'breathe' }, strobeBars: 0, beam: null },
-    drop: { movement: { rate: 0.5 }, dimmer: { rate: 0.5, intensity: 60, effect: 'breathe' }, strobeBars: 0, beam: 'song' },
+    drop: { movement: { rate: 0.5, size: 100, unsureSize: 70 }, dimmer: { rate: 0.5, intensity: 60, effect: 'breathe' }, strobeBars: 0, beam: 'song' },
     breakdown: STILL_BREAKDOWN,
   },
 }
@@ -281,10 +283,9 @@ export const SECTION_TABLE = {
  * Fade times between looks, in beats (the engine converts with the tempo). A change
  * onto a drop snaps; everything else fades. `FaderMaster Sequence n At x Fade t` fades on the
  * console (sequenceLevel), and at 0 switches the sequence off; `Off Sequence n` has no fade that
- * shows (the playback is off at once). The master scales intensity, so a dimmer layer can fade out
- * by its master; whether it also shrinks a relative pan/tilt phaser could not be seen on onPC (no
- * output to read back). Raise a master again only with or after its next Goto (raising it alone
- * restarts the sequence at cue 1).
+ * shows (the playback is off at once). The master scales intensity, so a dimmer layer fades out by its
+ * master; movement fades in, out and between sizes on its temp fader (`FaderTemp`, sequenceTemp). Raise
+ * a master again only with or after its next Goto (raising it alone restarts the sequence at cue 1).
  */
 export const FADE_BEATS = { effect: 1.5, colour: 8, breakdown: 4, drop: 0 }
 
@@ -380,16 +381,18 @@ export function sectionRow(genre, section, dropsSoFar = Infinity) {
  * Which layers are on and how hard, for a section of the song.
  * section null (silence, not yet known) is a verse. `dropsSoFar` picks the verse
  * (left out: the verse after a drop).
- * @returns {{ colour, position, movement: null | { form, rate },
+ * `unsure`: an unconfirmed drop played as the strongest verse takes the drop row's unsureSize.
+ * @returns {{ colour, position, movement: null | { form, rate, size },
  *   dimmer: null | { effect, rate, intensity }, beam: string | null, strobe: boolean }}
  */
-export function sectionState(identity, genre, section, buildProgress = 0, barsIntoSection = 0, dropsSoFar = Infinity) {
+export function sectionState(identity, genre, section, buildProgress = 0, barsIntoSection = 0, dropsSoFar = Infinity, { unsure = false } = {}) {
   const row = sectionRow(genre, section, dropsSoFar)
   const p = section === 'build' ? buildProgress : 0
+  const size = (unsure && sectionRow(genre, 'drop').movement?.unsureSize) || ramp(row.movement?.size ?? 100, p)
   return {
     colour: identity.colour,
     position: identity.position,
-    movement: row.movement ? { form: identity.movement, rate: ramp(row.movement.rate, p, { musical: true }) } : null,
+    movement: row.movement ? { form: identity.movement, rate: ramp(row.movement.rate, p, { musical: true }), size } : null,
     dimmer: row.dimmer ? {
       effect: row.dimmer.effect ?? identity.dimmer,
       rate: ramp(row.dimmer.rate, p, { musical: true }),

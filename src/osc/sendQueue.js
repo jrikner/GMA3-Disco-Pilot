@@ -11,6 +11,10 @@
 export const LIVE_MAX_PER_SECOND = 20
 
 const URGENT = new Set(['on:hit', 'off:hit'])
+// A movement restart is temp 0, Goto, Off, temp level: its temp 0 and its Off must not replace, or be
+// replaced by, the Goto and the level around them.
+// ponytail: two restarts queued within one drain can still put the newer Goto ahead of the older restart's rest.
+const KEEP = new Set(['stop:movement', 'restart:movement'])
 
 /** What a command sets, so a newer one can replace it in the queue; null for commands that never replace. */
 export function supersedeKey(command) {
@@ -19,6 +23,8 @@ export function supersedeKey(command) {
   if (m) return `master:${m[1]}`
   m = text.match(/^FaderMaster Sequence (\d+)\b/i)
   if (m) return `level:${m[1]}`
+  m = text.match(/^FaderTemp Sequence (\d+)\b/i)
+  if (m) return `temp:${m[1]}`
   m = text.match(/^(?:Goto|On|Off) Sequence (\d+)\b/i)
   if (m) return `seq:${m[1]}`
   // Layout status lines send only the tiles that changed since the last line: none may be dropped.
@@ -54,7 +60,7 @@ export function createSendQueue({
   }
 
   return (command, action) => {
-    const key = supersedeKey(command)
+    const key = KEEP.has(action) ? null : supersedeKey(command)
     // A Goto/On/Off takes the place of the one it replaces; a level goes last. So a layer's Goto stays
     // ahead of its master raise (raising a master first would start the sequence at cue 1).
     const at = key?.startsWith('seq:') && !URGENT.has(action) ? queue.findIndex((q) => q.key === key) : -1

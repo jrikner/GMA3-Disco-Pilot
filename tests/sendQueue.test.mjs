@@ -73,3 +73,16 @@ test("a layer's Goto stays ahead of its master raise when either is replaced in 
   c.run(1000)
   assert.deepEqual(sent, ['Goto Sequence 904 Cue 102 Fade 0.8', 'FaderMaster Sequence 904 At 100 Fade 0.8'])
 })
+
+test('a movement restart (temp 0, Goto, Off, temp level) keeps its order; a newer temp level replaces the older', () => {
+  const c = clock()
+  const sent = []
+  const send = createSendQueue({ send: (command) => sent.push(command), now: c.now, setTimer: c.setTimer })
+  send('FaderTemp Sequence 904 At 0', 'stop:movement')
+  send('Goto Sequence 904 Cue 101', 'movement:circle:spread')
+  send('Off Sequence 904', 'restart:movement')
+  send('FaderTemp Sequence 904 At 40 Fade 0.8', 'size:movement')
+  send('FaderTemp Sequence 904 At 60 Fade 0.8', 'size:movement')
+  c.run(5000)
+  assert.deepEqual(sent, ['FaderTemp Sequence 904 At 0', 'Goto Sequence 904 Cue 101', 'Off Sequence 904', 'FaderTemp Sequence 904 At 60 Fade 0.8'])
+})

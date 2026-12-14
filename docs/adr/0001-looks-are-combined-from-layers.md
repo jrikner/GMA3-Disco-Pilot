@@ -42,4 +42,9 @@ Owner direction on issue 111: every value a cue uses comes from a preset, and th
 - The clobber check, the fresh read, parts, resume and removal cover the presets exactly like the sequences and MAtricks: only empty slots or the app's own labels, and a recipe line may name only presets and groups the console has.
 - The 24-cue layout is unchanged.
 
-Why: the owner programs this way, a cue no longer depends on the programmer, and the build shrinks (about 6,100 to about 3,800 commands on the reference rig). None of the new command shapes has been tried on a console yet.
+Why: the owner programs this way, a cue no longer depends on the programmer, and the build shrinks (about 6,100 to about 3,800 commands on the reference rig).
+
+Read back on onPC 2.5.1.1, the shapes became:
+- `Store Preset p.n /Universal|/Global /Overwrite /NoConfirmation`. Without /NoConfirmation a pop-up (store mode, or preset mode when the values suggest another) blocks every later command, and only the last option took effect.
+- A recipe line is `At Preset p.n` after its group, in edit recipe mode; `MAtricks n` does not attach to it. `Assign MAtricks n At Sequence s Cue c Part 0.k` does, right after the store, as a reference.
+- Store cooks the cue, and a later change to a preset or MAtricks re-cooks it without a Cook: the owner retunes and the cues follow. The build sends no Cook.

@@ -537,7 +537,8 @@ test('layered: a breakdown emits no movement and no strobe', () => {
   const [from, to] = [breakdown[0].t, breakdown.at(-1).t]
   const during = sent.filter((s) => at(s) > from + 0.01 && at(s) <= to)
   assert.ok(!during.some((s) => s.action.startsWith('movement:') || s.action === 'on:strobe'), during.map((s) => s.command).join(' · '))
-  assert.ok(sent.some((s) => s.action === 'off:movement' && Math.abs(at(s) - from) < 0.2), 'movement goes off as the breakdown starts')
+  // movement goes off as the breakdown starts: its temp fader to 0 (which stops it on the console)
+  assert.ok(sent.some((s) => (s.action === 'off:movement' || (s.action === 'size:movement' && / At 0( |$)/.test(s.command))) && Math.abs(at(s) - from) < 0.2), 'movement goes off as the breakdown starts')
 })
 
 test('layered: the build ramps rate and level monotonically toward the drop', () => {
@@ -602,7 +603,8 @@ test('layered: looks fade into each other, a breakdown fades down, a drop snaps'
     r.engine.onFrame(frame({ bpm: 120 }))
     sent.push(...r.take().map((c) => ({ c, t: ms })))
   }
-  const effects = (from, to) => sent.filter((s) => s.t >= from && s.t < to && /^Goto Sequence 90[456] /.test(s.c)).map((s) => s.c)
+  // the dimmer and beam by their Goto fade, the movement by its temp fader (its Goto and the temp 0 before it have no fade)
+  const effects = (from, to) => sent.filter((s) => s.t >= from && s.t < to && /^(Goto Sequence 90[56] |FaderTemp Sequence 904 .* Fade )/.test(s.c)).map((s) => s.c)
   const breakdown = effects(8 * BAR, 8 * BAR + 500)
   assert.ok(breakdown.length && breakdown.every((c) => c.endsWith(' Fade 2')), `into the breakdown over a bar: ${breakdown}`)
   const build = effects(16 * BAR, 16 * BAR + 500)
@@ -739,7 +741,7 @@ test('layered: a console that returns during blackout is told only to stay dark'
   const again = take()
   for (let n = 901; n <= 908; n++) assert.ok(again.includes(`Off Sequence ${n}`), `resync: Off ${n}`)
   // and the effect masters at 0, so a master still fading up cannot start one again
-  assert.deepEqual(again.filter((c) => !c.startsWith('Off') && !/^FaderMaster Sequence \d+ At 0$/.test(c)), [])
+  assert.deepEqual(again.filter((c) => !c.startsWith('Off') && !/^Fader(Master|Temp) Sequence \d+ At 0$/.test(c)), [])
 })
 
 test('layered: a rate change during a half-time flip keeps the full tempo', () => {
@@ -1010,10 +1012,10 @@ function popSong(script, { until, at = {} } = {}) {
 }
 const SONG = [[8, 'verse'], [12, 'build'], [20, 'drop'], [28, 'verse'], [36, 'breakdown'], [Infinity, 'verse']]
 
-test('layered fades: into a breakdown the movement and dimmer effects fade out by their masters', () => {
+test('layered fades: into a breakdown the movement fades out on its temp fader and the dimmer by its master', () => {
   const { window } = popSong(SONG, { until: 30 })
   const cmds = window(28)
-  assert.ok(cmds.includes('FaderMaster Sequence 904 At 0 Fade 2'), cmds.join(' · '))
+  assert.ok(cmds.includes('FaderTemp Sequence 904 At 0 Fade 2'), cmds.join(' · '))
   assert.ok(cmds.includes('FaderMaster Sequence 905 At 0 Fade 2'), cmds.join(' · '))
   assert.ok(!cmds.some((c) => /^Off Sequence 90[45]$/.test(c)), 'no hard Off')
 })
@@ -1021,16 +1023,16 @@ test('layered fades: into a breakdown the movement and dimmer effects fade out b
 test('layered fades: out of a breakdown each layer gets its Goto first, then its master rises', () => {
   const { window } = popSong(SONG, { until: 38 })
   const cmds = window(36)
-  for (const [seq, level] of [[904, 100], [905, 50]]) {
-    const goto = cmds.findIndex((c) => c.startsWith(`Goto Sequence ${seq} `))
-    const raise = cmds.indexOf(`FaderMaster Sequence ${seq} At ${level} Fade 0.8`)
-    assert.ok(goto >= 0 && raise > goto, `${seq}: ${cmds.join(' · ')}`)
-  }
+  const goto = cmds.findIndex((c) => c.startsWith('Goto Sequence 905 '))
+  assert.ok(goto >= 0 && cmds.indexOf('FaderMaster Sequence 905 At 50 Fade 0.8') > goto, cmds.join(' · '))
+  // movement: its cue, Off, then the temp fader up to the verse's size (raising the temp plays the cue it was on)
+  const move = cmds.findIndex((c) => /^Goto Sequence 904 Cue \d+$/.test(c))
+  assert.deepEqual(cmds.slice(move + 1).filter((c) => / Sequence 904\b/.test(c)).slice(-2), ['Off Sequence 904', 'FaderTemp Sequence 904 At 60 Fade 0.8'])
 })
 
 test('layered fades: onto a confirmed drop the layers snap', () => {
   const { window } = popSong(SONG, { until: 14 })
-  const cmds = window(12).filter((c) => /^(Goto|FaderMaster) Sequence 90[45] /.test(c))
+  const cmds = window(12).filter((c) => /^(Goto Sequence 905 |FaderMaster Sequence 90[45] |FaderTemp Sequence 904 .* Fade )/.test(c))
   assert.ok(cmds.length, 'something changed on the drop')
   assert.ok(cmds.every((c) => c.endsWith(' Fade 0')), cmds.join(' · '))
 })
@@ -1040,21 +1042,53 @@ test('layered fades: blackout during a fade is immediate, and restore brings the
   const { r, sent } = popSong(SONG, { until: 29, at: { [28 * BAR + 500]: (e) => e.setBlackout(true) } })
   const dark = sent.filter((s) => s.bar >= 28.25 && s.bar < 28.3).map((s) => s.c)
   assert.ok(dark.includes('Off Sequence 904') && dark.includes('Off Sequence 905'), dark.join(' · '))
-  assert.ok(dark.includes('FaderMaster Sequence 904 At 0') && dark.includes('FaderMaster Sequence 905 At 0'), 'a rising master stops too')
+  assert.ok(dark.includes('FaderTemp Sequence 904 At 0') && dark.includes('FaderMaster Sequence 905 At 0'), 'a rising temp or master stops too')
   assert.ok(!dark.some((c) => / Fade /.test(c)), `nothing fades in a blackout: ${dark.join(' · ')}`)
   r.engine.setBlackout(false)
-  assert.ok(!r.take().some((c) => /^FaderMaster Sequence 90[45] At [1-9]/.test(c)), 'a breakdown stays without effects after restore')
+  assert.ok(!r.take().some((c) => /^(FaderMaster Sequence 905|FaderTemp Sequence 904) At [1-9]/.test(c)), 'a breakdown stays without effects after restore')
 })
 
 test('layered fades: resync sends the master levels after the cues', () => {
   const { r } = popSong(SONG, { until: 26 })
   r.engine.resync()
   const cmds = r.take()
-  for (const [seq, level] of [[904, 100], [905, 50]]) {
-    const goto = cmds.findIndex((c) => c.startsWith(`Goto Sequence ${seq} `))
-    const raise = cmds.findIndex((c) => c.startsWith(`FaderMaster Sequence ${seq} At ${level}`))
-    assert.ok(goto >= 0 && raise > goto, `${seq}: ${cmds.join(' · ')}`)
+  const goto = cmds.findIndex((c) => c.startsWith('Goto Sequence 905 '))
+  assert.ok(goto >= 0 && cmds.findIndex((c) => c.startsWith('FaderMaster Sequence 905 At 50')) > goto, cmds.join(' · '))
+  // the movement's whole restart again: cue, Off, size
+  const move = cmds.findIndex((c) => c.startsWith('Goto Sequence 904 '))
+  const off = cmds.indexOf('Off Sequence 904', move)
+  assert.ok(move >= 0 && off > move && cmds.findIndex((c, i) => i > off && /^FaderTemp Sequence 904 At 60 /.test(c)) > off, cmds.join(' · '))
+})
+
+test('movement size: the temp level per section and genre comes from the section table', async () => {
+  const { SECTION_TABLE, sectionState, MOVEMENT_POOL } = await import('../src/engine/looks.js')
+  const id = { colour: 'x', position: null, movement: MOVEMENT_POOL[0].id, dimmer: 'pulse', beam: 'gobo' }
+  for (const genre of Object.keys(SECTION_TABLE)) {
+    const t = SECTION_TABLE[genre]
+    const size = (...a) => sectionState(id, genre, ...a).movement?.size ?? 0
+    if (t.verse[0].movement) assert.equal(size('verse', 0, 0, 0), t.verse[0].movement.size, `${genre} first verse`)
+    if (t.verse[1].movement) assert.equal(size('verse', 0, 0, 1), t.verse[1].movement.size, `${genre} later verse`)
+    if (t.drop.movement) {
+      assert.equal(size('drop'), t.drop.movement.size, `${genre} drop`)
+      assert.equal(size('verse', 0, 0, Infinity, { unsure: true }), t.verse[1].movement ? t.drop.movement.unsureSize : 0, `${genre} unsure drop`)
+    }
+    assert.equal(size('breakdown'), 0, `${genre}: a breakdown takes the movement out`)
+    if (t.build.movement) {
+      assert.equal(size('build', 0), t.build.movement.size[0])
+      assert.equal(size('build', 1), t.build.movement.size[1])
+      for (const p of [0.13, 0.37, 0.61, 0.88]) assert.equal(size('build', p) % 10, 0, 'steps of 10')
+    }
   }
+  assert.deepEqual([SECTION_TABLE.edm.verse[0].movement.size, SECTION_TABLE.edm.verse[1].movement.size, SECTION_TABLE.edm.build.movement.size, SECTION_TABLE.edm.drop.movement.size, SECTION_TABLE.edm.drop.movement.unsureSize], [40, 60, [60, 100], 100, 70])
+})
+
+test('movement size: verse to drop raises it with a snap, drop to breakdown fades it to 0, sent only on a change', () => {
+  const { sent, window } = popSong(SONG, { until: 30 })
+  const temps = sent.filter((s) => s.c.startsWith('FaderTemp Sequence 904 '))
+  assert.ok(window(12).includes('FaderTemp Sequence 904 At 100 Fade 0'), window(12).join(' · '))
+  assert.ok(window(28).includes('FaderTemp Sequence 904 At 0 Fade 2'), window(28).join(' · '))
+  temps.forEach((s, i) => assert.ok(i === 0 || s.c !== temps[i - 1].c || sent.some((x) => x.bar > temps[i - 1].bar && x.bar <= s.bar && x.c === 'Off Sequence 904'), `repeated ${s.c}`))
+  assert.ok(temps.every((s) => Number(s.c.split(' ')[4]) % 10 === 0), temps.map((s) => s.c).join(' · '))
 })
 
 // The owner's rule: quiet for more than a few seconds goes to breakdown (QUIET_TO_BREAKDOWN_MS, 3 s).
