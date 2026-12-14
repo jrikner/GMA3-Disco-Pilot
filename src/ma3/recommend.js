@@ -30,6 +30,13 @@ const MAX_COLOR_DISTANCE = 60 // of ~173 possible; beyond this a preset is a dif
 const MAX_NAMED_DISTANCE = 100 // a preset the operator named exactly after the colour gets more room
 const NAME_ONLY_DISTANCE = 30 // a preset with no readable values but an exact colour name
 
+const OPEN_SET = /^(open|off|out|clear|no frost|frost off|none)\b/i
+function frostOpen(sets) {
+  if (!Array.isArray(sets)) return null
+  const i = sets.findIndex(([name]) => OPEN_SET.test(String(name ?? '').trim()))
+  return i < 0 ? null : { set: i + 1, low: Number(sets[i][1]) === 0 }
+}
+
 /** What a fixture type can do, in the app's terms, from its real attribute names. */
 export function classifyType(type) {
   const attrs = type.attrs || []
@@ -48,6 +55,9 @@ export function classifyType(type) {
     gobo: has('Gobo'),
     prism: has('Prism'),
     frost: has('Frost'),
+    // Which Frost1 channel set is "open" (`fr`: the reader's [name, DMX from] list, counted across the
+    // channel's functions like `At ChannelSet n`); `low` when it starts at DMX 0. null: not known.
+    frostOpen: frostOpen(type.fr),
   }
   const name = `${type.name} ${type.mode}`
   let fixtureType = 'Other'

@@ -138,6 +138,7 @@ export const BEAM_FLAGS = { Zoom: 'zoom', Iris: 'iris', Gobo1: 'gobo', Prism1: '
 // Iris is a percent of the aperture, smallest to largest, whichever way the DMX runs: on onPC 2.5.1.1 a
 // spot whose iris is open at DMX 0 stored `Iris At 100` as DMX 0 (its "open" set), `At 10` as 67%
 // and `At 0` as 75% (the start of its "close" set). So 100 is open.
+// Frost1 0 means "open" here; Build sends the type's own open channel set instead, and no frost where it is unknown (showPlan.js).
 export const BEAM_DEFAULTS = { Zoom: 25, Iris: 100, Gobo1: { set: 1 }, Prism1: { set: 1 }, Frost1: 0 }
 export const BEAM_POOL = [
   { id: 'tight', label: 'Tight beam', genres: ANY, energy: ['medium', 'wild'], needs: 'zoom', values: { Zoom: 10 } },

@@ -2,7 +2,10 @@
  * Show reader — a read-only Lua chunk the app pushes to the console to learn
  * what is in the running show (fixture types, groups, colour and position
  * presets, used sequences with their names and cue counts, MAtricks, the presets in the block of
- * pools 1, 2, 4 and 21 (where Build stores its own), speed masters).
+ * pools 1, 2, 4 and 21 (where Build stores its own), speed masters), and per fixture type the
+ * Frost1 channel sets (name, DMX from) so Build knows which one is open.
+ * ponytail: the frost walk (ModeDirect.DMXChannels, LogicalChannel.Attribute, ChannelSet.DMXFrom) is not
+ * yet read on a console; when it reads nothing, the type gets no frost.
  * ponytail: a cue counts when its No is above 0 (cue 0 and the off cue left out); not yet read on a console.
  *
  * It travels as command-line text (`Lua "..."` over OSC, the app's only way
@@ -99,7 +102,22 @@ local function read()
         local set, attrs = {}, {}
         collect(h, set, 0)
         for name in pairs(set) do push(attrs, name) end
-        push(types, { name = h.FixtureType.Name, mode = mode, attrs = attrs })
+        local fr = nil
+        pcall(function()
+          for _, ch in ipairs(h.ModeDirect.DMXChannels:Children()) do
+            for _, lc in ipairs(ch:Children()) do
+              local a = lc.Attribute
+              local an = type(a) == 'string' and a or (a and a.Name)
+              if an == 'Frost1' and fr == nil then
+                fr = {}
+                for _, cf in ipairs(lc:Children()) do
+                  for _, cs in ipairs(cf:Children()) do push(fr, { cs.Name, cs.DMXFrom or 0 }) end
+                end
+              end
+            end
+          end
+        end)
+        push(types, { name = h.FixtureType.Name, mode = mode, attrs = attrs, fr = fr })
         idx = rawlen(types)
         typeByKey[key] = idx
       end

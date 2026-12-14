@@ -162,7 +162,7 @@ test('dimmer: at least 10 effects on the beat master at musical rates; the hit o
 })
 
 test('beam: each attribute only on groups whose fixture type has it, every entry sets them all', () => {
-  const spot = { maGroupName: 'Spots', attributes: { pt: true, zoom: true, gobo: true, prism: true, iris: true, frost: true } }
+  const spot = { maGroupName: 'Spots', attributes: { pt: true, zoom: true, gobo: true, prism: true, iris: true, frost: true, frostOpen: { set: 1, low: true } } }
   const wash = { maGroupName: 'Wash', attributes: { pt: true, rgb: true, zoom: true } }
   const gobos = { maGroupName: 'Gobos', attributes: { pt: true, gobo: true } }
   const plan = buildShowPlan({ fixtureGroups: [spot, wash, gobos, pars] })

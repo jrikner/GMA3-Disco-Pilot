@@ -454,6 +454,13 @@ export function buildShowPlan(session = {}) {
     const strobe = sequences.strobe == null ? null : effectPresets([STROBE], groups, 'dimmer', beat, false).strobe
     const moveFx = sequences.movement == null ? {} : effectPresets(MOVEMENT_POOL, movers, 'position', move, true)
     const beamGroups = groups.filter(hasBeam)
+    // Frost only where the reader found the type's "open" channel set; a frosted value only where open
+    // is at DMX 0 (one type seen on the console has frost in at 0 and open higher up).
+    const frostValue = (group, value) => (value && group.attributes.frostOpen.low ? value : { set: group.attributes.frostOpen.set })
+    const noFrost = beamGroups.filter((g) => g.attributes?.frost && !g.attributes.frostOpen).map((g) => g.maGroupName)
+    if (noFrost.length) warnings.push(`No frost for ${noFrost.join(', ')}: which value is open is not known for the fixture type (import from the console to read it).`)
+    const openFrost = beamGroups.filter((g) => g.attributes?.frostOpen && !g.attributes.frostOpen.low).map((g) => g.maGroupName)
+    if (openFrost.length) warnings.push(`Frost stays open on ${openFrost.join(', ')}: open is not at DMX 0 on that type, so a frosted value is not known.`)
     const beams = sequences.beam == null ? [] : BEAM_POOL.map((entry) => ({
       entry,
       // Global: per fixture type, so a gobo or prism slot is that type's own channel set.
@@ -464,12 +471,13 @@ export function buildShowPlan(session = {}) {
           return
         }
         for (const group of beamGroups) {
-          const has = (attr) => group.attributes?.[BEAM_FLAGS[attr]]
+          const has = (attr) => group.attributes?.[BEAM_FLAGS[attr]] && (attr !== 'Frost1' || group.attributes.frostOpen)
           cmd(groupRef(group.maGroupName))
           const phased = entry.steps && Object.keys(entry.steps[0]).every(has)
           if (phased) phaserLines(entry, { speedMaster: beat }).forEach(cmd)
           for (const [attr, value] of Object.entries({ ...BEAM_DEFAULTS, ...entry.values })) {
-            if (has(attr) && !(phased && attr in entry.steps[0])) cmd(beamValue(attr, value))
+            if (!has(attr) || (phased && attr in entry.steps[0])) continue
+            cmd(beamValue(attr, attr === 'Frost1' ? frostValue(group, value) : value))
           }
           cmd('ClearSelection')
         }
