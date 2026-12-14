@@ -118,3 +118,7 @@ ts	id	event	commit	hash	note	result
 2026-12-14T05:47:39Z	clobber-transitions	sync	2888765	a6a1c760fb112ccf	Re-sync: covered files unchanged since the 3078555 run that passed; the first sync was overwritten by a concurrent run writing the ledger.	holds
 2026-12-14T05:47:39Z	engine-invariants	run	2888765	430f5ce00c0104b5	exit 0, 0.4 s	holds
 2026-12-14T05:47:39Z	engine-invariants	sync	2888765	430f5ce00c0104b5	Read 38dc894: on silent frames past the quiet limit with the section already breakdown, the layers (or sequences) are re-applied, diffs only; applyLayers still sends no tempo while silent and breakdown has no movement or strobe, so a manual drop's strobe now goes off in silence. Re-ran verify/engine.mjs: all passed.	holds
+2026-12-14T06:08:25Z	engine-invariants	run	89df23d	a996d892ead8d809	exit 0, 0.4 s	holds
+2026-12-14T06:08:25Z	build-parts	run	89df23d	25252469c08f69cc	exit 0, 0.6 s	holds
+2026-12-14T06:08:26Z	engine-invariants	sync	89df23d	a996d892ead8d809	Off forgets the layer's sent master so a re-enable resends it; tempo, section and quiet-breakdown behaviour untouched; verify/engine.mjs passes	holds
+2026-12-14T06:08:26Z	build-parts	sync	89df23d	25252469c08f69cc	resume now skips only segments whose part passed read-back in this attempt and still read complete; splitting, per-part read-back and stop on incomplete unchanged; tests/buildParts.test.mjs passes	holds
