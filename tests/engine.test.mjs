@@ -196,6 +196,11 @@ test('blackout turns everything off and nothing leaks until restore', () => {
   engine.triggerDrop()
   engine.nextLook()
   assert.deepEqual(take().filter((c) => !c.startsWith('Off')), [])
+  // A console that returns during blackout is told again to stay dark, and nothing else.
+  engine.resync()
+  const again = take()
+  for (const n of [901, 902, 903, 906, 907]) assert.ok(again.includes(`Off Sequence ${n}`), `resync: Off ${n}`)
+  assert.deepEqual(again.filter((c) => !c.startsWith('Off')), [])
   engine.setBlackout(false)
   const on = take()
   assert.ok(on.some((c) => c.startsWith('Goto Sequence 901 Cue 2'))) // edm was remembered

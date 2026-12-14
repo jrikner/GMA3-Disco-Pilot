@@ -140,6 +140,16 @@ export function createLightingEngine({
     state.lastBpmSentAt = t
   }
 
+  // Everything the app switches, off. The operator's extra "blackout" command is not part of it:
+  // it may be a toggle, so it goes out only when blackout starts.
+  function sendDark() {
+    for (const key of ['hit', 'pulse', 'circle', 'pan', 'tilt', 'base']) {
+      setSequence(key, false, { force: true })
+    }
+    const looks = sequenceNumber('looks')
+    emit('off:looks', looks == null ? '' : sequenceOff(looks))
+  }
+
   function effectiveBpm() {
     return state.manualBpm ?? state.bpm
   }
@@ -249,7 +259,9 @@ export function createLightingEngine({
 
     /** Re-assert the complete state — after a console restart or a lost packet. */
     resync() {
-      if (!state.running || state.blackout) return
+      if (!state.running) return
+      // A console that comes back during blackout must stay dark.
+      if (state.blackout) { sendDark(); return }
       const genre = state.lockedGenre ?? state.genre ?? fallbackGenre
       state.genre = GENRES.includes(genre) ? genre : fallbackGenre
       state.lastBpmSent = null
@@ -370,11 +382,7 @@ export function createLightingEngine({
       if (next) {
         state.blackout = true
         if (hitTimer) { clearTimer(hitTimer); hitTimer = null }
-        for (const key of ['hit', 'pulse', 'circle', 'pan', 'tilt', 'base']) {
-          setSequence(key, false, { force: true })
-        }
-        const looks = sequenceNumber('looks')
-        emit('off:looks', looks == null ? '' : sequenceOff(looks))
+        sendDark()
         emit('blackout', '')
       } else {
         state.blackout = false
