@@ -4,8 +4,7 @@
 
 import { createLightingEngine } from './lightingEngine.js'
 import * as oscClient from '../osc/client.js'
-import { connectionKey } from '../ma3/clobber.js'
-import { createGatedSend, getTrust } from '../ma3/sendGate.js'
+import { consoleKey, createGatedSend, getTrust } from '../ma3/sendGate.js'
 
 // The sequences and speed masters the dashboard drives (sendGate.planTargets), set by the dashboard.
 let gateTargets = { sequences: [], speedMasters: [] }
@@ -13,7 +12,7 @@ export function setGateTargets(targets) {
   gateTargets = targets
 }
 export function currentGate() {
-  return { ...getTrust(), targets: gateTargets, host: connectionKey(oscClient.getStatus()) }
+  return { ...getTrust(), targets: gateTargets, host: consoleKey(oscClient.getStatus()) }
 }
 
 const gatedSend = createGatedSend({

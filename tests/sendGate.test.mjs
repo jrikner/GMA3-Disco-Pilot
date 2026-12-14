@@ -7,7 +7,9 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createLightingEngine } from '../src/engine/lightingEngine.js'
 import { buildShowPlan } from '../src/ma3/showPlan.js'
-import { createGatedSend, gateStatus, numbersKey, ownProblems, planTargets } from '../src/ma3/sendGate.js'
+import { consoleKey, createGatedSend, gateStatus, numbersKey, ownProblems, planTargets } from '../src/ma3/sendGate.js'
+import { scriptTargets } from '../src/ma3/clobber.js'
+import { parseScriptText, scriptToText } from '../src/ma3/showPlan.js'
 
 const plan = buildShowPlan({
   fixtureGroups: [
@@ -77,4 +79,27 @@ test('a fresh read verifies only the app\'s own labels at every number', () => {
   assert.match(ownProblems({ seq, speed: [{ no: 1, name: 'Speed1' }, speed[1]] }, targets).join(' '), /Speed master 1/)
   assert.match(ownProblems({ seq: seq.slice(1), speed }, targets).join(' '), /Sequence 901/)
   assert.deepEqual(ownProblems(null, targets), ['The console has not been read.'])
+})
+
+test('a reconnect to the same console keeps the gate open; another console does not', () => {
+  const link = { host: '192.168.1.50', port: 8000, connectionId: 1 }
+  const passed = { host: consoleKey(link), key: numbersKey(targets) }
+  assert.equal(gateStatus({ targets, host: consoleKey({ ...link, connectionId: 7 }), passed }).ok, true)
+  assert.equal(gateStatus({ targets, host: consoleKey({ ...link, port: 8001 }), passed }).ok, false)
+  assert.equal(gateStatus({ targets, host: consoleKey({ ...link, host: '192.168.1.51' }), passed }).ok, false)
+})
+
+test('a passed Build check opens the gate for the numbers the dashboard drives', () => {
+  const movers = { maGroupName: 'Movers', attributes: { pt: true, rgb: true } }
+  const pars = { maGroupName: 'Pars', attributes: { rgb: true } }
+  for (const session of [
+    { fixtureGroups: [movers, pars] },
+    { fixtureGroups: [pars] },
+    { fixtureGroups: [movers, pars], show: { buildPhasers: false } },
+    { fixtureGroups: [pars], show: { buildPhasers: false, seqStart: 950, beatSpeedMaster: 6, moveSpeedMaster: 7 } },
+  ]) {
+    const p = buildShowPlan(session)
+    const checked = scriptTargets(parseScriptText(scriptToText(p.script)))
+    assert.equal(numbersKey(checked), numbersKey(planTargets(p)), JSON.stringify(session))
+  }
 })

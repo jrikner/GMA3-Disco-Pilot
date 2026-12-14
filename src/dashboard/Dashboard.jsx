@@ -15,8 +15,7 @@ import { silentDefaultAlternative } from '../audio/capture.js'
 import { getProfile, TONIGHT_CONTEXTS } from '../profiles/genreProfiles.js'
 import { buildShowPlan } from '../ma3/showPlan.js'
 import { currentGate, engine, onShowEvent, setGateTargets } from '../engine/show.js'
-import { connectionKey } from '../ma3/clobber.js'
-import { gateStatus, onTrustChange, ownProblems, planTargets, recordVerified, setSendAnyway } from '../ma3/sendGate.js'
+import { consoleKey, gateStatus, onTrustChange, ownProblems, planTargets, recordVerified, setSendAnyway } from '../ma3/sendGate.js'
 import * as oscClient from '../osc/client.js'
 import useAudioPipeline, { MIN_INPUT_GAIN, MAX_INPUT_GAIN } from './useAudioPipeline.js'
 import ConsolePanel from './ConsolePanel.jsx'
@@ -100,6 +99,8 @@ export default function Dashboard() {
         })
       }
       if (!cancelled) engine.start()
+      // Build may have run in an earlier session: a read of the app's own labels opens the gate.
+      if (!cancelled) autoVerify.current?.()
     }
     boot()
     // Keep asking the console to answer; when it comes back, put the show back on it.
@@ -117,6 +118,7 @@ export default function Dashboard() {
       onFound: () => {
         updateOsc({ ready: true, reachable: true, lastError: null })
         engine.resync()
+        autoVerify.current?.()
       },
     })
     watch.start()
@@ -266,8 +268,11 @@ export default function Dashboard() {
     if (!result.success) { setVerifyError(result.error || 'The console could not be read.'); return }
     const problems = ownProblems(result.dump, targets)
     if (problems.length) { setVerifyError(`Disco Pilot's sequences are not on the console: ${problems.join(' ')} Build the show in Setup first.`); return }
-    recordVerified(connectionKey(oscClient.getStatus()), targets)
+    recordVerified(consoleKey(oscClient.getStatus()), targets)
   }
+  // The boot and the console watch run once per visit: they reach the latest verify through this.
+  const autoVerify = useRef(null)
+  autoVerify.current = () => { if (!gateStatus(currentGate()).ok && oscClient.isReady()) void verifyConsole() }
 
   const toggleSendAnyway = (on) => {
     setSendAnyway(on)

@@ -20,6 +20,14 @@ export function planTargets(plan) {
   return { sequences, speedMasters }
 }
 
+/**
+ * The console a record belongs to: address and port. Not the connection: the
+ * app reconnects by itself mid-show, and that must not shut the gate.
+ */
+export function consoleKey(status = {}) {
+  return `${status.host}:${status.port}`
+}
+
 /** Numbers only: a check counts for exactly these sequences and speed masters. */
 export function numbersKey(targets) {
   const nos = (list) => list.map((t) => t.no).sort((a, b) => a - b).join(',')
@@ -56,7 +64,7 @@ export function ownProblems(dump, targets) {
 
 /**
  * May the dashboard drive these targets? `passed` and `verified` are
- * `{ host, key }` records of this session; `host` is the live connection key.
+ * `{ host, key }` records of this session; `host` is consoleKey of the link now.
  * Returns `{ ok, via, reason }`, via 'checked' | 'verified' | 'override'.
  */
 export function gateStatus({ targets, host, passed = null, verified = null, override = false }) {
