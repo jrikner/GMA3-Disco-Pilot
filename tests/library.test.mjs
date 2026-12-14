@@ -249,6 +249,22 @@ test('beam: a gobo-only rig stores no empty zoom preset, and the engine asks onl
   }
 })
 
+test('beam: a frost-only rig whose open value is unknown builds no beam layer and no empty beam preset', () => {
+  const frosted = { maGroupName: 'Frosted', attributes: { frost: true } }
+  const plan = buildShowPlan({ fixtureGroups: [pars, frosted] })
+  const cmds = plan.script.filter((l) => l.type === 'cmd').map((l) => l.text)
+  assert.equal(plan.sequences.beam, null)
+  assert.deepEqual(plan.beams, [])
+  assert.ok(!plan.presets.some((p) => BEAM_POOL.some((e) => p.label === `DP ${e.label}`)), 'no beam presets')
+  assert.ok(!cmds.some((c) => /\/Global/.test(c) && c.startsWith('Store Preset ')), 'no Global preset stores')
+  assert.ok(plan.warnings.some((w) => w.startsWith('No frost for Frosted')))
+  const sent = []
+  const engine = createLightingEngine({ send: (c) => sent.push(c), now: () => 0, setTimer: () => null, clearTimer: () => {}, random: seeded(1) })
+  engine.configure({ plan, fallbackGenre: 'edm' })
+  engine.start()
+  assert.ok(!sent.some((c) => c.includes('Sequence null')), sent.join(' | '))
+})
+
 test('beam: drops and later verses wear the song\'s beam; builds stay tight and breakdowns wide where the table says', () => {
   const identity = chooseSongIdentity('edm', 0.9, null, seeded(9))
   assert.ok(BEAM_POOL.some((e) => e.id === identity.beam))

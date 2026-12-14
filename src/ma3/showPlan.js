@@ -169,7 +169,8 @@ function usableGroups(fixtureGroups = []) {
 }
 
 const beamValue = (attr, value) => `Attribute "${attr}" At ${typeof value === 'object' ? `ChannelSet ${value.set}` : value}`
-const hasBeam = (group) => Object.values(BEAM_FLAGS).some((flag) => group.attributes?.[flag])
+// A beam attribute Build can write: frost only where the type's open channel set was read.
+const hasBeam = (group) => Object.entries(BEAM_FLAGS).some(([attr, flag]) => group.attributes?.[flag] && (attr !== 'Frost1' || group.attributes.frostOpen))
 
 function hasColor(group) {
   return Boolean(group.attributes?.rgb || group.attributes?.colorWheel)
@@ -463,7 +464,7 @@ export function buildShowPlan(session = {}) {
     // Frost only where the reader found the type's "open" channel set; a frosted value only where open
     // is at DMX 0 (one type seen on the console has frost in at 0 and open higher up).
     const frostValue = (group, value) => (value && group.attributes.frostOpen.low ? value : { set: group.attributes.frostOpen.set })
-    const noFrost = beamGroups.filter((g) => g.attributes?.frost && !g.attributes.frostOpen).map((g) => g.maGroupName)
+    const noFrost = groups.filter((g) => g.attributes?.frost && !g.attributes.frostOpen).map((g) => g.maGroupName)
     if (noFrost.length) warnings.push(`No frost for ${noFrost.join(', ')}: which value is open is not known for the fixture type (import from the console to read it).`)
     const openFrost = beamGroups.filter((g) => g.attributes?.frostOpen && !g.attributes.frostOpen.low).map((g) => g.maGroupName)
     if (openFrost.length) warnings.push(`Frost stays open on ${openFrost.join(', ')}: open is not at DMX 0 on that type, so a frosted value is not known.`)
