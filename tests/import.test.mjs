@@ -177,6 +177,15 @@ test('positions: per group, only presets that reach the group, never aimed at th
   assert.deepEqual(recommend(dump).groupPositions, {}, 'an older reader: no per-group lists')
 })
 
+test('positions: a global preset reaches every group of its fixture type; a selective one only the fixtures stored', () => {
+  // Groups 1 and 17 are both spots (type 1); both presets were stored with group 1's fixtures.
+  const pos = [{ no: 5, name: 'Home', m: 'Global', ty: [1], gr: [1] }, { no: 6, name: 'Down', m: 'Selective', ty: [1], gr: [1] }]
+  const rec = recommend({ ...dump, pos })
+  assert.deepEqual(rec.groupPositions[1].map((p) => p.name).sort(), ['Down', 'Home'])
+  assert.deepEqual(rec.groupPositions[17].map((p) => p.name), ['Home'])
+  assert.ok(!rec.groupPositions[2], 'a global preset holds nothing for another type')
+})
+
 test('the recommended block leaves room for every MAtricks variant', () => {
   // MAtricks 909 taken: a block starting at 901 would overwrite it with the ninth variant
   const rec = recommend({ ...dump, seqUsed: [], mat: [{ no: 909, name: 'Operator' }], matSize: 1000 }).numbers
