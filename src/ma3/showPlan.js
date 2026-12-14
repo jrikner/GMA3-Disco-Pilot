@@ -686,8 +686,8 @@ export function removalCommands(plan, dump) {
 /**
  * Pause between removal commands. On onPC 2.5.1.1, removals sent 80 ms apart were followed by an
  * exit (no crash report) twice, the second time 0.2 s after the last of 19. At 1000 ms, every removal
- * tried survived (17, 2, and about 40 single deletes). onPC also autosaves the show every 5 minutes,
- * and both exits fell inside a save window. The pace is the safeguard that has held; it is not the
- * proven cause.
+ * tried survived (17, 2, and about 40 single deletes). onPC also exited once with nothing sent for
+ * a minute, and once mid-build at the moment it autosaved, so the pace is the safeguard that has
+ * held, not a proven cause.
  */
 export const REMOVAL_INTERVAL_MS = 1000
