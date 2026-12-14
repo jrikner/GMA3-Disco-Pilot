@@ -45,17 +45,25 @@ await page.addInitScript(() => {
   // What the build stored and labelled, so the read after each part finds it (buildParts.js). Kept in
   // sessionStorage: a real console still holds the show after the app restarts.
   const saved = JSON.parse(sessionStorage.getItem('fake-console') || '{}')
-  const seq = new Map((saved.seq || []).map((x) => [x.no, { ...x, cueSet: new Set(x.cues) }]))
+  const seq = new Map((saved.seq || []).map((x) => [x.no, { ...x, cueSet: new Set(x.cueList) }]))
   const mat = new Map(saved.mat || []), presets = new Map(saved.presets || []), masters = new Map(saved.masters || [])
   const save = () => sessionStorage.setItem('fake-console', JSON.stringify({
-    seq: [...seq.values()].map((x) => ({ no: x.no, name: x.name, cues: [...x.cueSet] })), mat: [...mat], presets: [...presets], masters: [...masters],
+    seq: [...seq.values()].map(({ cueSet, ...x }) => ({ ...x, cueList: [...cueSet] })), mat: [...mat], presets: [...presets], masters: [...masters],
   }))
+  // Recipe lines: each `At Preset` in edit recipe mode becomes a line of the cue stored next; `Assign MAtricks …
+  // At Sequence s Cue c Part 0.k` gives one a MAtricks. A preset store counts as holding data (`d`).
+  let recipe = false, pendingLines = 0
+  const seqOf = (no) => { const s = seq.get(no) || { no, name: '', cueSet: new Set(), lines: 0, mats: 0 }; seq.set(no, s); return s }
   const remember = (cmd) => {
     let m
-    if ((m = cmd.match(/^Store Sequence (\d+) Cue (\d+)/))) { const s = seq.get(+m[1]) || { no: +m[1], name: '', cueSet: new Set() }; s.cueSet.add(m[2]); seq.set(s.no, s) }
-    else if ((m = cmd.match(/^Label Sequence (\d+) "([^"]*)"$/))) { const s = seq.get(+m[1]) || { no: +m[1], cueSet: new Set() }; s.name = m[2]; seq.set(s.no, s) }
+    if (cmd === 'EditRecipe') { recipe = !recipe; pendingLines = 0; return }
+    if (recipe && /^At Preset /.test(cmd)) { pendingLines += 1; return }
+    if ((m = cmd.match(/^Store Sequence (\d+) Cue (\d+)/))) { const s = seqOf(+m[1]); s.cueSet.add(m[2]); s.lines += pendingLines; pendingLines = 0 }
+    else if ((m = cmd.match(/^Label Sequence (\d+) "([^"]*)"$/))) seqOf(+m[1]).name = m[2]
+    else if ((m = cmd.match(/^Assign MAtricks \d+ At Sequence (\d+) Cue \d+ Part 0\.\d+$/))) seqOf(+m[1]).mats += 1
     else if ((m = cmd.match(/^Label MAtricks (\d+) "([^"]*)"$/))) mat.set(+m[1], { no: +m[1], name: m[2] })
-    else if ((m = cmd.match(/^Label Preset (\d+)\.(\d+) "([^"]*)"$/))) presets.set(m[1] + '.' + m[2], { pool: +m[1], no: +m[2], name: m[3] })
+    else if ((m = cmd.match(/^Store Preset (\d+)\.(\d+) .*\/NoConfirmation$/))) presets.set(m[1] + '.' + m[2], { ...presets.get(m[1] + '.' + m[2]), pool: +m[1], no: +m[2], d: 1 })
+    else if ((m = cmd.match(/^Label Preset (\d+)\.(\d+) "([^"]*)"$/))) presets.set(m[1] + '.' + m[2], { d: 0, ...presets.get(m[1] + '.' + m[2]), pool: +m[1], no: +m[2], name: m[3] })
     else if ((m = cmd.match(/^Label Master 3\.(\d+) "([^"]*)"$/))) masters.set(+m[1], m[2])
     else return
     save()
@@ -71,7 +79,7 @@ await page.addInitScript(() => {
       remember(cmd)
       const emptyShow = JSON.stringify({
         v: 1, show: 'e2e', preview, types: [], groups: [{ no: 1, name: 'Movers' }, { no: 2, name: 'Pars' }], color: [], pos: [],
-        seqUsed: [...seq.keys()], seq: [...seq.values()].map((x) => ({ no: x.no, name: x.name, cues: x.cueSet.size })),
+        seqUsed: [...seq.keys()], seq: [...seq.values()].map((x) => ({ no: x.no, name: x.name, cues: x.cueSet.size, mats: x.mats, lines: x.lines })),
         mat: [...mat.values()], matSize: 1000, presets: [...presets.values()], presetPools: [1, 2, 3, 4, 21],
         speed: Array.from({ length: 16 }, (_, i) => ({ no: i + 1, name: masters.get(i + 1) ?? `Speed${i + 1}`, refs: 0, fader: 50 })),
       })

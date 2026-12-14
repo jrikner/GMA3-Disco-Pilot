@@ -1119,8 +1119,9 @@ test('quiet: 4 s of silence goes to breakdown with its fade, and emits no moveme
   const from = now()
   run(4000, { isSilent: true })
   assert.equal(engine.getState().section, 'breakdown')
-  const at = sent.find((s) => /FaderMaster Sequence \d+ At 0 Fade 2$/.test(s.command))?.t
-  assert.ok(at - from >= 3000 && at - from <= 3200, `breakdown after ${at - from} ms`) // 4 beats at 120 BPM
+  // the movement's temp fader fades to 0 over the breakdown fade (4 beats at 120 BPM), which stops it
+  const at = sent.find((s) => s.action === 'size:movement' && /^FaderTemp Sequence \d+ At 0 Fade 2$/.test(s.command))?.t
+  assert.ok(at - from >= 3000 && at - from <= 3200, `breakdown after ${at - from} ms: ${sent.map((s) => s.command).join(' · ')}`)
   assert.ok(!sent.some((s) => s.action.startsWith('movement:') || s.action === 'on:strobe'), sent.map((s) => s.command).join(' · '))
   assert.equal(engine.getState().active.movement, false)
   assert.ok(!engine.getState().active.strobe)
