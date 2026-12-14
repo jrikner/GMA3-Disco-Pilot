@@ -95,7 +95,8 @@ export default function BuildShow() {
     setCheckState(null)
     if (result.sent > 0) forgetChecks()
     setProgress({ sent: result.sent, total: Math.max(list.length, result.sent), done: true, error: result.error || (stopRef.current ? 'Stopped' : null), parts: result.parts })
-    if (result.success) updateSession({ builtAt: Date.now() })
+    // The engine picks only MAtricks variants that were built, so it follows the size sent, not the setting now.
+    if (result.success && list[0] === 'Preview On') updateSession({ builtAt: Date.now(), builtLibrary: show.library === 'compact' ? 'compact' : 'full' })
   }
 
   // One explicit operator action: a build cut short (or onPC back at an autosave) can leave the console in Preview.
@@ -231,6 +232,19 @@ export default function BuildShow() {
           <input type="radio" checked={show.looks === 'cues'} onChange={() => updateShow({ looks: 'cues' })} />
           As 24 fixed look cues (the earlier build)
         </label>
+        {show.looks !== 'cues' && (
+          <>
+            <div className={styles.label} style={{ marginTop: 14 }}>Library size</div>
+            <label className={styles.checkboxLabel}>
+              <input type="radio" checked={show.library !== 'compact'} onChange={() => updateShow({ library: 'full' })} />
+              Full: every effect in all 9 ways of spreading it over the fixtures
+            </label>
+            <label className={styles.checkboxLabel}>
+              <input type="radio" checked={show.library === 'compact'} onChange={() => updateShow({ library: 'compact' })} />
+              Compact: 4 of the 9 ways, a shorter build
+            </label>
+          </>
+        )}
       </div>
 
       <details className={styles.advanced}>

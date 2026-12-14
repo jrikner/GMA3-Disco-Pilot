@@ -42,7 +42,7 @@ import { buildCueFriendlyPalette } from '../profiles/paletteAdapter.js'
 import { GENRES, groupRef, quote } from './commands.js'
 import { isOwnName } from './clobber.js'
 import {
-  BEAM_DEFAULTS, BEAM_FLAGS, BEAM_POOL, COLOUR_POOL, DIMMER_POOL, MATRICKS_POOL, MOVEMENT_POOL, STROBE, effectCue,
+  BEAM_DEFAULTS, BEAM_FLAGS, BEAM_POOL, COLOUR_POOL, COMPACT_MATRICKS, DIMMER_POOL, MATRICKS_POOL, MOVEMENT_POOL, STROBE, effectCue,
 } from '../engine/looks.js'
 
 export const LOOK_VARIANTS = 3
@@ -110,6 +110,7 @@ export const DEFAULT_SHOW_CONFIG = {
   groupPositions: {}, // { [maGroupName]: '2.1, 2.4' }: a mover group's own presets, in place of positionPreset
   buildPhasers: true,
   // Live layout on the console (liveLayout.js)
+  library: 'full', // 'full' | 'compact': every MAtricks variant, or COMPACT_MATRICKS only (layered layout)
   liveLayout: false, // keep the console layout up to date from the dashboard
   liveMacroStart: 901, // the first free block at or after these numbers is used
   liveAppearanceStart: 901,
@@ -292,7 +293,9 @@ export function buildShowPlan(session = {}) {
     if (!config.buildPhasers) { sequences.dimmer = null; sequences.strobe = null }
     if (!groups.some(hasBeam)) sequences.beam = null
     if (sequences.movement != null || sequences.dimmer != null) {
-      MATRICKS_POOL.forEach((variant, i) => { matricks[variant.id] = seqStart + i })
+      MATRICKS_POOL.forEach((variant, i) => {
+        if (config.library !== 'compact' || COMPACT_MATRICKS.includes(variant.id)) matricks[variant.id] = seqStart + i
+      })
     }
   }
 
@@ -493,7 +496,7 @@ export function buildShowPlan(session = {}) {
       comment('')
       comment(`MAtricks ${matricksNos[0]}–${matricksNos[matricksNos.length - 1]} — how effects spread over the fixtures`)
       cmd('ClearSelection')
-      MATRICKS_POOL.forEach((variant) => {
+      MATRICKS_POOL.filter((v) => matricks[v.id] != null).forEach((variant) => {
         cmd('Reset Selection MAtricks')
         for (const [property, value] of Object.entries(variant.matricks)) cmd(`Set Selection MAtricks "${property}" ${value}`)
         // The phase spread lives in the MAtricks object now, not in each cue (keyword_matricks: "SpeedFromX").
@@ -539,7 +542,7 @@ export function buildShowPlan(session = {}) {
     })))
     recipeSequence('hit', 'DP Hit — flashed on a drop', [{ cue: 1, lines: [...groups.map((g) => ({ group: g, preset: full })), ...white] }],
       () => cmd(`Set Sequence ${sequences.hit} Property "Priority" "High"`))
-    const effectCuesOf = (pool, presets, list) => pool.flatMap((entry) => MATRICKS_POOL.map((variant) => ({
+    const effectCuesOf = (pool, presets, list) => pool.flatMap((entry) => MATRICKS_POOL.filter((v) => matricks[v.id] != null).map((variant) => ({
       cue: effectCue(pool, entry.id, variant.id),
       lines: list.map((g) => ({ group: g, preset: presets[entry.id], matricks: matricks[variant.id] })),
       text: `${entry.label} ${variant.label}`,

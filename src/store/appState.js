@@ -20,6 +20,7 @@ export const DEFAULT_SESSION = {
   show: { ...DEFAULT_SHOW_CONFIG },
   actions: {},            // action id → operator's own command ("-" = send nothing)
   builtAt: null,          // when the build script was last sent to the console
+  builtLibrary: null,     // the library size it was built with ('full' | 'compact')
 }
 
 const useStore = create(persist((set) => ({

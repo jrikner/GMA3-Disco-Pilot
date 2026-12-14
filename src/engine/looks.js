@@ -177,6 +177,15 @@ export const MATRICKS_POOL = [
 ]
 
 /**
+ * The "compact" library size builds only these variants (each effect cue keeps its full-pool cue number,
+ * each MAtricks object its number): spread both ways, unison and two wings. About half the effect cues.
+ */
+export const COMPACT_MATRICKS = ['spread', 'unison', 'reverse', 'wings2']
+
+/** The variants a show was built with: `ids` (the plan's MAtricks), or the whole pool. */
+const variantsOf = (ids) => (ids?.length ? MATRICKS_POOL.filter((m) => ids.includes(m.id)) : MATRICKS_POOL)
+
+/**
  * What each section does inside a song's identity, per genre. Data, not code:
  *   movement   null = off, or { rate }       the movement speed master runs at a quarter of the tempo
  *              (one master beat per bar) × rate, and a form's cycle is 2 master beats, so
@@ -336,10 +345,14 @@ export function chooseSongIdentity(genre, energy, previous = null, rng = Math.ra
   }
 }
 
-/** A different MAtricks variant from `current`, and from what the running effects last showed (`shown`) when it can. */
-export function nextMatricks(current, rng = Math.random, shown = []) {
-  const fresh = MATRICKS_POOL.filter((m) => m.id !== current && !shown.includes(m.id))
-  const options = fresh.length ? fresh : MATRICKS_POOL.filter((m) => m.id !== current)
+/**
+ * A different MAtricks variant from `current`, and from what the running effects last showed (`shown`) when it can,
+ * among the variants the show was built with (`built`: ids; left out, the whole pool).
+ */
+export function nextMatricks(current, rng = Math.random, shown = [], built = null) {
+  const pool = variantsOf(built)
+  const fresh = pool.filter((m) => m.id !== current && !shown.includes(m.id))
+  const options = fresh.length ? fresh : pool.filter((m) => m.id !== current)
   return options[Math.min(options.length - 1, Math.floor(rng() * options.length))].id
 }
 

@@ -230,6 +230,10 @@ export function createLightingEngine({
     return plan?.mode === 'layers'
   }
 
+  // The MAtricks variants the show was built with (library size: full or compact).
+  const built = () => Object.keys(plan?.matricks || {})
+  const nextVariant = () => nextMatricks(state.matricks, random, Object.values(state.shownMatricks), built())
+
   // Everything the app switches, off, in either layout. The operator's extra "blackout" command is
   // not part of it: it may be a toggle, so it goes out only when blackout starts.
   function sendDark() {
@@ -331,7 +335,7 @@ export function createLightingEngine({
     // ponytail: the genre's movement speed stands in for live energy until energy is calibrated.
     const energy = getProfile(genre).movementSpeed ?? 0.5
     state.identity = chooseSongIdentity(genre, energy, previous, random, { positions: plan?.positions ?? 0, size: getProfile(genre).effectSize ?? 1 })
-    state.matricks = nextMatricks(state.matricks, random, Object.values(state.shownMatricks))
+    state.matricks = nextVariant()
     state.drops = 0
     onEvent({ type: 'song', reason, identity: state.identity })
   }
@@ -358,7 +362,7 @@ export function createLightingEngine({
       // MAtricks is the variation inside a song: a new section gets a new variant
       // (at most once a bar, against a detector that flaps between sections)
       if (state.layerSection !== undefined && now() - state.lastLookAt >= SECTION_LOOK_MIN_BARS * 4 * beatMs()) {
-        state.matricks = nextMatricks(state.matricks, random, Object.values(state.shownMatricks))
+        state.matricks = nextVariant()
         state.lastLookAt = now()
       }
       state.layerSection = key
@@ -610,7 +614,7 @@ export function createLightingEngine({
         const holdMs = lookHoldBeats(getProfile(state.genre || fallbackGenre)) * beatMs()
         if ((frame.downbeatConfidence ?? 0) > DOWNBEAT_CONFIDENT && phraseStarted
           && t - state.lastLookAt >= holdMs - PHRASE_SLACK_BEATS * beatMs()) {
-          state.matricks = nextMatricks(state.matricks, random, Object.values(state.shownMatricks))
+          state.matricks = nextVariant()
           state.lastLookAt = t
         }
         applyLayers() // sends only what changed: section, build ramp, the end of the strobe bars
@@ -723,7 +727,7 @@ function listLayerActions(plan) {
   for (let i = 0; i < (plan.positions || 0); i++) rows.push({ id: `position:${i + 1}`, label: `Position ${i + 1}`, command: goto('position', i + 1), group: 'Position' })
   for (const [key, pool, group] of [['movement', MOVEMENT_POOL, 'Movement'], ['dimmer', DIMMER_POOL, 'Dimmer effects']]) {
     for (const entry of pool) {
-      for (const variant of MATRICKS_POOL) {
+      for (const variant of MATRICKS_POOL.filter((v) => plan.matricks?.[v.id] != null)) {
         rows.push({ id: `${key}:${entry.id}:${variant.id}`, label: `${entry.label}, ${variant.label}`, command: goto(key, effectCue(pool, entry.id, variant.id)), group })
       }
     }

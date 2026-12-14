@@ -108,3 +108,37 @@ test('removal deletes only the app\'s own presets', () => {
   assert.ok(removal.includes(`Delete Preset ${a.ref} /NoConfirmation`))
   assert.ok(!removal.some((c) => c.includes(b.ref)))
 })
+
+test('library size: compact builds 4 of the 9 MAtricks variants at their own cue numbers, nothing else less', async () => {
+  const { MATRICKS_POOL, COMPACT_MATRICKS, MOVEMENT_POOL, DIMMER_POOL, effectCue } = await import('../src/engine/looks.js')
+  const full = buildShowPlan(sessions[0])
+  const compact = buildShowPlan({ ...sessions[0], show: { ...show, library: 'compact' } })
+  assert.equal(COMPACT_MATRICKS.length, 4)
+  assert.deepEqual(Object.keys(compact.matricks), COMPACT_MATRICKS)
+  for (const id of COMPACT_MATRICKS) assert.equal(compact.matricks[id], full.matricks[id], 'same MAtricks number')
+  const stores = (plan, seq) => plan.script.filter((l) => l.type === 'cmd' && l.text.startsWith(`Store Sequence ${seq} Cue`)).map((l) => Number(l.text.split(' ')[4]))
+  const want = MOVEMENT_POOL.flatMap((e) => COMPACT_MATRICKS.map((v) => effectCue(MOVEMENT_POOL, e.id, v)))
+  assert.deepEqual(stores(compact, compact.sequences.movement), want)
+  assert.equal(stores(compact, compact.sequences.dimmer).length, DIMMER_POOL.length * 4)
+  assert.deepEqual(stores(compact, compact.sequences.colour), stores(full, full.sequences.colour), 'colour unchanged')
+  assert.deepEqual(compact.presets, full.presets, 'every preset still built')
+  assert.ok(MATRICKS_POOL.length === 9)
+})
+
+test('library size: the engine picks only variants the show was built with', async () => {
+  const { createLightingEngine } = await import('../src/engine/lightingEngine.js')
+  const { COMPACT_MATRICKS } = await import('../src/engine/looks.js')
+  const plan = buildShowPlan({ ...sessions[0], show: { ...show, library: 'compact' } })
+  let seed = 7
+  const sent = []
+  let t = 1_000_000
+  const engine = createLightingEngine({ send: (c) => sent.push(c), now: () => t, setTimer: () => 0, clearTimer: () => {}, random: () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32) })
+  engine.configure({ plan, fallbackGenre: 'edm' })
+  engine.start()
+  const seen = new Set([engine.getState().matricks])
+  for (let i = 0; i < 40; i++) { engine.nextLook(); engine.triggerDrop(); t += 20000; seen.add(engine.getState().matricks) }
+  for (const id of seen) assert.ok(COMPACT_MATRICKS.includes(id), id)
+  const cues = sent.map((c) => c.match(/^Goto Sequence (\d+) Cue (\d+)/)).filter((m) => m && [plan.sequences.movement, plan.sequences.dimmer].includes(Number(m[1]))).map((m) => Number(m[2]) % 100)
+  const allowed = COMPACT_MATRICKS.map((id) => plan.matricks[id] - plan.seqStart + 1)
+  for (const v of cues) assert.ok(allowed.includes(v), `variant ${v}`)
+})

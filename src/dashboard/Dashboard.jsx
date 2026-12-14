@@ -77,7 +77,8 @@ export default function Dashboard() {
   const [dropDetection, setDropDetection] = useState(true)
   const [, forceRender] = useState(0)
 
-  const plan = useMemo(() => buildShowPlan(session), [session])
+  // The library size the show was built with, so the engine never picks a cue that was not stored.
+  const plan = useMemo(() => buildShowPlan(session.builtLibrary ? { ...session, show: { ...session.show, library: session.builtLibrary } } : session), [session])
 
   // ── Engine lifecycle ──────────────────────────────────────────────────────
 
