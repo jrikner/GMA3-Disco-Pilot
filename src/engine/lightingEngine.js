@@ -138,6 +138,7 @@ export function createLightingEngine({
     buildPeak: 0, // buildProgress only rises within a build
     layerSection: undefined, // the section the layers were last shaped for
     layerSent: {}, // layer key → what was last sent for it
+    masters: {}, // effect layer → the master level last sent (0 after a fade out, which also switches it off)
     layers: null, // the last section state
     rates: { beat: 1, move: 1 },
     songAt: -Infinity,
@@ -236,6 +237,13 @@ export function createLightingEngine({
       state.layerSent = {}
       for (const key of ['hit', 'strobe', 'beam', 'dimmer', 'movement', 'position', 'colour', 'base']) {
         setSequence(key, false, { force: true })
+      }
+      // A master still fading up could start its sequence again after the Off (raising a master starts
+      // a sequence that is off): set the effect masters to 0 at once. ponytail: not tried on a console.
+      for (const key of ['movement', 'dimmer']) {
+        const number = sequenceNumber(key)
+        state.masters[key] = 0
+        emit(`level:${key}`, number == null ? '' : sequenceLevel(number, 0), { level: 0, fade: 0 })
       }
       return
     }
@@ -361,12 +369,28 @@ export function createLightingEngine({
     state.layers = s
 
     const layer = (key, on, action, command, values = {}) => {
-      const sig = on ? `${action} ${values.level ?? ''}` : 'off' // a different fade alone is not a change
+      const sig = on ? action : 'off' // a different fade alone is not a change
       if (!force && state.layerSent[key] === sig) return
       state.layerSent[key] = sig
       state.active[key] = on
       if (on) emit(action, command, values)
       else emit(`off:${key}`, seq[key] == null ? '' : sequenceOff(seq[key]))
+    }
+    // An effect layer's master (FaderMaster, read back on onPC 2.5.1.1): always after the layer's Goto,
+    // since raising the master of a sequence that is off starts it at cue 1.
+    const master = (key, level, fadeSeconds) => {
+      if (!force && state.masters[key] === level) return
+      state.masters[key] = level
+      emit(`level:${key}`, seq[key] == null ? '' : sequenceLevel(seq[key], level, fadeSeconds), { level, fade: fadeSeconds })
+    }
+    // Into a breakdown an effect layer fades out by its master (at 0 the sequence switches itself off;
+    // `Off Sequence n Fade t` does not fade). Elsewhere it goes off at once.
+    const off = (key) => {
+      if (!(entering && section === 'breakdown' && state.active[key])) { layer(key, false); return }
+      state.layerSent[key] = 'off'
+      state.active[key] = false
+      state.masters[key] = 0
+      emit(`off:${key}`, seq[key] == null ? '' : sequenceLevel(seq[key], 0, seconds(FADE_BEATS.breakdown)))
     }
     const goto = (key, cue, fadeSeconds) => (seq[key] == null || cue == null ? '' : gotoCue(seq[key], cue, fadeSeconds))
     const allowed = (key) => !state.disabled.has(key)
@@ -381,8 +405,8 @@ export function createLightingEngine({
     const strobe = s.strobe && allowed('strobe')
     // Off first, so nothing new is overridden by what is about to go.
     if (!strobe) setSequence('strobe', false, { force })
-    if (!movement) layer('movement', false)
-    if (!dimmer) layer('dimmer', false)
+    if (!movement) off('movement')
+    if (!dimmer) off('dimmer')
     if (!beam) layer('beam', false)
 
     setSequence('base', true, { force })
@@ -392,11 +416,12 @@ export function createLightingEngine({
     if (movement) {
       state.shownMatricks.movement = state.matricks
       layer('movement', true, `movement:${s.movement.form}:${state.matricks}`, goto('movement', effectCue(MOVEMENT_POOL, s.movement.form, state.matricks), effectFade))
+      master('movement', 100, effectFade)
     }
     if (dimmer) {
-      layer('level', true, 'level:dimmer', seq.dimmer == null ? '' : sequenceLevel(seq.dimmer, s.dimmer.intensity), { level: s.dimmer.intensity })
       state.shownMatricks.dimmer = state.matricks
       layer('dimmer', true, `dimmer:${s.dimmer.effect}:${state.matricks}`, goto('dimmer', effectCue(DIMMER_POOL, s.dimmer.effect, state.matricks), effectFade))
+      master('dimmer', s.dimmer.intensity, effectFade)
     }
     if (beam) layer('beam', true, `beam:${s.beam}`, goto('beam', poolCue(BEAM_POOL, s.beam), effectFade))
     if (strobe) setSequence('strobe', true, { force })
@@ -703,7 +728,8 @@ function listLayerActions(plan) {
       }
     }
   }
-  rows.push({ id: 'level:dimmer', label: 'Dimmer effect level ({level})', command: seq.dimmer == null ? '' : `FaderMaster Sequence ${seq.dimmer} At {level}`, group: 'Dimmer effects' })
+  rows.push({ id: 'level:dimmer', label: 'Dimmer effect level ({level}, over {fade} s)', command: seq.dimmer == null ? '' : `FaderMaster Sequence ${seq.dimmer} At {level} Fade {fade}`, group: 'Dimmer effects' })
+  rows.push({ id: 'level:movement', label: 'Movement level ({level}, over {fade} s)', command: seq.movement == null ? '' : `FaderMaster Sequence ${seq.movement} At {level} Fade {fade}`, group: 'Movement' })
   BEAM_POOL.forEach((entry, i) => rows.push({ id: `beam:${entry.id}`, label: `Beam: ${entry.label}`, command: goto('beam', i + 1), group: 'Beam' }))
   const labels = { base: 'Base intensity', strobe: 'Strobe', hit: 'Drop flash' }
   for (const [key, label] of Object.entries(labels)) {

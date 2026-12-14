@@ -204,7 +204,8 @@ test('blackout turns everything off and nothing leaks until restore', () => {
   engine.resync()
   const again = take()
   for (const n of [901, 902, 903, 906, 907]) assert.ok(again.includes(`Off Sequence ${n}`), `resync: Off ${n}`)
-  assert.deepEqual(again.filter((c) => !c.startsWith('Off')), [])
+  // and the effect masters at 0, so a master still fading up cannot start one again
+  assert.deepEqual(again.filter((c) => !c.startsWith('Off') && !/^FaderMaster Sequence \d+ At 0$/.test(c)), [])
   engine.setBlackout(false)
   const on = take()
   assert.ok(on.some((c) => c.startsWith('Goto Sequence 901 Cue 2'))) // edm was remembered
@@ -734,7 +735,8 @@ test('layered: a console that returns during blackout is told only to stay dark'
   engine.resync()
   const again = take()
   for (let n = 901; n <= 908; n++) assert.ok(again.includes(`Off Sequence ${n}`), `resync: Off ${n}`)
-  assert.deepEqual(again.filter((c) => !c.startsWith('Off')), [])
+  // and the effect masters at 0, so a master still fading up cannot start one again
+  assert.deepEqual(again.filter((c) => !c.startsWith('Off') && !/^FaderMaster Sequence \d+ At 0$/.test(c)), [])
 })
 
 test('layered: a rate change during a half-time flip keeps the full tempo', () => {
@@ -979,4 +981,71 @@ test('tempo: a detector flipping between a tempo and its half sends no command p
   }
   assert.ok(sent.length > start)
   assert.ok(firstAt >= 8000 && firstAt <= 10500, `half time sent after ${firstAt} ms`)
+})
+
+/** A pop song through the layered engine at 120 BPM: what went out, by bar. */
+function popSong(script, { until, at = {} } = {}) {
+  const BAR = 4 * 60000 / 120
+  const r = layeredRig(3, { createSections: scriptedSections(script.map(([bars, section]) => ({ until: bars * BAR, section }))) })
+  r.engine.start()
+  r.engine.lockGenre('pop')
+  r.engine.setManualBpm(120)
+  r.take()
+  const sent = []
+  for (let ms = 0; ms < until * BAR; ms += 100) {
+    r.advance(100)
+    r.engine.onFrame(frame({ bpm: 120 }))
+    at[ms]?.(r.engine)
+    sent.push(...r.take().map((c) => ({ c, bar: ms / BAR })))
+  }
+  const window = (bar) => sent.filter((s) => s.bar >= bar && s.bar < bar + 0.25).map((s) => s.c)
+  return { r, sent, window, BAR }
+}
+const SONG = [[8, 'verse'], [12, 'build'], [20, 'drop'], [28, 'verse'], [36, 'breakdown'], [Infinity, 'verse']]
+
+test('layered fades: into a breakdown the movement and dimmer effects fade out by their masters', () => {
+  const { window } = popSong(SONG, { until: 30 })
+  const cmds = window(28)
+  assert.ok(cmds.includes('FaderMaster Sequence 904 At 0 Fade 2'), cmds.join(' · '))
+  assert.ok(cmds.includes('FaderMaster Sequence 905 At 0 Fade 2'), cmds.join(' · '))
+  assert.ok(!cmds.some((c) => /^Off Sequence 90[45]$/.test(c)), 'no hard Off')
+})
+
+test('layered fades: out of a breakdown each layer gets its Goto first, then its master rises', () => {
+  const { window } = popSong(SONG, { until: 38 })
+  const cmds = window(36)
+  for (const [seq, level] of [[904, 100], [905, 50]]) {
+    const goto = cmds.findIndex((c) => c.startsWith(`Goto Sequence ${seq} `))
+    const raise = cmds.indexOf(`FaderMaster Sequence ${seq} At ${level} Fade 0.8`)
+    assert.ok(goto >= 0 && raise > goto, `${seq}: ${cmds.join(' · ')}`)
+  }
+})
+
+test('layered fades: onto a confirmed drop the layers snap', () => {
+  const { window } = popSong(SONG, { until: 14 })
+  const cmds = window(12).filter((c) => /^(Goto|FaderMaster) Sequence 90[45] /.test(c))
+  assert.ok(cmds.length, 'something changed on the drop')
+  assert.ok(cmds.every((c) => c.endsWith(' Fade 0')), cmds.join(' · '))
+})
+
+test('layered fades: blackout during a fade is immediate, and restore brings the levels back', () => {
+  const BAR = 2000
+  const { r, sent } = popSong(SONG, { until: 29, at: { [28 * BAR + 500]: (e) => e.setBlackout(true) } })
+  const dark = sent.filter((s) => s.bar >= 28.25 && s.bar < 28.3).map((s) => s.c)
+  assert.ok(dark.includes('Off Sequence 904') && dark.includes('Off Sequence 905'), dark.join(' · '))
+  assert.ok(dark.includes('FaderMaster Sequence 904 At 0') && dark.includes('FaderMaster Sequence 905 At 0'), 'a rising master stops too')
+  assert.ok(!dark.some((c) => / Fade /.test(c)), `nothing fades in a blackout: ${dark.join(' · ')}`)
+  r.engine.setBlackout(false)
+  assert.ok(!r.take().some((c) => /^FaderMaster Sequence 90[45] At [1-9]/.test(c)), 'a breakdown stays without effects after restore')
+})
+
+test('layered fades: resync sends the master levels after the cues', () => {
+  const { r } = popSong(SONG, { until: 26 })
+  r.engine.resync()
+  const cmds = r.take()
+  for (const [seq, level] of [[904, 100], [905, 50]]) {
+    const goto = cmds.findIndex((c) => c.startsWith(`Goto Sequence ${seq} `))
+    const raise = cmds.findIndex((c) => c.startsWith(`FaderMaster Sequence ${seq} At ${level}`))
+    assert.ok(goto >= 0 && raise > goto, `${seq}: ${cmds.join(' · ')}`)
+  }
 })
