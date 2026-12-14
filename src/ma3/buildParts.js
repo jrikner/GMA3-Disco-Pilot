@@ -163,9 +163,15 @@ export function splitParts(commands, { max = BUILD_PART_MAX, skip = () => false 
   return { parts, warnings }
 }
 
-/** The parts still to send after a fresh read: what is already complete is skipped. */
-export function resumeParts(commands, dump, options = {}) {
-  return splitParts(commands, { ...options, skip: (s) => segmentComplete(s, dump) })
+/**
+ * The parts still to send. Skipped is only what an earlier attempt at these same commands saw pass its
+ * read-back (`passed`: segment keys) and the fresh read still shows complete. The read counts cues and
+ * recipe lines but cannot tell one preset reference from another, so a console that merely looks
+ * complete (an older build with the same labels and counts) is never skipped.
+ */
+export function resumeParts(commands, dump, { passed = [], ...options } = {}) {
+  const known = new Set(passed)
+  return splitParts(commands, { ...options, skip: (s) => known.has(s.key) && segmentComplete(s, dump) })
 }
 
 /**
@@ -211,19 +217,23 @@ export function verifyPart(part, before, after) {
 /**
  * Send a build in parts. `readConsole(commands)` resolves `{ success, dump, error }` for the
  * whole block; `run`, `inPreview`, `sendOff` go to runBuild; `pause(ms)` waits.
- * Returns `{ success, sent, error, preview?, parts, done }`: `preview` when the console
- * is in Preview before anything was sent (the operator leaves it, then sends again).
+ * `passed`: the segment keys an earlier attempt at these same commands saw pass (resume); [] sends all.
+ * Returns `{ success, sent, error, preview?, parts, done, passed }`: `preview` when the console
+ * is in Preview before anything was sent (the operator leaves it, then sends again); `passed` for the next attempt.
  */
-export async function sendInParts(commands, { readConsole, pause = async () => {}, max = BUILD_PART_MAX, pauseMs = BUILD_PART_PAUSE_MS, onPart = () => {}, resume = false, ...io }) {
-  const fail = (error, extra = {}) => ({ success: false, error, ...extra })
+export async function sendInParts(commands, { readConsole, pause = async () => {}, max = BUILD_PART_MAX, pauseMs = BUILD_PART_PAUSE_MS, onPart = () => {}, passed = [], ...io }) {
+  let done = new Set(passed)
+  const fail = (error, extra = {}) => ({ success: false, error, passed: [...done], ...extra })
   let read = await readConsole(commands)
   if (!read?.success) return fail(`The console could not be read just before sending, so nothing was sent.${read?.error ? ` ${read.error}` : ''}`, { sent: 0 })
   if (read.dump.preview) {
     return fail('The console is in Preview, perhaps left there by a build that was cut short. Leave Preview first; nothing was sent.', { sent: 0, preview: true })
   }
-  // Only a build of these same commands that was cut short skips what is complete; any other Send rebuilds
-  // everything (a sequence with the right label and cue count may still hold an older palette).
-  const { parts } = resume ? resumeParts(commands, read.dump, { max }) : splitParts(commands, { max })
+  // Only what an attempt at these same commands saw pass is skipped; any other Send rebuilds everything
+  // (a sequence with the right label and cue count may still hold an older palette).
+  const { parts } = resumeParts(commands, read.dump, { max, passed })
+  const sending = new Set(parts.flatMap((p) => p.segments.map((s) => s.key)))
+  done = new Set([...done].filter((key) => !sending.has(key)))
   let sent = 0
   for (const [i, part] of parts.entries()) {
     const name = parts.length > 1 ? `Part ${i + 1} of ${parts.length}` : 'The build'
@@ -250,13 +260,14 @@ export async function sendInParts(commands, { readConsole, pause = async () => {
     await pause(pauseMs)
     const after = await readConsole(commands)
     if (!after?.success) {
-      return fail(`${name} was sent, but the console did not answer afterwards (it may have quit). When it is back, Check Console and Send again: complete parts are skipped.${after?.error ? ` ${after.error}` : ''}`, { sent, parts: parts.length, done: i })
+      return fail(`${name} was sent, but the console did not answer afterwards (it may have quit). When it is back, Check Console and Send again: parts that passed their read-back are skipped, this one is sent again.${after?.error ? ` ${after.error}` : ''}`, { sent, parts: parts.length, done: i })
     }
     const problems = after.dump.preview ? ['The console is still in Preview.'] : verifyPart(part, read.dump, after.dump)
     if (problems.length) {
-      return fail(`${name} is not complete on the console: ${problems.join(' ')} Send again rebuilds what is missing.`, { sent, parts: parts.length, done: i })
+      return fail(`${name} is not complete on the console: ${problems.join(' ')} Send again sends this part again.`, { sent, parts: parts.length, done: i })
     }
+    for (const segment of part.segments) done.add(segment.key)
     read = after
   }
-  return { success: true, sent, error: null, parts: parts.length, done: parts.length }
+  return { success: true, sent, error: null, parts: parts.length, done: parts.length, passed: [...done] }
 }
