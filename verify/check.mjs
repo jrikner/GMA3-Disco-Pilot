@@ -12,7 +12,7 @@ const MAX_DEPTH = num(process.env.MAX_DEPTH, Infinity);
 
 // ---- The implementation under test: the app's own functions. ----
 import {
-  CUE_SLOTS, LAYER_SLOTS, SPEED_MASTER_LABELS, buildShowPlan, matricksLabel, parseScriptText, removalCommands, scriptToText,
+  CUE_SLOTS, LAYER_SLOTS, PRESET_POOLS, SPEED_MASTER_LABELS, buildShowPlan, matricksLabel, parseScriptText, removalCommands, scriptToText,
 } from '../src/ma3/showPlan.js';
 import { buildGate, checkTargets, connectionKey, freshProblems, keepCheck, scriptTargets, targetsKey } from '../src/ma3/clobber.js';
 import { consoleKey, dashboardDecision, numbersKey, ownProblems, planTargets } from '../src/ma3/sendGate.js';
@@ -22,6 +22,7 @@ const HOST = '10.0.0.5';
 const PORT = 8000;
 const MOVE = 2; // the movement speed master, left at its default
 const OPERATOR_SEQ = 905; // a number inside the app's block that the operator may store into
+const OPERATOR_PRESET = '1.905'; // a dimmer preset slot inside the app's block that the operator may store into
 // ponytail: one dimmer-only group keeps the script at ~1600 lines (sequences, dimmer phasers and all 9 MAtricks) so
 // the search stays under a minute; colour, position and beam pools add Store lines of the same shapes.
 const GROUPS = [{ maGroupName: 'Pars', attributes: { dim: true } }];
@@ -66,6 +67,10 @@ function dumpOf(c, [lo, hi]) {
     v: 1, preview: c.preview, seqRange: [lo, hi],
     seqUsed: inBlock(c.seq), seq: inBlock(c.seq).map((no) => ({ no, name: c.seq[no] })),
     mat: inBlock(c.mat).map((no) => ({ no, name: c.mat[no] })), matSize: 1000,
+    // the preset pools Build stores in, each read over the same block; the group the recipes select
+    presets: Object.entries(c.pre).map(([ref, name]) => ({ pool: Number(ref.split('.')[0]), no: Number(ref.split('.')[1]), name, d: 1 }))
+      .filter((p) => p.no >= lo && p.no <= hi), presetPools: Object.values(PRESET_POOLS),
+    groups: GROUPS.map((g, i) => ({ no: i + 1, name: g.maGroupName })),
     speed: Array.from({ length: 16 }, (_, i) => {
       const name = c.speed[i + 1];
       return { no: i + 1, name: name ?? `Speed${i + 1}`, refs: name && !name.startsWith('DP ') ? 2 : 0, fader: c.moved.includes(i + 1) ? 13 : 50 };
@@ -75,14 +80,18 @@ function dumpOf(c, [lo, hi]) {
 
 /** The console carrying out a command list (stand-in for grandMA3; the names Build and removal leave). */
 function execute(c, commands) {
-  const next = { ...c, seq: { ...c.seq }, mat: { ...c.mat }, speed: { ...c.speed } };
+  const next = { ...c, seq: { ...c.seq }, mat: { ...c.mat }, speed: { ...c.speed }, pre: { ...c.pre } };
   for (const line of commands) {
     let m;
     if ((m = line.match(/^Store Sequence (\d+) /))) next.seq[m[1]] ??= `Sequence ${m[1]}`;
     if ((m = line.match(/^Label Sequence (\d+) "([^"]*)"$/))) next.seq[m[1]] = m[2];
     if ((m = line.match(/^Store MAtricks (\d+) /))) next.mat[m[1]] ??= `MAtricks ${m[1]}`;
     if ((m = line.match(/^Label MAtricks (\d+) "([^"]*)"$/))) next.mat[m[1]] = m[2];
-    if ((m = line.match(/^Label Master 3\.(\d+) "([^"]*)"$/))) next.speed[m[1]] = m[2];
+    // a master given back its default name is a default master again (removal also sets it back to 60 BPM)
+    if ((m = line.match(/^Label Master 3\.(\d+) "([^"]*)"$/))) { if (m[2] === `Speed${m[1]}`) delete next.speed[m[1]]; else next.speed[m[1]] = m[2]; }
+    if ((m = line.match(/^Store Preset (\d+\.\d+) /))) next.pre[m[1]] ??= `Preset ${m[1]}`;
+    if ((m = line.match(/^Label Preset (\d+\.\d+) "([^"]*)"$/))) next.pre[m[1]] = m[2];
+    if ((m = line.match(/^Delete Preset (\d+\.\d+) /))) delete next.pre[m[1]];
     if ((m = line.match(/^Delete Sequence (\d+) /))) delete next.seq[m[1]];
     if ((m = line.match(/^Delete MAtricks (\d+) /))) delete next.mat[m[1]];
   }
@@ -116,7 +125,7 @@ function build(s) {
 function removalOf(s) {
   const { plan } = planOf(s);
   // BuildShow: the removal is offered from the last check's dump, on the same connection only.
-  return s.check && realCheck(s).host === link(s) ? once(`removal|${s.start}|${JSON.stringify(s.check.at)}`, () => removalCommands(plan, dumpOf(s.check.at, [901, 1200]))) : [];
+  return s.check && realCheck(s).host === link(s) ? once(`removal|${s.start}|${s.beat}|${JSON.stringify(s.check.at)}`, () => removalCommands(plan, dumpOf(s.check.at, [901, 1200]))) : [];
 }
 
 function remove(s) {
@@ -160,30 +169,41 @@ function specTargets(s) {
   if (s.edit === 'delete' && !list.some(([, no]) => no === OPERATOR_SEQ)) list.push(['seq', OPERATOR_SEQ, null]);
   MATRICKS_POOL.forEach((variant) => { if (plan.matricks[variant.id] != null) list.push(['mat', plan.matricks[variant.id], matricksLabel(variant)]) });
   list.push(['speed', s.beat, SPEED_MASTER_LABELS.beat], ['speed', MOVE, SPEED_MASTER_LABELS.move]);
+  for (const { ref, label } of plan.presets || []) list.push(['pre', ref, label]);
   return list.sort((a, b) => `${a[0]}${a[1]}`.localeCompare(`${b[0]}${b[1]}`));
 }
-const specNumbers = (targets) => targets.filter(([kind]) => kind !== 'mat').map(([kind, no]) => `${kind}${no}`).sort().join(',');
+const specNumbers = (targets) => targets.filter(([kind]) => kind !== 'mat' && kind !== 'pre').map(([kind, no]) => `${kind}${no}`).sort().join(',');
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+/** Every label the layered build gives a preset (the plan's presets): a rebuild may store over any of them. */
+const PRESET_LABELS = new Set([901, 905].flatMap((start) => (buildShowPlan({ fixtureGroups: GROUPS, show: { seqStart: start } }).presets || []).map((p) => p.label)));
+const ownPreset = (name) => PRESET_LABELS.has(name);
 /** Free on this console: nothing there, or the app's own object under the DP label this target gives. */
 function freeOn(c, [kind, no, label]) {
   const own = (name) => DP.test(label ?? '') && name === label;
+  if (kind === 'pre') return c.pre[no] === undefined || own(c.pre[no]) || (DP.test(label ?? '') && ownPreset(label) && ownPreset(c.pre[no]));
   if (kind === 'seq') return c.seq[no] === undefined || own(c.seq[no]);
   if (kind === 'mat') return no <= 1000 && (c.mat[no] === undefined || own(c.mat[no]));
   return (c.speed[no] === undefined && !c.moved.includes(no)) || own(c.speed[no]);
 }
 const provedFree = (c, targets) => !c.preview && targets.every((t) => freeOn(c, t));
-/** The app's own objects at this start, by the slot labels (what a removal may delete). */
-function ownObjects(c, start) {
+/** The app's own objects at this start, by the labels it gives (what a removal may delete or give back). */
+function ownObjects(c, start, beat) {
   const seqs = [...LAYER_SLOTS, ...CUE_SLOTS].filter((slot) => c.seq[start + slot.offset] === slot.label).map((slot) => `seq${start + slot.offset}`);
-  const mats = MATRICKS_POOL.filter((v, i) => c.mat[start + i] === matricksLabel(v)).map((v, i) => `mat${start + MATRICKS_POOL.indexOf(v)}`);
-  return [...new Set([...seqs, ...mats])].sort();
+  // any variant's label in any MAtricks slot of the block (a pool reordered or a start moved since the build)
+  const labels = MATRICKS_POOL.map(matricksLabel);
+  const mats = MATRICKS_POOL.map((v, i) => start + i).filter((no) => labels.includes(c.mat[no])).map((no) => `mat${no}`);
+  const pres = Object.entries(c.pre).filter(([ref, name]) => Object.values(PRESET_POOLS).includes(Number(ref.split('.')[0]))
+    && Number(ref.split('.')[1]) >= start && ownPreset(name)).map(([ref]) => `pre${ref}`);
+  const speed = [beat, MOVE].filter((no) => Object.values(SPEED_MASTER_LABELS).includes(c.speed[no])).map((no) => `speed${no}`);
+  return [...new Set([...seqs, ...mats, ...pres, ...speed])].sort();
 }
-/** Write targets of a command list: [kind, no] for every Store, Label, Set, Assign or Delete. */
+/** Write targets of a command list: [kind, no] for every Store, Label, Set, Assign or Delete (a preset by its ref). */
 function writes(commands) {
   const out = [];
   for (const line of commands) {
-    const m = line.match(/^(?:Store|Label|Set|Assign|Delete) (Sequence|MAtricks|Master 3\.)\s?(\d+)/);
-    if (m) out.push([m[1] === 'Sequence' ? 'seq' : m[1] === 'MAtricks' ? 'mat' : 'speed', Number(m[2])]);
+    const m = line.match(/^(?:Store|Label|Set|Assign|Delete) (?:(Sequence|MAtricks|Master 3\.)\s?(\d+)|Preset (\d+\.\d+))/);
+    if (m?.[3]) out.push(['pre', m[3]]);
+    else if (m) out.push([m[1] === 'Sequence' ? 'seq' : m[1] === 'MAtricks' ? 'mat' : 'speed', Number(m[2])]);
   }
   return out;
 }
@@ -196,7 +216,8 @@ const gateShut = (s) => !gateOf(s).ok || 'Build is still allowed';
 const model = {
   name: 'Build and dashboard against one operator console',
   assumptions: [
-    'one dimmer-only fixture group; the sequences start at 901 or 905, the beat speed master is 1 or 3, movement on 2',
+    'one dimmer-only fixture group (layered: its 12 dimmer presets in pool 1 from the start); the sequences start at 901 or 905, the beat speed master is 1 or 3, movement on 2',
+    'presets only in pool 1, as the dimmer-only rig stores; the operator stores at most one preset (1.905); the reader returns d 1 for every preset',
     'the operator owns speed master 1 from the start and may store into sequence 905; Preview and moved speed masters are checked by tests/clobber.test.mjs, not here',
     'the show reader reports the console truthfully (dumpOf); the console carries out commands as execute() says',
     'runBuild\'s Preview handshake and the OSC queue are async and are tested in tests/clobber.test.mjs, not here',
@@ -207,7 +228,7 @@ const model = {
   refuses: 'throw',
   init: () => ({
     start: 901, beat: 1, edit: null, conn: 1,
-    console: { seq: {}, mat: {}, speed: { 1: 'Operator BPM' }, moved: [], preview: false },
+    console: { seq: {}, mat: {}, pre: {}, speed: { 1: 'Operator BPM' }, moved: [], preview: false },
     check: null, passed: null, verified: null, override: false,
   }),
   terminal: () => true,
@@ -250,20 +271,23 @@ const model = {
     },
     {
       name: 'operatorStores',
-      params: () => [OPERATOR_SEQ],
-      leavesOut: 'a store is a console change, not a number the app reads: 905 is the one number where it lands on what Build writes at 901, and nothing at 905',
-      pre: (s, t) => (t === 'preview' ? true : t === 'speed3' ? !s.console.moved.includes(3) : s.console.seq[t] !== `Operator ${t}`),
+      params: () => [OPERATOR_SEQ, OPERATOR_PRESET],
+      leavesOut: 'a store is a console change, not a number the app reads: sequence 905 and preset 1.905 are where it lands on what Build writes at 901, and on nothing or a later slot at 905',
+      pre: (s, t) => (t === 'preview' ? true : t === 'speed3' ? !s.console.moved.includes(3)
+        : t === OPERATOR_PRESET ? s.console.pre[t] !== `Operator ${t}` : s.console.seq[t] !== `Operator ${t}`),
       apply: (s, t) => {
-        const c = { ...s.console, seq: { ...s.console.seq } };
+        const c = { ...s.console, seq: { ...s.console.seq }, pre: { ...s.console.pre } };
         if (t === 'preview') c.preview = !c.preview;
         else if (t === 'speed3') { if (c.moved.includes(3)) throw new Error('moved'); c.moved = [...c.moved, 3]; }
+        else if (t === OPERATOR_PRESET) { if (c.pre[t] === `Operator ${t}`) throw new Error('stored'); c.pre[t] = `Operator ${t}`; }
         else { if (c.seq[t] === `Operator ${t}`) throw new Error('stored'); c.seq[t] = `Operator ${t}`; }
         return { ...s, console: c };
       },
       post: [
         (b, a, t) => same(a.console, t === 'preview' ? { ...b.console, preview: !b.console.preview }
           : t === 'speed3' ? { ...b.console, moved: [...b.console.moved, 3] }
-            : { ...b.console, seq: { ...b.console.seq, [t]: `Operator ${t}` } }) || 'the console is not the one the operator left',
+            : t === OPERATOR_PRESET ? { ...b.console, pre: { ...b.console.pre, [t]: `Operator ${t}` } }
+              : { ...b.console, seq: { ...b.console.seq, [t]: `Operator ${t}` } }) || 'the console is not the one the operator left',
         (b, a) => (same(a.check, b.check) && same(a.passed, b.passed)) || 'a console change touched the app\'s records',
       ],
     },
@@ -288,7 +312,8 @@ const model = {
           const targets = specTargets(b);
           const bad = writes(planOf(b).commands).find(([kind, no]) => {
             const t = targets.find(([k, n]) => k === kind && n === no);
-            return !t || (kind !== 'speed' && (no < lo || no > hi)) || !freeOn(b.console, t);
+            const index = kind === 'pre' ? Number(no.split('.')[1]) : no;
+            return !t || (kind !== 'speed' && (index < lo || index > hi)) || !freeOn(b.console, t);
           });
           return !bad || `Build writes ${bad.join(' ')} which the check did not prove free`;
         },
@@ -298,18 +323,18 @@ const model = {
     },
     {
       name: 'remove',
-      pre: (s) => s.check !== null && s.check.conn === s.conn && ownObjects(s.check.at, s.start).length > 0
-        && same(ownObjects(s.check.at, s.start), ownObjects(s.console, s.start)),
+      pre: (s) => s.check !== null && s.check.conn === s.conn && ownObjects(s.check.at, s.start, s.beat).length > 0
+        && same(ownObjects(s.check.at, s.start, s.beat), ownObjects(s.console, s.start, s.beat)),
       apply: remove,
       post: [
         (b) => noClearAll(removalOf(b)),
         (b) => {
-          const own = ownObjects(b.console, b.start);
+          const own = ownObjects(b.console, b.start, b.beat);
           const bad = writes(removalOf(b)).find(([kind, no]) => !own.includes(`${kind}${no}`));
           return !bad || `the removal deletes ${bad.join(' ')}, which is not Disco Pilot's on the console now`;
         },
         (b, a) => same(a.console, execute(b.console, removalOf(b))) || 'the console is not what the removal leaves',
-        (b, a) => ownObjects(a.console, b.start).length === 0 || 'a removal left some of Disco Pilot\'s objects behind',
+        (b, a) => ownObjects(a.console, b.start, b.beat).length === 0 || 'a removal left some of Disco Pilot\'s objects behind',
         (b, a) => (a.check === null && a.passed === null && a.verified === null) || 'the check is not back to not run after a removal',
       ],
     },
@@ -354,7 +379,8 @@ const model = {
     },
     {
       name: 'operator-objects-survive',
-      holds: (s) => Object.entries(s.console.seq).every(([no, name]) => !name.startsWith('Operator') || name === `Operator ${no}`)
+      holds: (s) => Object.entries({ ...s.console.seq, ...s.console.pre }).every(([no, name]) => !name.startsWith('Operator') || name === `Operator ${no}`)
+        && (s.console.pre[OPERATOR_PRESET] === undefined || s.console.pre[OPERATOR_PRESET] === `Operator ${OPERATOR_PRESET}` || s.console.pre[OPERATOR_PRESET].startsWith('DP '))
         && s.console.speed[1] === 'Operator BPM' || 'an operator object was overwritten or renamed',
     },
   ],
