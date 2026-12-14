@@ -8,7 +8,7 @@
  * refuses to build if anything of the operator's is in the way.
  */
 
-import { scriptProblems, scriptTargets } from './clobber.js'
+import { PRESET_LABELS, isOwnPresetName, scriptProblems, scriptTargets } from './clobber.js'
 
 function luaString(text) {
   // Single-quoted Lua string: MA3 commands contain double quotes, never newlines.
@@ -34,6 +34,15 @@ export function generateLuaPlugin(commands = []) {
     "  return label ~= nil and string.sub(label, 1, 3) == 'DP ' and (name == label or (string.sub(name, 1, #label + 1) == label .. '#' and string.match(string.sub(name, #label + 2), '^%d+$') ~= nil))",
     'end',
     '',
+    '-- Any label the app gives a preset (clobber.js isOwnPresetName), so a changed palette rebuilds over its own.',
+    `local PRESET_LABELS = { ${PRESET_LABELS.map(luaString).join(', ')} }`,
+    'local function ownPreset(name)',
+    "  if type(name) ~= 'string' then return false end",
+    '  for _, label in ipairs(PRESET_LABELS) do if own(name, label) then return true end end',
+    "  local rgb = string.match(name, '^DP RGB %d+/%d+/%d+ mix')",
+    '  return rgb ~= nil and own(name, rgb)',
+    'end',
+    '',
     "local function inPreview() return Programmer():Parent().Name == 'Preview' end",
     '',
     'local function clashes()',
@@ -54,7 +63,7 @@ export function generateLuaPlugin(commands = []) {
     ] : []),
     ...targets.presets.map((t) => {
       const [pool, no] = t.no.split('.')
-      return `  do local pools = DataPool().PresetPools local pool = pools and pools[${pool}] local p = pool and pool[${no}] if not pool then found[#found + 1] = 'preset pool ${pool} could not be read' elseif p and not own(p.Name, ${t.label == null ? 'nil' : luaString(t.label)}) then found[#found + 1] = 'Preset ${t.no} holds ' .. tostring(p.Name) end end`
+      return `  do local pools = DataPool().PresetPools local pool = pools and pools[${pool}] local p = pool and pool[${no}] if not pool then found[#found + 1] = 'preset pool ${pool} could not be read' elseif p and not (own(p.Name, ${t.label == null ? 'nil' : luaString(t.label)})${t.label != null && isOwnPresetName(t.label) ? ' or ownPreset(p.Name)' : ''}) then found[#found + 1] = 'Preset ${t.no} holds ' .. tostring(p.Name) end end`
     }),
     `  for _, t in ipairs(${luaTargets(targets.speedMasters)}) do`,
     '    local m = ShowData().Masters.Speed[t[1]]',

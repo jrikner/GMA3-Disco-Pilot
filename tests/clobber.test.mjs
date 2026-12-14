@@ -12,7 +12,7 @@ import { execFileSync } from 'node:child_process'
 import { buildShowPlan, CUE_SLOTS, parseScriptText, REMOVAL_INTERVAL_MS, removalCommands, scriptToText, SEQUENCE_SLOTS } from '../src/ma3/showPlan.js'
 import { readerSource } from '../src/ma3/reader.js'
 import {
-  PREVIEW_RECHECK_EVERY, buildGate, checkTargets, connectionKey, isOwnName, keepCheck, readRange, runBuild, scriptProblems, scriptTargets, sendChecked, targetsKey,
+  PREVIEW_RECHECK_EVERY, buildGate, checkTargets, connectionKey, isOwnName, isOwnPresetName, keepCheck, readRange, runBuild, scriptProblems, scriptTargets, sendChecked, targetsKey,
 } from '../src/ma3/clobber.js'
 import { generateLuaPlugin } from '../src/ma3/luaExport.js'
 import { MATRICKS_POOL } from '../src/engine/looks.js'
@@ -506,6 +506,19 @@ test('the Lua plugin runs the same check and refuses on a clash', { skip: !hasLu
   assert.match(presetClash, /SENT 0/)
   assert.match(run([], defaults, { presets: "{ [1] = { [903] = { Name = 'DP Full' } }, [2] = {}, [4] = {}, [21] = {} }" }), /SENT [1-9]\d*/)
   assert.match(run([], defaults, { presets: 'nil' }), /SENT 0/)
+  // A changed palette: the app's own RGB preset with an old label is rebuilt over; anything else is refused, as in checkTargets.
+  const rgb = scriptTargets(commandsOf(free)).presets.find((p) => /^DP RGB /.test(p.label))
+  const [rgbPool, rgbNo] = rgb.no.split('.')
+  const atRgb = (name) => run([], defaults, { presets: `{ [1] = {}, [2] = {}, [4] = {}, [21] = {}, [${rgbPool}] = { [${rgbNo}] = { Name = '${name}' } } }` })
+  for (const name of ['DP RGB 11/41/100 mix', 'DP RGB 11/41/100 mix#2', 'DP Full']) assert.match(atRgb(name), /SENT [1-9]\d*/, name)
+  for (const name of ['Operator red', 'DP', 'dp x', 'DPX 1', 'DP RGB 1/2 mix', 'DP RGB 1/2/3 mixer', 'DP Fullish']) {
+    assert.equal(isOwnPresetName(name), false, name)
+    assert.match(atRgb(name), /SENT 0/, name)
+  }
+  // As in checkTargets, one own preset label may replace another in any slot the app stores a preset in.
+  assert.match(run([], defaults, { presets: "{ [1] = { [903] = { Name = 'DP RGB 1/2/3 mix' } }, [2] = {}, [4] = {}, [21] = {} }" }), /SENT [1-9]\d*/)
+  assert.match(lua, /local function ownPreset\(name\)/)
+  assert.match(lua, /string\.match\(name, '\^DP RGB %d\+\/%d\+\/%d\+ mix'\)/)
   const pastEnd = run([], defaults, { plugin: generateLuaPlugin(commandsOf({ ...free, show: { ...free.show, seqStart: 995 } })) })
   assert.match(pastEnd, /MAtricks 1001 is past the end/)
   assert.match(pastEnd, /SENT 0/)

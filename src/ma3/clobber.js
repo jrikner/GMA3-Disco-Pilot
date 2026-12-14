@@ -41,7 +41,7 @@ export function isOwnName(name, label) {
  * Any name the layered build can give a preset, whatever slot it sits in, so a changed palette or a
  * longer pool still rebuilds over, and removes, what an earlier build stored (as for MAtricks, 5e96e3f).
  */
-const PRESET_LABELS = ['DP Full', ...[...DIMMER_POOL, STROBE, ...MOVEMENT_POOL, ...BEAM_POOL].map((e) => `DP ${e.label}`)]
+export const PRESET_LABELS = ['DP Full', ...[...DIMMER_POOL, STROBE, ...MOVEMENT_POOL, ...BEAM_POOL].map((e) => `DP ${e.label}`)]
 export function isOwnPresetName(name) {
   const rgb = typeof name === 'string' && name.match(/^DP RGB \d+\/\d+\/\d+ mix/)?.[0]
   return PRESET_LABELS.some((label) => isOwnName(name, label)) || (rgb ? isOwnName(name, rgb) : false)
