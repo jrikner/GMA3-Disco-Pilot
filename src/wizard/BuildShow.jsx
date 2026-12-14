@@ -195,7 +195,7 @@ export default function BuildShow() {
         Disco Pilot stores its looks on your console in sequences {plan.seqStart}–{last}
         {matricksNos.length ? `, MAtricks ${Math.min(...matricksNos)}–${Math.max(...matricksNos)}` : ''}
         {plan.presets.length ? ` and ${plan.presets.length} presets in your preset pools` : ''}.
-        It does not touch your executors, pages or anything else in your show.
+        {` It also sets speed masters ${Object.values(plan.speedMasters || {}).join(' and ')}, and the console layout below adds a plugin and macros when you build it. It does not touch your executors, pages or anything else in your show.`}
       </p>
 
       <div className={styles.card}>
