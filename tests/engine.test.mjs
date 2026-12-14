@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { createLightingEngine, listActions, lookHoldBeats, movementBpm } from '../src/engine/lightingEngine.js'
 import { buildShowPlan } from '../src/ma3/showPlan.js'
 import { getProfile } from '../src/profiles/genreProfiles.js'
+import { sectionRow } from '../src/engine/looks.js'
 
 // The old 24-cue layout, kept as the fallback (`looks: 'cues'`); the layered engine is tested below.
 const plan = buildShowPlan({
@@ -823,4 +824,74 @@ test('sections: a genre change mid-song keeps the section detector; stop and sil
   engine.start()
   engine.onFrame(frame())
   assert.equal(made, 3, 'after stop')
+})
+
+/** At 120 BPM (a bar is 2 s): verse, an unconfirmed drop of `strength`, verse, a confirmed drop, verse. */
+function unsureThenSureDrop(strength) {
+  const r = layeredRig(3, { createSections: scriptedSections([
+    { until: 4000, section: 'verse' }, { until: 12000, section: 'drop', confirmed: false, strength },
+    { until: 16000, section: 'verse' }, { until: 30000, section: 'drop' }, { until: Infinity, section: 'verse' },
+  ]) })
+  r.engine.start()
+  r.engine.lockGenre('edm')
+  r.engine.setManualBpm(120)
+  r.sent.length = 0
+  const seen = []
+  for (let ms = 0; ms < 34000; ms += 100) {
+    r.advance(100)
+    r.engine.onFrame(frame({ bpm: 120 }))
+    seen.push({ ms, state: r.engine.getState() })
+  }
+  const at = (s) => s.t - (r.now() - 34000) - 100 // the loop's ms of the frame that sent it
+  return { ...r, seen, at }
+}
+
+test('drops: a confirmed drop strobes for the genre\'s strobe bars and fires the hit; it counts for the verses', () => {
+  const { sent, seen, at } = unsureThenSureDrop(0)
+  const on = sent.filter((s) => s.action === 'on:strobe').map(at)
+  const off = sent.filter((s) => s.action === 'off:strobe').map(at)
+  assert.deepEqual(on, [16000], `strobe on at ${on}`)
+  assert.equal(off.at(-1) - on[0], sectionRow('edm', 'drop').strobeBars * 2000, `strobe off at ${off}`)
+  const hits = sent.filter((s) => s.action === 'on:hit').map(at)
+  assert.deepEqual(hits, [16000], `hits at ${hits}`)
+  const verseAfter = seen.find((f) => f.ms === 32000).state.layers
+  assert.equal(verseAfter.movement.rate, sectionRow('edm', 'verse', 1).movement.rate, 'the verse steps up after the confirmed drop')
+})
+
+test('drops: an unconfirmed drop with low strength plays the strong verse, with no strobe and no hit', () => {
+  const { sent, seen, at } = unsureThenSureDrop(0.5)
+  const during = seen.filter((f) => f.ms >= 4100 && f.ms < 12000)
+  const strong = sectionRow('edm', 'verse') // the last verse row: the one after the first drop
+  for (const f of during) {
+    assert.equal(f.state.section, 'drop')
+    assert.equal(f.state.dropConfirmed, false)
+    assert.equal(f.state.layers.strobe, false)
+    assert.equal(f.state.layers.movement.rate, strong.movement.rate)
+    assert.equal(f.state.layers.dimmer.intensity, strong.dimmer.intensity)
+    assert.equal(f.state.inDrop, false)
+  }
+  assert.ok(!sent.some((s) => (s.action === 'on:strobe' || s.action === 'on:hit') && at(s) < 16000), sent.filter((s) => at(s) < 16000).map((s) => s.action).join(' '))
+  const verseBetween = seen.find((f) => f.ms === 14000).state.layers
+  assert.equal(verseBetween.movement.rate, sectionRow('edm', 'verse', 0).movement.rate, 'an unconfirmed drop does not step the verses up')
+})
+
+test('drops: an unconfirmed drop with strength 1 fires the hit but no strobe', () => {
+  const { sent, at } = unsureThenSureDrop(1)
+  const early = sent.filter((s) => at(s) < 16000)
+  assert.deepEqual(early.filter((s) => s.action === 'on:hit').map(at), [4000])
+  assert.ok(!early.some((s) => s.action === 'on:strobe' || s.action === 'drop'))
+})
+
+test('drops: the manual Drop button is a full, confirmed drop', () => {
+  const { engine, take } = layeredRig(3, { createSections: scriptedSections([{ until: Infinity, section: 'verse' }]) })
+  engine.start()
+  engine.lockGenre('edm')
+  engine.setManualBpm(120)
+  engine.onFrame(frame({ bpm: 120 }))
+  take()
+  engine.triggerDrop()
+  const cmds = take()
+  assert.equal(cmds[0], 'On Sequence 908', 'hit')
+  assert.ok(cmds.includes('On Sequence 907'), 'strobe')
+  assert.equal(engine.getState().dropConfirmed, true)
 })

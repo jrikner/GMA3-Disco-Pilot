@@ -34,6 +34,10 @@ const DROP_GENRES = { edm: true, techno: true, pop: true, rock: true, hiphop: tr
 const DROP_GENRE_DEFAULT = false // a genre missing from the table
 // ponytail: the old drop detector was only ever checked on these; goes when the old detector does.
 const OLD_DROP_GENRES = new Set(['edm', 'techno', 'pop', 'rock'])
+// ponytail: the owner's to tune. An unconfirmed drop (not out of a build) fires the hit only at this
+// dropStrength or above; on the evaluation set the strength sorted real from false drops no better than a
+// coin flip, so the default (1) leaves only the longest quiet stretches to fire it.
+const HIT_MIN_STRENGTH = 1
 const DROP_DEDUPE_BEATS = 8 // both detectors can report the same drop: one hit per this many beats
 const BUILD_PROGRESS_MS = 250 // buildProgress goes out at most 4 times a second
 const MOVER_ROTATE_MS = 180000
@@ -120,6 +124,8 @@ export function createLightingEngine({
     pulseForDrop: false,
     dropDetection: true,
     section: null, // verse | build | drop | breakdown; null while stopped or silent
+    dropConfirmed: false, // the detector's drop fired from a build: only then the full drop
+    dropStrength: 0,
     buildProgress: 0,
     sectionConfidence: 0,
     lastBuildProgressAt: -Infinity,
@@ -225,12 +231,14 @@ export function createLightingEngine({
   }
 
   function inDrop() {
-    return (state.section === 'drop' && dropActs()) || now() < state.dropUntil
+    return (state.section === 'drop' && state.dropConfirmed && dropActs()) || now() < state.dropUntil
   }
 
   function resetSections() {
     sectionDetector = null
     state.section = null
+    state.dropConfirmed = false
+    state.dropStrength = 0
     state.buildProgress = 0
     state.sectionConfidence = 0
   }
@@ -295,6 +303,8 @@ export function createLightingEngine({
     if (now() < state.dropUntil) return { section: 'drop', since: state.lastDropAt }
     // The operator's drop switch off: the detector's drop is played as a verse (no drop row, no strobe).
     if (state.section === 'drop' && !state.dropDetection) return { section: 'verse', since: state.sectionSince }
+    // An unconfirmed drop is a strong verse: the genre's most intense verse row, no strobe, not counted as a drop.
+    if (state.section === 'drop' && !state.dropConfirmed) return { section: 'verse', strong: true, since: state.sectionSince }
     return { section: state.section, since: state.sectionSince }
   }
 
@@ -303,8 +313,9 @@ export function createLightingEngine({
     if (state.blackout || !state.running) return
     if (!state.identity) newSong('start')
     const seq = plan.sequences
-    const { section, since } = currentSection()
-    const entering = section !== state.layerSection
+    const { section, since, strong } = currentSection()
+    const key = strong ? 'verse:strong' : section
+    const entering = key !== state.layerSection
     if (entering) {
       // MAtricks is the variation inside a song: a new section gets a new variant
       // (at most once a bar, against a detector that flaps between sections)
@@ -312,11 +323,11 @@ export function createLightingEngine({
         state.matricks = nextMatricks(state.matricks, random, Object.values(state.shownMatricks))
         state.lastLookAt = now()
       }
-      state.layerSection = section
+      state.layerSection = key
       if (section === 'drop') state.drops += 1
     }
     const genre = state.genre || fallbackGenre
-    const s = sectionState(state.identity, genre, section, state.buildPeak, (now() - since) / (4 * beatMs()), state.drops)
+    const s = sectionState(state.identity, genre, section, state.buildPeak, (now() - since) / (4 * beatMs()), strong ? Infinity : state.drops)
     state.layers = s
 
     const layer = (key, on, action, command, values = {}) => {
@@ -405,23 +416,25 @@ export function createLightingEngine({
     if (state.blackout || !state.running) return
     if (auto && now() - state.lastDropAt < DROP_DEDUPE_BEATS * beatMs()) return
     state.lastDropAt = now()
-    const hitMs = Math.max(HIT_MIN_MS, beatMs())
     if (pulse) state.dropUntil = now() + beatMs() * DROP_PULSE_BEATS
     onEvent({ type: 'drop', auto, bpm: Math.round(effectiveBpm()) })
-
-    setSequence('hit', true, { force: true })
-    if (hitTimer) clearTimer(hitTimer)
-    hitTimer = setTimer(() => {
-      hitTimer = null
-      setSequence('hit', false, { force: true })
-    }, hitMs)
-
+    flashHit()
     emit('drop', '', { bpm: Math.round(effectiveBpm()) })
     if (layered()) { applyLayers(); return }
     rotateMoverMode()
     state.variant = (state.variant + 1) % (plan?.variants || LOOK_VARIANTS)
     sendLook(0)
     applySequences()
+  }
+
+  /** The hit: one full-intensity flash for a beat. */
+  function flashHit() {
+    setSequence('hit', true, { force: true })
+    if (hitTimer) clearTimer(hitTimer)
+    hitTimer = setTimer(() => {
+      hitTimer = null
+      setSequence('hit', false, { force: true })
+    }, Math.max(HIT_MIN_MS, beatMs()))
   }
 
   // ── Public API ──────────────────────────────────────────────────────────────
@@ -527,6 +540,8 @@ export function createLightingEngine({
       const section = sectionDetector.update({ ...frame, bpm: effectiveBpm(), nowMs: t })
       if (section.changed) state.sectionSince = t
       state.section = section.section
+      state.dropConfirmed = section.dropConfirmed === true
+      state.dropStrength = section.dropStrength ?? 0
       state.buildProgress = section.buildProgress
       state.buildPeak = section.section === 'build' ? Math.max(section.changed ? 0 : state.buildPeak, section.buildProgress) : 0
       state.sectionConfidence = section.confidence
@@ -535,7 +550,11 @@ export function createLightingEngine({
       if (section.changed) {
         emit('sectionChanged', '', { section: section.section })
         onEvent({ type: 'sectionChanged', section: section.section, confidence: section.confidence })
-        if (section.section === 'drop' && dropActs()) triggerDrop({ auto: true, pulse: false })
+        if (section.section === 'drop' && dropActs()) {
+          if (state.dropConfirmed) triggerDrop({ auto: true, pulse: false })
+          // unconfirmed: the hit alone (no drop action, no drop event), and only when strong enough
+          else if (state.dropStrength >= HIT_MIN_STRENGTH) flashHit()
+        }
         // a new section is a new look (a drop that fired has already moved it); layered: a new MAtricks variant
         if (!layered() && t - state.lastLookAt >= SECTION_LOOK_MIN_BARS * 4 * beatMs()) nextLook()
       }
@@ -656,6 +675,7 @@ export function createLightingEngine({
         frozen: state.frozen,
         inDrop: inDrop(),
         section: state.section,
+        dropConfirmed: (state.section === 'drop' && state.dropConfirmed) || now() < state.dropUntil, // a manual drop is confirmed
         buildProgress: state.buildProgress,
         confidence: state.sectionConfidence,
         identity: layered() ? state.identity : null,
