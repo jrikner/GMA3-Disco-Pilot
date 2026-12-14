@@ -160,7 +160,7 @@ export function buildGate({ commands = [], check = null, host = '' }) {
   if (problems.length) return { ok: false, reason: problems.join(' ') }
   const targets = scriptTargets(commands)
   if (!check || check.host !== host || check.key !== targetsKey(targets)) {
-    return { ok: false, reason: `Console check not run for ${describe(targets)} on this console connection. Check the console first.` }
+    return { ok: false, reason: `Not checked yet: ${describe(targets)}. Press Check Console before sending.` }
   }
   if (check.result?.status !== 'passed') {
     return { ok: false, reason: (check.result?.problems || ['The console check did not pass.']).join(' ') }

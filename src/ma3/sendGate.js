@@ -84,9 +84,9 @@ export function gateStatus({ targets, host, passed = null, verified = null, over
   return {
     ok: false,
     via: null,
-    reason: `Not sending to ${what}: this console has not been checked for them this session. `
-      + 'Check the console in Setup → Build, or press Verify Console if Build already ran. '
-      + 'If the console cannot be read, tick Send anyway.',
+    reason: `Not sending to ${what}: not checked on this console yet. `
+      + 'Press Check Console in Setup → Build, or Verify Console here if Build already ran. '
+      + 'If the console gives no answer, tick Send anyway.',
   }
 }
 

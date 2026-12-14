@@ -339,23 +339,23 @@ test('a check belongs to the connection it was made on', () => {
   const check = passedCheck(commands, connectionKey(link))
   assert.equal(buildGate({ commands, check, host: connectionKey(link) }).ok, true)
   // Same address, reconnected: the check no longer counts.
-  assert.match(buildGate({ commands, check, host: connectionKey({ ...link, connectionId: 4 }) }).reason, /not run/i)
-  assert.match(buildGate({ commands, check, host: connectionKey({ ...link, port: 8001 }) }).reason, /not run/i)
+  assert.match(buildGate({ commands, check, host: connectionKey({ ...link, connectionId: 4 }) }).reason, /not checked yet/i)
+  assert.match(buildGate({ commands, check, host: connectionKey({ ...link, port: 8001 }) }).reason, /not checked yet/i)
 })
 
 test('build gate: only a passed check for exactly these numbers and this console', () => {
   const free = { fixtureGroups: [movers, pars], show: { seqStart: 903, beatSpeedMaster: 4, moveSpeedMaster: 5 } }
   const commands = commandsOf(free)
   assert.equal(buildGate({ commands, check: null, host: HOST }).ok, false)
-  assert.match(buildGate({ commands, check: null, host: HOST }).reason, /not run/i)
+  assert.match(buildGate({ commands, check: null, host: HOST }).reason, /not checked yet/i)
   const check = passedCheck(commands)
   assert.deepEqual(buildGate({ commands, check, host: HOST }), { ok: true, reason: '' })
   // Changing the sequence start or a speed master resets the check to "not run".
   const moved = commandsOf({ ...free, show: { ...free.show, seqStart: 910 } })
-  assert.match(buildGate({ commands: moved, check, host: HOST }).reason, /not run/i)
+  assert.match(buildGate({ commands: moved, check, host: HOST }).reason, /not checked yet/i)
   const otherMaster = commandsOf({ ...free, show: { ...free.show, moveSpeedMaster: 6 } })
-  assert.match(buildGate({ commands: otherMaster, check, host: HOST }).reason, /not run/i)
-  assert.match(buildGate({ commands, check, host: '10.0.0.9' }).reason, /not run/i)
+  assert.match(buildGate({ commands: otherMaster, check, host: HOST }).reason, /not checked yet/i)
+  assert.match(buildGate({ commands, check, host: '10.0.0.9' }).reason, /not checked yet/i)
   // Changed and changed back: the check is gone, not revived (BuildShow keeps only what keepCheck keeps).
   assert.equal(keepCheck(check, commands), check)
   assert.equal(keepCheck(keepCheck(check, moved), commands), null)
