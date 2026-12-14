@@ -16,7 +16,12 @@
  *              (verse) or the bass leaves (breakdown)
  *   verse      bass present otherwise
  * A section holds 2 bars unless a drop fires (or the bass is back from a dip).
- * Tempo is used only for the length of a bar (bar and phrase position are not trusted yet).
+ * Tempo is used only for the length of a bar (bar and phrase position are not trusted yet; on the
+ * tuning set, real and false drops landed at the same bar counts after the bass left, mod 4 and mod 8 too).
+ *
+ * Every frame of a drop carries dropConfirmed (true only for a drop out of a build) and dropStrength
+ * (1 when confirmed, else the time the bass was away over CONFIRM_BARS, capped at 1); 0 outside drops.
+ * The engine strobes only on confirmed drops.
  *
  * Loudness ("loud") is rms against a high percentile of its own slow EMA, like the bass.
  *
@@ -25,7 +30,7 @@
  * BASS_BACK, QUIET_BARS, HEARD_BARS, STEP_FROM, STEP_TO, BUILD_RISE, ARM_BACK, ARM_FRAMES,
  * PRE_MAX, LOUD, DROP_FALL, STEP_BARS. Principled: the rest (EMA rates,
  * reference percentile and length, bar counts from the definitions: DWELL_BARS, RISE_BARS,
- * FALL_BARS, HOLD_BARS, BUILD_BARS, DROP_BARS).
+ * CONFIRM_BARS, FALL_BARS, HOLD_BARS, BUILD_BARS, DROP_BARS).
  */
 
 const EMA_FAST = 0.5      // per frame: bass return, ~0.1 s
@@ -65,6 +70,7 @@ const FALL_BARS = 2       // ...this long; or when the bass leaves (breakdown)
 const DROP_BARS = 16      // a drop holds at most this long, then verse
 const DWELL_BARS = 2      // no section change sooner than this, unless a drop fires or the bass is back
 const RISE_BARS = 2       // the build evidence (rising flux) holds this long before build starts; gone this long, it ends
+const CONFIRM_BARS = 4    // an unconfirmed drop out of a quiet stretch this long has dropStrength 1
 const STEP_BARS = 0.5     // fitted: un-armed (a step from a thin verse), the step must hold this long
 
 // Bar length from a tempo folded into 90..180 bpm, so a half-time reading does not double it.
@@ -95,6 +101,7 @@ export function createSectionDetector() {
   const lows = [] // [ms, raw bass], the last PRE_S
   let run = 0, pre = Infinity, runLow = 0
   let loud = 0, risingSince = null, fallingSince = null, softSince = null, buildStart = null, progress = 0
+  let dropConfirmed = false, dropStrength = 0
   let leftAt = null // when the bass left, for this quiet stretch
   const bassRef = reference(), loudnessRef = reference()
   let loudRef = 0
@@ -171,7 +178,16 @@ export function createSectionDetector() {
     let drop
     if (changed) {
       // what led to a drop: how long the bass was away and how long the build ran (the eval's histograms)
-      if (next === 'drop') drop = { quietMs: quiet ? now - leftAt : 0, buildMs: quiet && buildStart != null ? now - buildStart : 0, barMs: bar }
+      if (next === 'drop') {
+        const quietMs = quiet ? now - leftAt : 0
+        // confirmed: out of a build that held RISE_BARS. Out of a long quiet stretch alone was confirmed too at
+        // first, but half of those were a verse returning (precision 58% against 71% for builds only).
+        // ponytail: dropStrength (the time the bass was away over CONFIRM_BARS) separated real from false
+        // unconfirmed drops no better than chance on the tuning set; a better cue replaces it, the field stays.
+        dropConfirmed = quiet && buildStart != null
+        dropStrength = dropConfirmed ? 1 : Math.min(1, quietMs / (CONFIRM_BARS * bar))
+        drop = { quietMs, buildMs: quiet && buildStart != null ? now - buildStart : 0, barMs: bar, dropConfirmed, dropStrength }
+      }
       if (!quiet) { quietSince = now; leftAt = awaySince ?? now }
       since = now
       section = next
@@ -182,7 +198,8 @@ export function createSectionDetector() {
        progress = Math.max(progress, Math.min(1, (now - buildStart) / (BUILD_BARS * bar))) }
     const buildProgress = section === 'build' ? progress : 0
     const confidence = ref > 0 ? Math.min(1, Math.abs(slow / ref - (BASS_AWAY + BASS_BACK) / 2) * 4) : 0
-    return { section, changed, confidence, sinceMs: now - since, buildProgress, drop }
+    if (section !== 'drop') { dropConfirmed = false; dropStrength = 0 }
+    return { section, changed, confidence, sinceMs: now - since, buildProgress, dropConfirmed, dropStrength, drop }
   }
 
   return { update }

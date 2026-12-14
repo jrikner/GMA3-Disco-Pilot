@@ -15,12 +15,12 @@ const rng = (seed) => () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 2 **
  * An 8 s intro without bass, 22 s verse, then a 16 s breakdown whose level and flux rise over the last 12 s (a build), then
  * the drop at 46 s and 30 s of drop. withDrop false: the bass never comes back and the level falls away.
  */
-function planted({ withDrop = true } = {}) {
+function planted({ withDrop = true, riser = true } = {}) {
   const r = rng(7), frames = []
   for (let t = 0; t < 76; t += FRAME_MS / 1000) {
     let low = 1, rms = 0.3
     if (t < 8) { low = 0.08; rms = 0.12 }
-    if (t >= 30 && (t < 46 || !withDrop)) { low = 0.08; rms = t < 34 ? 0.12 : Math.min(0.3, 0.12 * 1.08 ** (t - 34)) }
+    if (t >= 30 && (t < 46 || !withDrop)) { low = 0.08; rms = t < 34 || !riser ? 0.12 : Math.min(0.3, 0.12 * 1.08 ** (t - 34)) }
     if (!withDrop && t >= 46) rms = 0.1
     frames.push({ nowMs: t * 1000, bpm: BPM, lowBandEnergy: low * (0.9 + 0.2 * r()), midBandEnergy: 0.2, rms, spectralFlux: rms * 10 * (0.9 + 0.2 * r()) })
   }
@@ -89,6 +89,31 @@ test('armed by the build, the drop fires within 2 frames of the bass returning',
     if (r.changed && r.section === 'drop') drop = f.nowMs
   }
   assert.ok(drop != null && drop >= back && drop - back <= 2 * FRAME_MS + 1, `bass back ${back}, drop ${drop}`)
+})
+
+/** The drop's frames: whether each was confirmed and how strong. */
+function dropFrames(frames) {
+  const d = createSectionDetector(), out = []
+  for (const f of frames) { const r = d.update(f); if (r.section === 'drop') out.push(r); else assert.ok(!r.dropConfirmed && r.dropStrength === 0) }
+  return out
+}
+
+test('a drop out of a held build is confirmed on every frame', () => {
+  const drop = dropFrames(planted())
+  assert.ok(drop.length > 10)
+  assert.ok(drop.every((r) => r.dropConfirmed === true && r.dropStrength === 1))
+})
+
+test('a drop out of a flat 16 s breakdown with no build is unconfirmed, strong from the long quiet', () => {
+  const drop = dropFrames(planted({ riser: false }))
+  assert.ok(drop.length > 10, 'the drop still fires')
+  assert.ok(drop.every((r) => r.dropConfirmed === false && r.dropStrength === 1), JSON.stringify(drop[0]))
+})
+
+test('a step drop from a thin verse is unconfirmed, with no strength', () => {
+  const drop = dropFrames(verseBump(32, 6))
+  assert.ok(drop.length > 0, 'the step fires a drop')
+  assert.ok(drop.every((r) => r.dropConfirmed === false && r.dropStrength === 0))
 })
 
 /** 20 s of full verse, then a verse with lighter bass and, from bumpAt for bumpS, a full-bass bump. */

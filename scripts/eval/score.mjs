@@ -112,9 +112,11 @@ export function scoreTrack(label, analysis) {
   const swaps = live.sections.filter((m, k) => k > 0 && [m.section, live.sections[k - 1].section].sort().join() === 'breakdown,build').length
   const changes = { n: live.sections.length - 1, swaps, minutes: duration / 60 }
   const loose = match(bar, bar)
+  // confirmed drops only (the ones the engine strobes on), within a bar
+  const confirmed = match(bar, bar, (live.dropInfo ?? []).filter((d) => d.dropConfirmed).map((d) => d.t))
   // what led to each detected drop (bars the bass was away, bars of build), and whether it was real (within a bar)
   const why = (live.dropInfo ?? []).map((d) => ({ ...d, real: !loose.free.includes(d.t) }))
-  return { changes, tempo, drops: { wanted: wanted.length, ...match(DROP_EARLY, DROP_LATE), loose }, why, bars, confusion, confusionLoose }
+  return { changes, tempo, drops: { wanted: wanted.length, ...match(DROP_EARLY, DROP_LATE), loose, confirmed }, why, bars, confusion, confusionLoose }
 }
 
 export function summarize(rows) {
@@ -151,7 +153,7 @@ export function summarize(rows) {
       octaveErrors: withTempo.filter((r) => r.tempo.octave).length,
       meanOnTarget: share((t) => t.onTarget), meanOnTargetOctave: share((t) => t.onTargetOctave),
     },
-    drops: { ...dropStats((r) => r.drops), loose: dropStats((r) => r.drops.loose) },
+    drops: { ...dropStats((r) => r.drops), loose: dropStats((r) => r.drops.loose), confirmed: dropStats((r) => r.drops.confirmed) },
     bars: { starts: sum((r) => r.bars.starts), onBar: sum((r) => r.bars.onBar), onPhrase: sum((r) => r.bars.onPhrase) },
     sections: strict.sections, sectionAccuracy: strict.accuracy,
     sectionsLoose: loose.sections, sectionAccuracyLoose: loose.accuracy,
@@ -164,7 +166,7 @@ const barsLine = (b) => `of ${b.starts} section starts, ${pct(b.starts ? b.onPhr
 const dropsPart = (d) => `${d.hit}/${d.wanted} found (recall ${pct(d.recall)}), ${d.extra} false (${d.extraBefore} before the first real drop), precision ${pct(d.precision)}`
 const ms = (v) => (v == null ? 'n/a' : `${Math.round(v * 1000)} ms`)
 const audioPart = (a) => `after the bass returned (${a.n} hits, ${a.early} early): median ${ms(a.median)}, 90th pct ${ms(a.p90)}`
-const dropsLine = (d) => `within a bar: ${dropsPart(d.loose)}, ${audioPart(d.loose.audioLatency)}; strict: ${dropsPart(d)}, median latency ${d.medianLatency?.toFixed(2) ?? 'n/a'} s`
+const dropsLine = (d) => `confirmed, within a bar: ${dropsPart(d.confirmed)}; all, within a bar: ${dropsPart(d.loose)}, ${audioPart(d.loose.audioLatency)}; strict: ${dropsPart(d)}, median latency ${d.medianLatency?.toFixed(2) ?? 'n/a'} s`
 const sectionsLine = (s) => `${pct(s.sectionAccuracyLoose)} of the time correct away from the labelled boundaries; strict: ${pct(s.sectionAccuracy).trim()}; ${s.changesPerMin.toFixed(1)} changes a minute (${s.swapsPerMin.toFixed(1)} build/breakdown swaps)`
 
 /** Real versus false drops by what led to them: bars since the bass left (and mod 4, mod 8), bars of build. */
@@ -180,6 +182,7 @@ function whyHistograms(why) {
   hist('  mod 4', (d) => quietBars(d) % 4)
   hist('  mod 8', (d) => quietBars(d) % 8)
   hist('bars of build', (d) => Math.round(d.buildMs / d.barMs))
+  hist('unconfirmed, strength x10', (d) => (d.dropConfirmed ? 99 : Math.floor(d.dropStrength * 10)))
 }
 
 export function main(argv = process.argv.slice(2)) {
