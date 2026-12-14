@@ -272,7 +272,11 @@ export default function Dashboard() {
     setVerifying(false)
     if (!result.success) { setVerifyError(result.error || 'The console could not be read.'); return }
     const problems = ownProblems(result.dump, targets)
-    if (problems.length) { setVerifyError(`Disco Pilot's sequences are not on the console: ${problems.join(' ')} Build the show in Setup first.`); return }
+    if (problems.length) {
+      const more = problems.length > 1 ? ` (and ${problems.length - 1} more)` : ''
+      setVerifyError(`Disco Pilot's show is not on this console: ${problems[0].replace(/\.$/, '')}${more}. Build the show in Setup first.`)
+      return
+    }
     recordVerified(consoleKey(oscClient.getStatus()), targets)
   }
   // The boot and the console watch run once per visit: they reach the latest verify through this.
