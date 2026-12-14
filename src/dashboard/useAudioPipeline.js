@@ -115,7 +115,8 @@ export default function useAudioPipeline() {
     if (state.overrides.holdFreeze) return
 
     updateLive({
-      bpm,
+      // The detector reports its 120 default over silence: show no tempo rather than one nobody played.
+      bpm: frame.isSilent ? null : bpm,
       energy: frame.energy,
       spectralCentroid: frame.spectralCentroid,
       rms: frame.rms,

@@ -88,6 +88,8 @@ try {
   await hint.waitFor({ timeout: 15000 })
   assert.match(await hint.innerText(), /system default input/i)
   assert.match(await hint.innerText(), /input picker|Audio input/i)
+  // Silence is no tempo: not the detector's 120 default.
+  assert.equal(await page.getByLabel('no tempo yet').count(), 1, 'a silent input shows no tempo')
   if (shots) await page.screenshot({ path: path.join(shots, 'dashboard-no-signal.png') })
   console.log('DASHBOARD E2E PASS')
 } catch (error) {
