@@ -8,8 +8,10 @@
  */
 
 const LOG_LIMIT = 200
+// The OSC line prefix the app, its connection screen and scripts/capture-show-dump.mjs start from.
+export const DEFAULT_OSC_PREFIX = 'gma3'
 
-let settings = { host: '', port: 8000, prefix: 'gma3' }
+let settings = { host: '', port: 8000, prefix: DEFAULT_OSC_PREFIX }
 let ready = false
 let sentCount = 0
 let lastError = null
@@ -39,7 +41,7 @@ export function cmdAddress(prefix = settings.prefix) {
   return clean ? `/${clean}/cmd` : '/cmd'
 }
 
-export async function connect({ host, port, prefix = 'gma3' }) {
+export async function connect({ host, port, prefix = DEFAULT_OSC_PREFIX }) {
   settings = { host: String(host || '').trim(), port: Number(port) || 8000, prefix }
   ready = false
   connectionId += 1
