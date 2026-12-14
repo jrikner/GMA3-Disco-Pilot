@@ -6,7 +6,7 @@ import {
 } from '../ma3/showPlan.js'
 import { BUILD_PLUGIN_FILE, generateLuaPlugin, generatePluginXml } from '../ma3/luaExport.js'
 import { importShow, pickReplyAddress, pingConsole } from '../ma3/importShow.js'
-import { buildGate, checkTargets, connectionKey, scriptTargets, sendChecked, targetsKey } from '../ma3/clobber.js'
+import { buildGate, checkTargets, connectionKey, keepCheck, scriptTargets, sendChecked, targetsKey } from '../ma3/clobber.js'
 import { consoleKey, forgetChecks, recordPassed } from '../ma3/sendGate.js'
 import {
   BUILT_ADDRESS, LIVE_PORT, PLUGIN_NAME, TILES, buildCommand, installCommands, liveConfig, parseBuilt,
@@ -37,6 +37,11 @@ export default function BuildShow() {
   }, [generated, edited])
 
   const commands = parseScriptText(text)
+  // Other numbers or an edited script: the check no longer counts, even if they are changed back.
+  useEffect(() => {
+    const kept = keepCheck(lastCheck, commands)
+    if (kept !== lastCheck) { lastCheck = kept; setCheckState(kept) }
+  }, [text]) // eslint-disable-line react-hooks/exhaustive-deps
   const last = plan.seqStart + plan.slots.length - 1
   const running = progress && !progress.done
   // The check belongs to the live connection, not to what the host field says now.

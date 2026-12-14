@@ -12,7 +12,7 @@ import { execFileSync } from 'node:child_process'
 import { buildShowPlan, CUE_SLOTS, parseScriptText, REMOVAL_INTERVAL_MS, removalCommands, scriptToText, SEQUENCE_SLOTS } from '../src/ma3/showPlan.js'
 import { readerSource } from '../src/ma3/reader.js'
 import {
-  PREVIEW_RECHECK_EVERY, buildGate, checkTargets, connectionKey, isOwnName, runBuild, scriptProblems, scriptTargets, sendChecked, targetsKey,
+  PREVIEW_RECHECK_EVERY, buildGate, checkTargets, connectionKey, isOwnName, keepCheck, runBuild, scriptProblems, scriptTargets, sendChecked, targetsKey,
 } from '../src/ma3/clobber.js'
 import { generateLuaPlugin } from '../src/ma3/luaExport.js'
 import { MATRICKS_POOL } from '../src/engine/looks.js'
@@ -356,6 +356,10 @@ test('build gate: only a passed check for exactly these numbers and this console
   const otherMaster = commandsOf({ ...free, show: { ...free.show, moveSpeedMaster: 6 } })
   assert.match(buildGate({ commands: otherMaster, check, host: HOST }).reason, /not run/i)
   assert.match(buildGate({ commands, check, host: '10.0.0.9' }).reason, /not run/i)
+  // Changed and changed back: the check is gone, not revived (BuildShow keeps only what keepCheck keeps).
+  assert.equal(keepCheck(check, commands), check)
+  assert.equal(keepCheck(keepCheck(check, moved), commands), null)
+  assert.equal(keepCheck(check, [...commands.slice(0, -1), 'Label Sequence 903 "Mine"', 'Preview Off']), null)
   // A failed check says what is wrong.
   const blind = commandsOf({ fixtureGroups: [movers, pars] })
   const failed = buildGate({ commands: blind, check: passedCheck(blind), host: HOST })

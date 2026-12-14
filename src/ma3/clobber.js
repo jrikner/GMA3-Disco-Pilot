@@ -168,6 +168,14 @@ export function buildGate({ commands = [], check = null, host = '' }) {
   return { ok: true, reason: '' }
 }
 
+/**
+ * The check, or null once the commands write other targets: a changed sequence start, speed master
+ * or script edit puts the check back to "not run", and changing it back does not revive it.
+ */
+export function keepCheck(check, commands = []) {
+  return check && check.key === targetsKey(scriptTargets(commands)) ? check : null
+}
+
 /** The live connection a check belongs to: a reconnect makes an older check "not run". */
 export function connectionKey(status = {}) {
   return `${status.host}:${status.port}#${status.connectionId}`
