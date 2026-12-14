@@ -160,6 +160,7 @@ export function createLightingEngine({
     previousIdentity: null,
     shownMatricks: {}, // effect layer → the variant it last ran with
     drops: 0, // drops in this song so far: verses step up after the first
+    silent: false, // the last frame was silent
     quietSince: null, // the first frame of the current silent or far-below-level stretch
     level: 0, // the song's running level (rms)
   }
@@ -496,7 +497,8 @@ export function createLightingEngine({
     if (strobe) setSequence('strobe', true, { force })
 
     const rates = { beat: s.dimmer?.rate ?? 1, move: s.movement?.rate ?? 1 }
-    if (rates.beat !== state.rates.beat || rates.move !== state.rates.move) {
+    // No tempo while the input is silent (a quiet breakdown): the new rate goes out with the first sound.
+    if ((rates.beat !== state.rates.beat || rates.move !== state.rates.move) && !state.silent) {
       state.rates = rates
       if (!force) sendBpm({ force: true })
     }
@@ -626,6 +628,7 @@ export function createLightingEngine({
     onFrame(frame = {}) {
       if (!state.running || state.frozen) return
       const t = now()
+      state.silent = Boolean(frame.isSilent)
       // Quiet from the first silent or far-below-level frame (the detector calls it silent only ~3 s in).
       const rms = Number.isFinite(frame.rms) ? frame.rms : null
       if (frame.isSilent || (rms != null && state.level > 0 && rms < QUIET_LEVEL * state.level)) state.quietSince ??= t

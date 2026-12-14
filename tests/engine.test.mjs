@@ -1194,3 +1194,14 @@ test('tempo: an unsure half or double of the tempo sent is the same tempo, not a
   const double = unsureRig()
   assert.equal(double.play(20000, () => 257), null, double.beats().join(', '))
 })
+
+test('quiet: going to breakdown in silence sends no tempo; the breakdown rate goes out when sound returns', () => {
+  const { engine, sent, run } = quietRig([{ until: 4000, section: 'breakdown' }, { until: Infinity, section: 'verse' }])
+  assert.equal(engine.getState().section, 'verse')
+  run(4000, { isSilent: true })
+  const tempo = (s) => s.action === 'bpm' || s.action === 'bpm:move' || /BPM/.test(s.command)
+  assert.deepEqual(sent.filter(tempo).map((s) => s.command), [], 'no tempo command while silent')
+  sent.length = 0
+  run(300)
+  assert.ok(sent.some(tempo), 'the speed masters follow the breakdown rate once there is sound')
+})
