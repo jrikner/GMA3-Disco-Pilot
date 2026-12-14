@@ -1,6 +1,6 @@
 /**
- * The hit fires by itself on real audio: the 125 BPM reference recording is fed
- * through the live tempo detector into the engine, which runs both drop detectors.
+ * Real audio through the engine: the 125 BPM reference recording is fed through the
+ * live tempo detector into the engine, which hears drops from the section detector only.
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -14,12 +14,9 @@ import { getLog } from '../src/osc/client.js'
 
 const audio = new URL('../public/test-audio/', import.meta.url)
 const { expectedDropTimesSec } = JSON.parse(fs.readFileSync(new URL('bpm125-drop-validation.cues.json', audio))).dropValidation
-const TOLERANCE_SEC = 1.5
-// ponytail: neither detector reports the third drop (44 s) of this recording, and the section
-// detector reports none of the three (their dips are too short to be a breakdown): the old
-// drop detector still fires the first two. Remove once the section detector catches them.
-const DETECTOR_MISSES = [44]
-const expected = expectedDropTimesSec.filter((t) => !DETECTOR_MISSES.includes(t))
+// ponytail: the section detector reports none of this recording's drops (their dips are too short to be
+// a breakdown). The old drop detector caught two, but it may no longer strobe or hit by itself (only a
+// confirmed drop does), so this clip now plays without a hit. Assert the hits again once the section detector catches them.
 
 function readWavMono(file) {
   const buf = fs.readFileSync(file)
@@ -64,10 +61,13 @@ const plan = buildShowPlan({ fixtureGroups: [{ maGroupName: 'Pars', attributes: 
 /** Run the recording through an engine; `genreAt(t, bpm)` plays the genre detector. */
 function play({ fallbackGenre, genreAt = () => null }) {
   let now = 0
-  const hits = []
+  const hits = [], strobes = []
   const events = []
   const engine = createLightingEngine({
-    send: (command, action) => { if (action === 'on:hit') hits.push(now / 1000) },
+    send: (command, action) => {
+      if (action === 'on:hit') hits.push(now / 1000)
+      if (action === 'on:strobe') strobes.push(now / 1000)
+    },
     now: () => now,
     setTimer: () => null,
     clearTimer: () => {},
@@ -81,29 +81,21 @@ function play({ fallbackGenre, genreAt = () => null }) {
     if (genre) engine.onGenre(genre)
     engine.onFrame(frame)
   }
-  return { hits, drops: events.filter((e) => e.type === 'drop') }
+  return { hits, strobes, drops: events.filter((e) => e.type === 'drop'), genre: engine.getState().genre }
 }
 
-const near = (times, target) => times.some((t) => Math.abs(t - target) <= TOLERANCE_SEC)
-
-test('hit fires near every expected drop in the reference recording (edm)', () => {
-  const { hits, drops } = play({ fallbackGenre: 'edm' })
-  for (const at of expected) assert.ok(near(hits, at), `hit near ${at}s (got ${hits.map((t) => t.toFixed(1))})`)
-  assert.ok(drops.every((d) => d.auto === true), 'detector drops are marked automatic')
-  assert.ok(hits.length <= expectedDropTimesSec.length + 1, `few false hits (${hits.length})`)
+test('drops the section detector does not confirm neither hit nor strobe (edm, reference recording)', () => {
+  assert.ok(expectedDropTimesSec.length >= 3)
+  const { hits, strobes, drops } = play({ fallbackGenre: 'edm' })
+  assert.deepEqual(hits, [], `hits at ${hits.map((t) => t.toFixed(1))}`)
+  assert.deepEqual(strobes, [])
+  assert.deepEqual(drops, [])
 })
 
-test('genre "unknown" keeps the look and genre on stage, so drops follow that genre', () => {
-  // The detector saying "unknown" never changes the stage genre. With a drop
-  // genre on stage drops fire; with any other, none do.
-  const onEdm = play({ fallbackGenre: 'edm', genreAt: () => 'unknown' })
-  for (const at of expected) assert.ok(near(onEdm.hits, at), `edm stage: hit near ${at}s`)
-  const onLatin = play({ fallbackGenre: 'latin', genreAt: () => 'unknown' })
-  assert.deepEqual(onLatin.hits, [], 'latin stage: drop detection is off')
-  // Hip-hop acts on the section detector's drops only (none on this clip); the old drop
-  // detector was never checked on hip-hop.
-  const onHiphop = play({ fallbackGenre: 'hiphop', genreAt: () => 'unknown' })
-  assert.deepEqual(onHiphop.hits, [], 'hiphop stage: no hits from the old drop detector')
+test('genre "unknown" keeps the look and genre on stage', () => {
+  // The detector saying "unknown" never changes the stage genre.
+  assert.equal(play({ fallbackGenre: 'edm', genreAt: () => 'unknown' }).genre, 'edm')
+  assert.equal(play({ fallbackGenre: 'latin', genreAt: () => 'unknown' }).genre, 'latin')
 })
 
 test('tempo-only genre fallback: 125 BPM maps to edm, which allows drops', () => {
@@ -112,8 +104,8 @@ test('tempo-only genre fallback: 125 BPM maps to edm, which allows drops', () =>
   assert.equal(inferFallbackGenreFromBpm(125), 'edm')
   assert.equal(inferFallbackGenreFromBpm(130), 'techno')
   assert.equal(inferFallbackGenreFromBpm(95), 'hiphop')
-  const { hits } = play({ fallbackGenre: 'latin', genreAt: (t, bpm) => (t > 3 ? inferFallbackGenreFromBpm(bpm) : null) })
-  for (const at of expected) assert.ok(near(hits, at), `tempo fallback: hit near ${at}s`)
+  const { genre } = play({ fallbackGenre: 'latin', genreAt: (t, bpm) => (t > 3 ? inferFallbackGenreFromBpm(bpm) : null) })
+  assert.equal(genre, 'edm')
 })
 
 test('each automatic drop gets its own line in the app log', () => {

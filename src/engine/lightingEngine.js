@@ -17,7 +17,6 @@
  */
 
 import { getProfile } from '../profiles/genreProfiles.js'
-import { createDropDetector } from '../audio/dropDetector.js'
 import { createSectionDetector } from '../audio/sectionDetector.js'
 import {
   GENRES, fillTemplate, gotoCue, sequenceLevel, sequenceOff, sequenceOn, speedMasterBpm,
@@ -32,13 +31,11 @@ import { createSongChangeDetector } from './songChange.js'
 // Which genres fire the hit and the drop pulse on an automatic drop. Every genre tracks sections.
 const DROP_GENRES = { edm: true, techno: true, pop: true, rock: true, hiphop: true, eighties: false, latin: false, corporate: false }
 const DROP_GENRE_DEFAULT = false // a genre missing from the table
-// ponytail: the old drop detector was only ever checked on these; goes when the old detector does.
-const OLD_DROP_GENRES = new Set(['edm', 'techno', 'pop', 'rock'])
 // ponytail: the owner's to tune. An unconfirmed drop (not out of a build) fires the hit only at this
 // dropStrength or above; on the evaluation set the strength sorted real from false drops no better than a
 // coin flip, so the default (1) leaves only the longest quiet stretches to fire it.
 const HIT_MIN_STRENGTH = 1
-const DROP_DEDUPE_BEATS = 8 // both detectors can report the same drop: one hit per this many beats
+const DROP_DEDUPE_BEATS = 8 // a manual drop and the detector's: one hit per this many beats
 const BUILD_PROGRESS_MS = 250 // buildProgress goes out at most 4 times a second
 const MOVER_ROTATE_MS = 180000
 const BPM_MIN_INTERVAL_MS = 500
@@ -96,9 +93,8 @@ export function createLightingEngine({
   let actions = {}
   let fallbackGenre = 'edm'
 
-  // ponytail: two drop sources. The section detector misses the short-dip drops of the bundled
-  // test clip that the old drop detector catches; drop the old one once the section detector does.
-  const dropDetector = createDropDetector()
+  // Drops come from the section detector (and the Drop button) only. The old drop detector could not tell
+  // a drop out of a build, so it would have been unconfirmed: below the hit threshold, nothing to do.
   const songDetector = createSongChangeDetector()
   let sectionDetector = null // one per song: made on the first non-silent frame, dropped on stop and after silence
 
@@ -119,7 +115,7 @@ export function createLightingEngine({
     disabled: new Set(),
     blackout: false,
     frozen: false,
-    dropUntil: 0, // the pulse of a manual or old-detector drop
+    dropUntil: 0, // the pulse of a manual drop
     lastDropAt: -Infinity,
     pulseForDrop: false,
     dropDetection: true,
@@ -298,7 +294,7 @@ export function createLightingEngine({
     onEvent({ type: 'song', reason, identity: state.identity })
   }
 
-  /** The section the layers follow: a manual (or old-detector) drop holds 'drop' for its pulse. */
+  /** The section the layers follow: a manual drop holds 'drop' for its pulse. */
   function currentSection() {
     if (now() < state.dropUntil) return { section: 'drop', since: state.lastDropAt }
     // The operator's drop switch off: the detector's drop is played as a verse (no drop row, no strobe).
@@ -459,7 +455,6 @@ export function createLightingEngine({
     stop() {
       state.running = false
       if (hitTimer) { clearTimer(hitTimer); hitTimer = null }
-      dropDetector.reset()
       songDetector.reset()
       resetSections()
     },
@@ -502,7 +497,6 @@ export function createLightingEngine({
       if (!state.running || state.frozen) return
       if (frame.isSilent) {
         // silence would read as an endless breakdown: start the sections afresh after it
-        dropDetector.reset()
         resetSections()
         bpmWindow = []
         songDetector.update({ nowMs: now(), isSilent: true })
@@ -519,22 +513,6 @@ export function createLightingEngine({
       }
       const song = songDetector.update({ nowMs: t, bpm: state.bpm })
       if (song.changed && layered() && !state.blackout) newSong(song.reason)
-
-      // The detector always listens, so its history is warm the moment a drop
-      // genre comes on stage; only drop genres act on what it hears.
-      if (state.dropDetection) {
-        const result = dropDetector.update({
-          nowMs: t,
-          bpm: effectiveBpm(),
-          energy: frame.energy,
-          lowBandEnergy: frame.lowBandEnergy ?? 0,
-          isOnset: frame.isOnset ?? false,
-          onsetStrength: frame.onsetStrength ?? 0,
-          onsetThreshold: frame.onsetThreshold ?? 0,
-          beatLockStrength: frame.beatLockStrength ?? 0,
-        })
-        if (result.triggered && state.section !== 'drop' && dropActs() && OLD_DROP_GENRES.has(state.genre)) triggerDrop({ auto: true })
-      }
 
       sectionDetector ??= createSections() // no genre: a genre change mid-song keeps the section
       const section = sectionDetector.update({ ...frame, bpm: effectiveBpm(), nowMs: t })
@@ -627,7 +605,6 @@ export function createLightingEngine({
 
     setDropDetection(enabled) {
       state.dropDetection = Boolean(enabled)
-      if (!enabled) dropDetector.reset()
       if (state.running && !state.blackout) layered() ? applyLayers() : applySequences()
     },
 
