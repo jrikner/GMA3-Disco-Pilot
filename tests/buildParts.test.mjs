@@ -24,13 +24,19 @@ function after(dump, commands) {
   const mat = new Map((dump.mat || []).map((m) => [m.no, { ...m }]))
   const speed = (dump.speed || []).map((m) => ({ ...m }))
   const presets = (dump.presets || []).map((p) => ({ ...p }))
+  let recipe = false
+  let pending = 0
   for (const c of commands) {
+    if (c === 'EditRecipe') recipe = !recipe
+    if (recipe && /^At Preset /.test(c)) pending += 1
     let m = c.match(/^Store Sequence (\d+) Cue (\d+)/)
     if (m) {
       const no = Number(m[1])
       if (!seq.has(no)) seq.set(no, { no, name: `Sequence ${no}`, cueSet: new Set() })
       seq.get(no).cueSet.add(m[2])
       seq.get(no).cues = seq.get(no).cueSet.size
+      seq.get(no).lines = (seq.get(no).lines ?? 0) + pending
+      pending = 0
     }
     if ((m = c.match(/^Label Sequence (\d+) "([^"]*)"$/))) seq.get(Number(m[1])).name = m[2]
     if ((m = c.match(/^Assign MAtricks \d+ At Sequence (\d+) /))) seq.get(Number(m[1])).mats = (seq.get(Number(m[1])).mats ?? 0) + 1
@@ -223,6 +229,10 @@ test('a sequence whose recipe lines are short of their MAtricks, or an empty pre
   // Cut after the last cue's store, before its Assign lines (seen order on onPC 2.5.1.1: store, then Assign).
   const short = { ...done, seq: done.seq.map((s) => (s.no === no ? { ...s, mats: s.mats - 1 } : s)) }
   assert.equal(segmentComplete(effect, short), false)
+  // Cues stored with edit recipe mode off hold no recipe lines.
+  const bare = { ...done, seq: done.seq.map((s) => (s.no === no ? { ...s, lines: 0 } : s)) }
+  assert.equal(segmentComplete(effect, bare), false)
+  assert.match(verifyPart(parts[0], empty, bare).join(' '), new RegExp(`Sequence ${no} has 0 of \\d+ recipe lines`))
   assert.match(verifyPart(parts[0], empty, short).join(' '), new RegExp(`Sequence ${no} has a MAtricks on \\d+ of \\d+ recipe lines`))
   // A preset that a blocked store left empty still has its label.
   const preset = parts[0].segments.find((s) => s.key.startsWith('def:Preset'))

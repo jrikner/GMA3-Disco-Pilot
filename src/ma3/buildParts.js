@@ -69,7 +69,11 @@ function expected(segment) {
   const stores = new Set()
   let label = null
   let mats = 0
+  let lines = 0
+  let recipe = false
   for (const c of segment.lines) {
+    if (c === 'EditRecipe') recipe = !recipe
+    if (recipe && /^At Preset /.test(c)) lines += 1
     const m = c.match(STORE_SEQ)
     if (m) stores.add(m[2])
     if (/^Assign MAtricks /.test(c)) mats += 1
@@ -81,7 +85,7 @@ function expected(segment) {
     const name = segment.lines.map((c) => c.match(new RegExp(`^Label ${d.replace('.', '\\.')} "([^"]*)"$`))?.[1]).find(Boolean) ?? null
     return { ref: d, label: name }
   })
-  return { no, label, cues: stores.size, mats, objects }
+  return { no, label, cues: stores.size, mats, lines, objects }
 }
 
 const objectName = (dump, ref) => {
@@ -103,7 +107,9 @@ export function segmentComplete(segment, dump) {
   if (want.no != null) {
     const seq = (dump.seq || []).find((s) => s.no === want.no)
     // A recipe line gets its MAtricks after its cue is stored: a cut in between leaves the count right and a line short.
+    // A cue stored outside edit recipe mode (a toggle left on in Preview turns every one round) holds no lines.
     return Boolean(seq) && isOwnName(seq.name, want.label) && seq.cues >= want.cues && (seq.mats == null || seq.mats >= want.mats)
+      && (seq.lines == null || seq.lines >= want.lines)
   }
   return want.objects.every((o) => isOwnName(objectName(dump, o.ref), o.label) && presetOf(dump, o.ref)?.d !== 0)
 }
@@ -176,6 +182,7 @@ export function verifyPart(part, before, after) {
       // ponytail: a reader that cannot count cues passes on the name alone; the read is unproven on a console.
       // More cues than written is a bigger earlier build (full, then compact): only fewer is missing.
       else if (seq.cues != null && seq.cues < want.cues) problems.push(`Sequence ${want.no} has ${seq.cues} of ${want.cues} cues.`)
+      else if (seq.lines != null && seq.lines < want.lines) problems.push(`Sequence ${want.no} has ${seq.lines} of ${want.lines} recipe lines.`)
       else if (seq.mats != null && seq.mats < want.mats) problems.push(`Sequence ${want.no} has a MAtricks on ${seq.mats} of ${want.mats} recipe lines.`)
     } else {
       for (const o of want.objects) {

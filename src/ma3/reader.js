@@ -6,7 +6,7 @@
  * Frost1 channel sets (name, DMX from) so Build knows which one is open.
  * Read on onPC 2.5.1.1: the frost walk lists each type's Frost1 sets with DMXFrom in 24-bit steps (open 0 on
  * one type, open 8421504 on another); a cue counts when its No is above 0 (cue 0 and the off cue left out:
- * a 5-cue sequence read 5); `mats` counts recipe lines holding a MAtricks; a preset's `d` is the count
+ * a 5-cue sequence read 5); `lines` counts recipe lines and `mats` those holding a MAtricks; a preset's `d` is the count
  * GetPresetData gives (0 for a preset a blocked store left empty).
  *
  * It travels as command-line text (`Lua "..."` over OSC, the app's only way
@@ -221,22 +221,23 @@ local function read()
     local s = DataPool().Sequences[i]
     if s then
       push(seqUsed, i)
-      local cues, mats = nil, nil
+      local cues, mats, lines = nil, nil, nil
       pcall(function()
-        local n, m = 0, 0
+        local n, m, l = 0, 0, 0
         for _, c in ipairs(s:Children()) do
           if c:GetClass() == 'Cue' and (c.No or 0) > 0 then
             n = n + 1
             for _, part in ipairs(c:Children()) do
               for _, r in ipairs(part:Children()) do
+                l = l + 1
                 if r:Get('MAtricks') then m = m + 1 end
               end
             end
           end
         end
-        cues, mats = n, m
+        cues, mats, lines = n, m, l
       end)
-      push(seq, { no = i, name = s.Name, cues = cues, mats = mats })
+      push(seq, { no = i, name = s.Name, cues = cues, mats = mats, lines = lines })
     end
   end
   local mat, matSize = nil, nil
