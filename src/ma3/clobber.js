@@ -66,14 +66,12 @@ const ALLOWED = [
   `Set Selection MAtricks ${NAME} ${NUMBER}`,
   'Store MAtricks \\d+ /Overwrite',
   `Label MAtricks \\d+ ${NAME}`,
-  'MAtricks \\d+',
-  // Presets and recipes, layered layout (manual: keyword_store with /Universal and /Global, keyword_label,
-  // edit-recipe-mode, keyword_editrecipe, keyword_cook). Unproven on a console.
-  'Store Preset \\d+\\.\\d+ /(?:Universal|Global) /Overwrite',
+  // Presets and recipes, layered layout (manual: keyword_store, keyword_label, edit-recipe-mode,
+  // keyword_editrecipe, keyword_matricks "Assign MAtricks 4 At Cue 1 Part 0.1"), as read back on onPC 2.5.1.1.
+  'Store Preset \\d+\\.\\d+ /(?:Universal|Global) /Overwrite /NoConfirmation',
   `Label Preset \\d+\\.\\d+ ${NAME}`,
-  'Preset \\d+\\.\\d+',
   'EditRecipe',
-  'Cook Sequence \\d+ /Overwrite',
+  'Assign MAtricks \\d+ At Sequence \\d+ Cue \\d+ Part 0\\.\\d+',
 ].map((shape) => new RegExp(`^${shape}$`))
 
 /** Why a command list may not be sent or exported, or [] when it may. */

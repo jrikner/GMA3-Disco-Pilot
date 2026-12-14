@@ -396,9 +396,9 @@ export function buildShowPlan(session = {}) {
    * The layered layout, built with recipes (docs/adr/0001, amendment): the app first stores its own
    * presets (values and phasers, in Preview, the only programmer work) and its MAtricks; then every cue
    * is recipe lines only, each a group, a preset and (effects) a MAtricks, made in edit recipe mode
-   * (manual: edit-recipe-mode, keyword_editrecipe) and stored, and each sequence is cooked
-   * (keyword_cook). Relative pan/tilt offsets stay values inside the movement presets: they are offsets
-   * around the operator's position presets, not preset material. Unproven on a console.
+   * (manual: edit-recipe-mode, keyword_editrecipe) and stored; the store cooks the cue. Relative pan/tilt
+   * offsets stay values inside the movement presets: they are offsets around the operator's position
+   * presets, not preset material. Command shapes as read back on onPC 2.5.1.1.
    */
   function recipeLayers() {
     const own = [] // { ref, label } of every preset the plan stores
@@ -407,7 +407,9 @@ export function buildShowPlan(session = {}) {
       const ref = `${PRESET_POOLS[kind]}.${next[kind]++}`
       fresh()
       values()
-      cmd(`Store Preset ${ref} /${option} /Overwrite`)
+      // /NoConfirmation: without it a store can open a pop-up (store mode, or preset mode when the values
+      // suggest another) that blocks every later command, and only the last option counted (onPC 2.5.1.1).
+      cmd(`Store Preset ${ref} /${option} /Overwrite /NoConfirmation`)
       cmd(`Label Preset ${ref} ${quote(`DP ${label}`)}`)
       own.push({ ref, label: `DP ${label}` })
       return ref
@@ -509,8 +511,10 @@ export function buildShowPlan(session = {}) {
     }
 
     // ── Sequences: recipe lines only ────────────────────────────────────────
-    // A new group starts a new recipe selection (edit-recipe-mode); ClearSelection first, so a group
-    // left selected by the store before is not tapped off again.
+    // In edit recipe mode `At Preset p.n` makes a line for the selected group (a bare `Preset p.n` does not), and
+    // a group selected again starts its next line. `MAtricks n` does not attach to a line: after the store,
+    // `Assign MAtricks n At Sequence s Cue c Part 0.k` does, k counted in the order the lines were made, as a
+    // reference. Store cooks the cue, and so do Assign and a later change to a preset or MAtricks (onPC 2.5.1.1).
     const recipeSequence = (key, title, cues, after = () => {}) => {
       if (sequences[key] == null || !cues.length) return
       comment('')
@@ -521,16 +525,18 @@ export function buildShowPlan(session = {}) {
       for (const { cue, lines, text } of cues) {
         cmd('ClearSelection')
         cmd('Reset Selection MAtricks')
+        let group = null
         for (const line of lines) {
-          cmd(groupRef(line.group.maGroupName))
-          cmd(`Preset ${line.preset}`)
-          if (line.matricks) cmd(`MAtricks ${line.matricks}`)
+          if (line.group !== group) cmd(groupRef(line.group.maGroupName))
+          group = line.group
+          cmd(`At Preset ${line.preset}`)
         }
         store(key, cue)
+        // Right after its store, so a sequence cut short is short of cues, not of MAtricks on a cue it holds.
+        lines.forEach((line, k) => { if (line.matricks) cmd(`Assign MAtricks ${line.matricks} At Sequence ${sequences[key]} Cue ${cue} Part 0.${k + 1}`) })
         if (text) labelCue(key, cue, text)
       }
       cmd('EditRecipe')
-      cmd(`Cook Sequence ${sequences[key]} /Overwrite`)
       label(key)
       after()
     }

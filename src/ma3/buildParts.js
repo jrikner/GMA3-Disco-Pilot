@@ -22,7 +22,7 @@ export const BUILD_PART_PAUSE_MS = 3000
 const DEFINES = /^Store (MAtricks \d+|Preset \d+\.\d+)\b/
 const REFERS = /\b(?:MAtricks \d+|Preset \d+\.\d+)\b/g
 const STORE_SEQ = /^Store Sequence (\d+) Cue (\d+)\b/
-const NAMES_SEQ = /^(?:Label|Set|Cook) Sequence (\d+)\b/
+const NAMES_SEQ = /^(?:(?:Label|Set) Sequence|Assign MAtricks \d+ At Sequence) (\d+)\b/
 const NAMES_DEF = /^(?:Store|Label) (MAtricks \d+|Preset \d+\.\d+)\b/
 
 /**
@@ -46,8 +46,14 @@ export function scriptSegments(commands) {
   let pending = []
   for (const command of rest) {
     const key = keyOf(command)
-    if (!key) { pending.push(command); continue }
     const last = segments[segments.length - 1]
+    // The EditRecipe that closes a sequence's recipe mode is that sequence's, not the next one's.
+    if (command === 'EditRecipe' && last && last.lines.filter((c) => c === 'EditRecipe').length % 2) {
+      last.lines.push(...pending, command)
+      pending = []
+      continue
+    }
+    if (!key) { pending.push(command); continue }
     if (last?.key === key) last.lines.push(...pending, command)
     else segments.push({ key, lines: [...pending, command] })
     pending = []

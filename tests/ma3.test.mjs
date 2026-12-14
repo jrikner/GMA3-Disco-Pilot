@@ -136,9 +136,10 @@ test('layered plan: one sequence per layer, effect cues per MAtricks variant, MA
   // an effect cue is recipe lines: the mover group, the form's own preset, the variant's MAtricks
   const wings = cmds.indexOf(`Store Sequence 904 Cue ${effectCue(MOVEMENT_POOL, 'pan', 'wings2')} /Overwrite`)
   const pan = plan.presets.find((p) => p.label === 'DP Pan sweep').ref
-  assert.deepEqual(cmds.slice(cmds.lastIndexOf('ClearSelection', wings) + 1, wings).filter((c) => c !== 'Reset Selection MAtricks'), ['Group "Movers"', `Preset ${pan}`, `MAtricks ${plan.matricks.wings2}`])
+  assert.deepEqual(cmds.slice(cmds.lastIndexOf('ClearSelection', wings) + 1, wings).filter((c) => c !== 'Reset Selection MAtricks'), ['Group "Movers"', `At Preset ${pan}`])
+  assert.equal(cmds[wings + 1], `Assign MAtricks ${plan.matricks.wings2} At Sequence 904 Cue ${effectCue(MOVEMENT_POOL, 'pan', 'wings2')} Part 0.1`)
   assert.ok(!cmds.some((c) => c.startsWith('Call ')))
-  assert.ok(cmds.indexOf(`Store Preset ${pan} /Universal /Overwrite`) < wings, 'the preset is stored before the cue that uses it')
+  assert.ok(cmds.indexOf(`Store Preset ${pan} /Universal /Overwrite /NoConfirmation`) < wings, 'the preset is stored before the cue that uses it')
   // movement on the move master, dimmer and strobe on the beat master; strobe and hit outrank the effects
   assert.ok(cmds.includes('Attribute "Pan" At SpeedMaster 2'))
   assert.ok(cmds.includes('Attribute "Dimmer" At SpeedMaster 1'))
@@ -186,8 +187,8 @@ test('positions per group: each mover group cycles through its own presets; none
     return cmds.slice(cmds.lastIndexOf('ClearSelection', at) + 1, at).filter((c) => c !== 'Reset Selection MAtricks')
   }
   // recipe lines: each group with its own position preset
-  assert.deepEqual(cue(2), ['Group "Spots"', 'Preset 2.2', 'Group "Washes"', 'Preset 2.11'])
-  assert.deepEqual(cue(3), ['Group "Spots"', 'Preset 2.3', 'Group "Washes"', 'Preset 2.11'], 'a shorter list repeats; pars never take a position')
+  assert.deepEqual(cue(2), ['Group "Spots"', 'At Preset 2.2', 'Group "Washes"', 'At Preset 2.11'])
+  assert.deepEqual(cue(3), ['Group "Spots"', 'At Preset 2.3', 'Group "Washes"', 'At Preset 2.11'], 'a shorter list repeats; pars never take a position')
   const none = buildShowPlan({ fixtureGroups: groups })
   assert.equal(none.sequences.position, null)
   assert.ok(none.sequences.movement != null, 'movement still works without positions')

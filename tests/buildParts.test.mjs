@@ -33,6 +33,7 @@ function after(dump, commands) {
       seq.get(no).cues = seq.get(no).cueSet.size
     }
     if ((m = c.match(/^Label Sequence (\d+) "([^"]*)"$/))) seq.get(Number(m[1])).name = m[2]
+    if ((m = c.match(/^Assign MAtricks \d+ At Sequence (\d+) /))) seq.get(Number(m[1])).mats = (seq.get(Number(m[1])).mats ?? 0) + 1
     if ((m = c.match(/^Store MAtricks (\d+)/))) mat.set(Number(m[1]), mat.get(Number(m[1])) ?? { no: Number(m[1]), name: `MAtricks ${m[1]}` })
     if ((m = c.match(/^Label MAtricks (\d+) "([^"]*)"$/))) mat.get(Number(m[1])).name = m[2]
     if ((m = c.match(/^Label Master 3\.(\d+) "([^"]*)"$/))) speed.find((s) => s.no === Number(m[1])).name = m[2]
@@ -80,10 +81,10 @@ test('a part never splits a sequence, and a part using MAtricks holds their stor
   for (const part of parts) {
     const stores = new Set(part.commands.map((c) => c.match(/^Store Sequence (\d+)/)?.[1]).filter(Boolean))
     for (const no of stores) { assert.ok(!seen.has(no), `sequence ${no} in two parts`); seen.add(no) }
-    const applied = part.commands.filter((c) => /^MAtricks \d+$/.test(c)).map((c) => c.split(' ')[1])
+    const applied = part.commands.filter((c) => /^Assign MAtricks \d+ /.test(c)).map((c) => c.split(' ')[2])
     for (const no of applied) {
       assert.ok(part.commands.includes(`Store MAtricks ${no} /Overwrite`), `MAtricks ${no} stored in the part`)
-      assert.ok(part.commands.indexOf(`Store MAtricks ${no} /Overwrite`) < part.commands.indexOf(`MAtricks ${no}`))
+      assert.ok(part.commands.indexOf(`Store MAtricks ${no} /Overwrite`) < part.commands.findIndex((c) => c.startsWith(`Assign MAtricks ${no} `)))
     }
   }
 })
@@ -203,4 +204,17 @@ test('a part cut short inside edit recipe mode leaves the mode before Preview Of
 test('a sequence bigger than the part limit is one part, and the plan warns', () => {
   const big = splitParts(commandsOf(session), { max: 500 })
   assert.ok(big.warnings.some((w) => /^Sequence \d+ alone is \d+ commands, more than the 500/.test(w)), big.warnings.join(' '))
+})
+
+test('edit recipe mode opens and closes inside each sequence\'s own segment', () => {
+  for (const segment of scriptSegments(commandsOf(session)).segments) {
+    assert.equal(segment.lines.filter((c) => c === 'EditRecipe').length % 2, 0, segment.key)
+  }
+})
+
+test('the clobber check refuses the recipe shapes the console ignored', () => {
+  for (const line of ['Preset 2.1', 'MAtricks 901', 'Cook Sequence 903 /Overwrite', 'Store Preset 1.903 /Universal /Overwrite']) {
+    assert.ok(scriptProblems(['Preview On', line, 'Preview Off']).length, line)
+  }
+  assert.deepEqual(scriptProblems(['Preview On', 'At Preset 2.1', 'Assign MAtricks 901 At Sequence 903 Cue 1 Part 0.2', 'Store Preset 1.903 /Universal /Overwrite /NoConfirmation', 'Preview Off']), [])
 })
