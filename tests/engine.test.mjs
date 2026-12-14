@@ -6,7 +6,7 @@ import { buildShowPlan } from '../src/ma3/showPlan.js'
 import { TEST_VALUES, testCommand } from '../src/ma3/commands.js'
 import { getProfile } from '../src/profiles/genreProfiles.js'
 import { sectionRow } from '../src/engine/looks.js'
-import { TILES, layoutView, statusCommand, tileStates } from '../src/ma3/liveLayout.js'
+import { TILES, applyPress, layoutView, statusCommand, tileStates } from '../src/ma3/liveLayout.js'
 
 // The old 24-cue layout, kept as the fallback (`looks: 'cues'`); the layered engine is tested below.
 const plan = buildShowPlan({
@@ -1264,4 +1264,28 @@ test('a Test press fills every placeholder an action can hold, and refuses one i
   const colour = listActions(layeredPlan).find((a) => a.id.startsWith('colour:'))
   assert.match(testCommand(colour.command).command, /^Goto Sequence \d+ Cue 1 Fade 1$/)
   assert.deepEqual(testCommand('Go+ Sequence 12 {speed}'), { command: 'Go+ Sequence 12 {speed}', missing: ['speed'] })
+})
+
+test('layered: the console effect tiles switch the layers they stand for and show what the engine does', () => {
+  const { engine, take } = layeredRig()
+  engine.start()
+  engine.lockGenre('edm')
+  engine.triggerDrop()
+  take()
+  const disabled = {}
+  const controls = { toggleEffect: (key) => { disabled[key] = !disabled[key]; engine.setDisabled(key, disabled[key]) } }
+  const tile = (id) => tileStates(layoutView(engine.getState(), { disabled, layered: true }))[TILES.findIndex((t) => t.id === id)]
+  assert.ok(engine.getState().active.dimmer && engine.getState().active.movement)
+  assert.match(tile('fx:pulse'), /^2\.Dim Pulse$/, 'a running dimmer effect shows on')
+  assert.ok(applyPress('fx:pulse', controls, { layered: true }))
+  assert.ok(take().includes(`Off Sequence ${layeredPlan.sequences.dimmer}`))
+  assert.equal(engine.getState().active.dimmer, false)
+  assert.match(tile('fx:pulse'), /^4\.Dim Pulse OFF$/)
+  applyPress('fx:tilt', controls, { layered: true })
+  assert.equal(engine.getState().active.movement, false)
+  for (const id of ['fx:circle', 'fx:pan', 'fx:tilt']) assert.match(tile(id), / OFF$/, id)
+  // The 24-cue layout keeps its own keys.
+  const pressed = []
+  applyPress('fx:pan', { toggleEffect: (key) => pressed.push(key) })
+  assert.deepEqual(pressed, ['pan'])
 })

@@ -72,6 +72,11 @@ const GENRE_TILE_LABELS = {
 
 export const EFFECT_KEYS = ['pulse', 'circle', 'pan', 'tilt']
 const EFFECT_LABELS = { pulse: 'Dim Pulse', circle: 'Move Circle', pan: 'Move Pan', tilt: 'Move Tilt' }
+// ponytail: the tiles keep their 24-cue names (installed layouts press `fx:pulse`); in the layered show a
+// tile drives the layer it stands for, and beam and strobe have no tile. Plan-aware tiles need a new install.
+const LAYERED_EFFECT = { pulse: 'dimmer', circle: 'movement', pan: 'movement', tilt: 'movement' }
+/** The engine's effect key a tile stands for. */
+export const effectKey = (tileKey, layered) => (layered ? LAYERED_EFFECT[tileKey] : tileKey)
 
 const UNIT = 100 // one grid column, in layout units
 const ROW = 80
@@ -124,7 +129,7 @@ export function tileStates(view = {}) {
   const {
     bpm = 0, manualBpm = null, genre = null, lockedGenre = null, variant = 0,
     active = {}, disabled = {}, blackout = false, frozen = false, inDrop = false,
-    white = false, capturing = false,
+    white = false, capturing = false, layered = false,
   } = view
   const genreLabel = GENRE_TILE_LABELS[genre] || 'No genre'
 
@@ -157,8 +162,9 @@ export function tileStates(view = {}) {
     } else if (kind === 'freeze') {
       color = frozen ? COLORS.warn : COLORS.idle
     } else if (kind === 'fx') {
-      color = disabled[arg] ? COLORS.alert : (active[arg] && !blackout ? COLORS.on : COLORS.idle)
-      text = `${EFFECT_LABELS[arg]}${disabled[arg] ? ' OFF' : ''}`
+      const key = effectKey(arg, layered)
+      color = disabled[key] ? COLORS.alert : (active[key] && !blackout ? COLORS.on : COLORS.idle)
+      text = `${EFFECT_LABELS[arg]}${disabled[key] ? ' OFF' : ''}`
     }
     return `${color}.${tileText(text)}`
   })
@@ -183,7 +189,7 @@ export function statusCommand(states, previous = [], { full = false, host = '', 
  * so a press on the console and a click in the app are the same thing.
  * @returns {boolean} whether the action was known
  */
-export function applyPress(action, controls) {
+export function applyPress(action, controls, { layered = false } = {}) {
   const [kind, arg] = String(action ?? '').trim().split(':')
   if (kind === 'auto') controls.unlockGenre()
   else if (kind === 'lock' && GENRES.includes(arg)) controls.lockGenre(arg)
@@ -193,7 +199,7 @@ export function applyPress(action, controls) {
   else if (kind === 'blackout') controls.toggleBlackout()
   else if (kind === 'freeze') controls.toggleFreeze()
   else if (kind === 'resync') controls.resync()
-  else if (kind === 'fx' && EFFECT_KEYS.includes(arg)) controls.toggleEffect(arg)
+  else if (kind === 'fx' && EFFECT_KEYS.includes(arg)) controls.toggleEffect(effectKey(arg, layered))
   else return false
   return true
 }

@@ -16,14 +16,16 @@ const TICK_MS = 1000 // at most one status command a second reaches the console
 const DROP_LOG_EVERY = 100 // a flood of foreign presses must not push the commands out of the log
 
 /**
- * @param {{ enabled: boolean, white: boolean, controls: object }} options
- *   `controls` are the dashboard's own actions (see applyPress).
+ * @param {{ enabled: boolean, white: boolean, layered: boolean, controls: object }} options
+ *   `controls` are the dashboard's own actions (see applyPress); `layered`: the plan is the layered show.
  */
-export default function useLiveLayout({ enabled, white, controls }) {
+export default function useLiveLayout({ enabled, white, layered, controls }) {
   const controlsRef = useRef(controls)
   controlsRef.current = controls
   const whiteRef = useRef(white)
   whiteRef.current = white
+  const layeredRef = useRef(layered)
+  layeredRef.current = layered
 
   useEffect(() => {
     const api = typeof window !== 'undefined' ? window.electronAPI : null
@@ -42,6 +44,7 @@ export default function useLiveLayout({ enabled, white, controls }) {
         disabled: overrides.disabledPhasers,
         white: whiteRef.current,
         capturing: live.isCapturing,
+        layered: layeredRef.current,
       }))
       const full = Date.now() - lastFull >= KEEPALIVE_MS
       const status = oscClient.getStatus()
@@ -69,7 +72,7 @@ export default function useLiveLayout({ enabled, white, controls }) {
         if (dropped % DROP_LOG_EVERY === 1) oscClient.note(`Ignored a layout press from ${from || 'an unknown address'}: only the console may press (${dropped} ignored)`)
         return
       }
-      if (!applyPress(args?.[0], controlsRef.current)) return
+      if (!applyPress(args?.[0], controlsRef.current, { layered: layeredRef.current })) return
       // Show the result of a press right away instead of on the next tick.
       clearTimeout(soon)
       soon = setTimeout(push, 80)
