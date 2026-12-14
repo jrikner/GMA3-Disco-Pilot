@@ -130,3 +130,15 @@ test('steady pink noise sends no detected tempo to the console', () => {
   const detected = tempoSent(pinkRun.sent).filter((s) => !/BPM (60|30)$/.test(s.command)) // the fallback 120 at the breakdown rate
   assert.deepEqual(detected, [], show(detected))
 })
+
+// The owner's rule end to end: the verse, then the audio stops; breakdown within QUIET_TO_BREAKDOWN_MS (3 s), with no movement or strobe after.
+test('verse then silence: breakdown within 3 s of the audio stopping', () => {
+  const stop = 12 * BAR
+  const samples = new Float32Array(Math.floor((stop + 8) * SR))
+  samples.set(track().subarray(0, Math.floor(stop * SR)))
+  const { sent, sections } = play(samples)
+  const log = sections.map((e) => `${e.t.toFixed(2)} ${e.section}`).join(', ')
+  const breakdown = sections.find((e) => e.section === 'breakdown' && e.t > stop - 0.5)
+  assert.ok(breakdown && breakdown.t <= stop + 3.2, log)
+  assert.ok(!sent.some((s) => s.t > breakdown.t && (s.action.startsWith('movement:') || s.action === 'on:strobe')), log)
+})

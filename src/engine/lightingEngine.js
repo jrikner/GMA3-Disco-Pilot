@@ -17,7 +17,7 @@
  */
 
 import { getProfile } from '../profiles/genreProfiles.js'
-import { createSectionDetector } from '../audio/sectionDetector.js'
+import { QUIET_LEVEL, QUIET_TO_BREAKDOWN_MS, createSectionDetector } from '../audio/sectionDetector.js'
 import {
   GENRES, fillTemplate, gotoCue, sequenceLevel, sequenceOff, sequenceOn, speedMasterBpm,
 } from '../ma3/commands.js'
@@ -61,6 +61,10 @@ const SECTION_LOOK_MIN_BARS = 1
 // up): after a new song identity, automatic song changes wait this long. Next Look always works.
 const SONG_SETTLE_MS = 20000
 const SPEED_MASTER_MAX_BPM = 225 // speed masters accept 0–225 BPM (commands.js)
+// The owner's rule: silent, or far below the song's running level (QUIET_LEVEL), for QUIET_TO_BREAKDOWN_MS
+// is a breakdown. ponytail: the running level is a slow EMA of rms (~20 s), so a whole song 20 dB quieter
+// than the last reads as quiet until the EMA catches up (about a minute); a per-song reference if that bites.
+const LEVEL_EMA = 0.005 // per frame
 
 /** bpm × rate, halving the rate until it fits on a speed master, so a fast rate stays on the beat. */
 export function fitRate(bpm, rate) {
@@ -146,6 +150,8 @@ export function createLightingEngine({
     previousIdentity: null,
     shownMatricks: {}, // effect layer → the variant it last ran with
     drops: 0, // drops in this song so far: verses step up after the first
+    quietSince: null, // the first frame of the current silent or far-below-level stretch
+    level: 0, // the song's running level (rms)
   }
   let hitTimer = null
   let bpmWindow = [] // [{ t, bpm }] of recent non-silent frames
@@ -560,14 +566,33 @@ export function createLightingEngine({
     /** Called ~10×/s with the BPM detector frame. */
     onFrame(frame = {}) {
       if (!state.running || state.frozen) return
+      const t = now()
+      // Quiet from the first silent or far-below-level frame (the detector calls it silent only ~3 s in).
+      const rms = Number.isFinite(frame.rms) ? frame.rms : null
+      if (frame.isSilent || (rms != null && state.level > 0 && rms < QUIET_LEVEL * state.level)) state.quietSince ??= t
+      else state.quietSince = null
+      if (rms != null && !frame.isSilent) state.level = state.level ? state.level + LEVEL_EMA * (rms - state.level) : rms
+      const quietLong = state.quietSince != null && t - state.quietSince >= QUIET_TO_BREAKDOWN_MS
       if (frame.isSilent) {
-        // silence would read as an endless breakdown: start the sections afresh after it
-        resetSections()
         bpmWindow = []
-        songDetector.update({ nowMs: now(), isSilent: true })
+        songDetector.update({ nowMs: t, isSilent: true })
+        // Past the owner's limit: breakdown, and the sections start afresh (a new detector starts in breakdown).
+        if (quietLong) {
+          const was = state.section
+          resetSections()
+          state.level = 0 // the next sound sets the level anew
+          state.section = 'breakdown'
+          if (was !== 'breakdown') {
+            state.sectionSince = t
+            if (!state.blackout) {
+              emit('sectionChanged', '', { section: 'breakdown' })
+              onEvent({ type: 'sectionChanged', section: 'breakdown', confidence: 0 })
+              layered() ? applyLayers() : applySequences()
+            }
+          }
+        }
         return
       }
-      const t = now()
       if (Number.isFinite(frame.bpm) && frame.bpm > 0 && (frame.tempoConfidence ?? 1) >= BPM_MIN_CONFIDENCE) {
         // A median over a short window ignores wobble and one-frame outliers,
         // and still follows a real tempo change within about half the window.
@@ -580,17 +605,23 @@ export function createLightingEngine({
       if (song.changed && layered() && !state.blackout) newSong(song.reason)
 
       sectionDetector ??= createSections() // no genre: a genre change mid-song keeps the section
-      const section = sectionDetector.update({ ...frame, bpm: effectiveBpm(), nowMs: t })
-      if (section.changed) state.sectionSince = t
+      const detected = sectionDetector.update({ ...frame, bpm: effectiveBpm(), nowMs: t })
+      // Far below the level for too long: breakdown whatever the detector says, until the level returns.
+      const section = quietLong && detected.section !== 'breakdown'
+        ? { ...detected, section: 'breakdown', dropConfirmed: false, dropStrength: 0, buildProgress: 0 }
+        : detected
+      // the detector's own change, or the quiet rule starting or ending (a fresh detector after silence starts in breakdown too)
+      const changed = section.section !== state.section && (state.section != null || detected.changed)
+      if (changed) state.sectionSince = t
       state.section = section.section
       state.dropConfirmed = section.dropConfirmed === true
       state.dropStrength = section.dropStrength ?? 0
       state.buildProgress = section.buildProgress
-      state.buildPeak = section.section === 'build' ? Math.max(section.changed ? 0 : state.buildPeak, section.buildProgress) : 0
+      state.buildPeak = section.section === 'build' ? Math.max(changed ? 0 : state.buildPeak, section.buildProgress) : 0
       state.sectionConfidence = section.confidence
 
       if (state.blackout) return
-      if (section.changed) {
+      if (changed) {
         emit('sectionChanged', '', { section: section.section })
         onEvent({ type: 'sectionChanged', section: section.section, confidence: section.confidence })
         if (section.section === 'drop' && dropActs()) {

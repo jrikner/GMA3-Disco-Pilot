@@ -19,7 +19,7 @@ _Avoid_: riser, build-up.
 
 **Drop**: the moment the full groove returns after a build or breakdown, and the bars that follow it.
 
-**Breakdown**: energy and kick fall away. What the operator calls a "break".
+**Breakdown**: energy and kick fall away. What the operator calls a "break". Music that goes quiet for more than a few seconds is a breakdown too.
 _Avoid_: break (ambiguous with breakbeat), bridge.
 
 **Energy**: how intense the music is right now, independent of section.

@@ -344,20 +344,23 @@ test('sections: a genre that does not act on drops tracks the section but fires 
   assert.equal(inDrop, false)
 })
 
-test('sections: silent frames send nothing and clear the section', () => {
-  const { engine, sent, advance } = rig({ actions: { sectionChanged: 'Section {section}', buildProgress: 'Build {progress}' } })
+test('sections: silence sends nothing until the owner\'s limit, then only the breakdown', () => {
+  const { engine, sent, advance, now } = rig({ actions: { sectionChanged: 'Section {section}', buildProgress: 'Build {progress}' } })
   engine.start()
   engine.lockGenre('hiphop')
   playSong(engine, advance, plantedSong().filter((f) => f.t < 20))
   assert.equal(engine.getState().section, 'verse')
   sent.length = 0
+  const quietFrom = now() + FRAME_MS
   const r = seeded(3)
   for (let i = 0; i < 300; i++) {
     advance(FRAME_MS)
     engine.onFrame(frame({ isSilent: true, lowBandEnergy: r(), midBandEnergy: r(), spectralFlux: r() * 5 }))
   }
-  assert.deepEqual(sent, [])
-  assert.equal(engine.getState().section, null)
+  // quiet for more than a few seconds goes to breakdown (QUIET_TO_BREAKDOWN_MS), once
+  assert.deepEqual(sent.map((s) => s.command), ['Section breakdown'])
+  assert.ok(sent[0].t - quietFrom >= 3000 && sent[0].t - quietFrom < 3000 + FRAME_MS, `after ${sent[0].t - quietFrom} ms`)
+  assert.equal(engine.getState().section, 'breakdown')
 })
 
 test('the action list names the section actions', () => {
@@ -852,7 +855,11 @@ test('sections: a genre change mid-song keeps the section detector; stop and sil
   engine.onFrame(frame({ isSilent: true }))
   advance(100)
   engine.onFrame(frame())
-  assert.equal(made, 2, 'after silence')
+  assert.equal(made, 1, 'a short silence keeps the sections')
+  for (let i = 0; i < 31; i++) { advance(100); engine.onFrame(frame({ isSilent: true })) }
+  advance(100)
+  engine.onFrame(frame())
+  assert.equal(made, 2, 'after a silence past QUIET_TO_BREAKDOWN_MS')
   engine.stop()
   engine.start()
   engine.onFrame(frame())
@@ -1048,4 +1055,64 @@ test('layered fades: resync sends the master levels after the cues', () => {
     const raise = cmds.findIndex((c) => c.startsWith(`FaderMaster Sequence ${seq} At ${level}`))
     assert.ok(goto >= 0 && raise > goto, `${seq}: ${cmds.join(' · ')}`)
   }
+})
+
+// The owner's rule: quiet for more than a few seconds goes to breakdown (QUIET_TO_BREAKDOWN_MS, 3 s).
+function quietRig(script = [{ until: Infinity, section: 'verse' }]) {
+  let made = 0
+  const r = layeredRig(3, { createSections: () => { made++; return scriptedSections(script)() } })
+  r.engine.start()
+  r.engine.lockGenre('edm')
+  r.engine.setManualBpm(120)
+  for (let i = 0; i < 50; i++) { r.advance(100); r.engine.onFrame(frame({ bpm: 120, rms: 0.2 })) }
+  r.sent.length = 0
+  const run = (ms, extra) => { for (let i = 0; i < ms / 100; i++) { r.advance(100); r.engine.onFrame(frame({ bpm: 120, rms: 0.2, ...extra })) } }
+  return { ...r, run, made: () => made }
+}
+
+test('quiet: 2 s of silence mid-verse keeps the verse and the detector', () => {
+  const { engine, sent, run, made } = quietRig()
+  assert.equal(engine.getState().section, 'verse')
+  run(2000, { isSilent: true })
+  run(2000)
+  assert.equal(engine.getState().section, 'verse')
+  assert.ok(!sent.some((s) => s.action === 'off:movement' || /At 0 Fade/.test(s.command)), sent.map((s) => s.command).join(' · '))
+  assert.equal(made(), 1)
+})
+
+test('quiet: 4 s of silence goes to breakdown with its fade, and emits no movement and no strobe', () => {
+  const { engine, sent, run, now } = quietRig()
+  const from = now()
+  run(4000, { isSilent: true })
+  assert.equal(engine.getState().section, 'breakdown')
+  const at = sent.find((s) => /FaderMaster Sequence \d+ At 0 Fade 2$/.test(s.command))?.t
+  assert.ok(at - from >= 3000 && at - from <= 3200, `breakdown after ${at - from} ms`) // 4 beats at 120 BPM
+  assert.ok(!sent.some((s) => s.action.startsWith('movement:') || s.action === 'on:strobe'), sent.map((s) => s.command).join(' · '))
+  assert.equal(engine.getState().active.movement, false)
+  assert.ok(!engine.getState().active.strobe)
+})
+
+test('quiet: a level far below the running level for 4 s is a breakdown too; 2 s is not', () => {
+  const { engine, run } = quietRig()
+  run(2000, { rms: 0.005 })
+  run(1000)
+  assert.equal(engine.getState().section, 'verse')
+  run(4000, { rms: 0.005 })
+  assert.equal(engine.getState().section, 'breakdown')
+  run(500) // the level is back: the detector (verse here) decides again
+  assert.equal(engine.getState().section, 'verse')
+})
+
+test('quiet: signal returning leaves breakdown through the detector, which starts from breakdown', () => {
+  // the fresh detector after the silence plays 4 s of breakdown, then verse
+  const { engine, run, made } = quietRig([{ until: 4000, section: 'breakdown' }, { until: Infinity, section: 'verse' }])
+  run(4000) // the first detector reaches its verse
+  assert.equal(engine.getState().section, 'verse')
+  run(4000, { isSilent: true })
+  assert.equal(engine.getState().section, 'breakdown')
+  run(2000)
+  assert.equal(made(), 2)
+  assert.equal(engine.getState().section, 'breakdown', 'not a cold verse')
+  run(3000)
+  assert.equal(engine.getState().section, 'verse', 'the detector moved on')
 })

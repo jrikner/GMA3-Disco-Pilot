@@ -25,6 +25,12 @@
  *
  * Loudness ("loud") is rms against a high percentile of its own slow EMA, like the bass.
  *
+ * Quiet: the loudness (not only the bass) held far below the track's own reference for
+ * QUIET_TO_BREAKDOWN_MS turns a verse or drop into a breakdown at once, whatever the dwell (a build stays a
+ * build, so the drop out of it is still confirmed; the engine shows it as a breakdown meanwhile). NEW: QUIET_TO_BREAKDOWN_MS is the
+ * owner's rule ("quiet for more than a few seconds must go to breakdown"), not fitted; QUIET_LEVEL, how far
+ * below counts as quiet, was set by hand (-20 dB) and not swept either. The engine applies the same rule.
+ *
  * Constants marked "fitted" were swept on the eval tuning set (11 tracks, 5 genres);
  * the others were set from the definitions and left alone. Fitted: BASS_AWAY, THIN, AWAY_S,
  * BASS_BACK, QUIET_BARS, HEARD_BARS, STEP_FROM, STEP_TO, BUILD_RISE, ARM_BACK, ARM_FRAMES,
@@ -72,6 +78,8 @@ const DWELL_BARS = 2      // no section change sooner than this, unless a drop f
 const RISE_BARS = 2       // the build evidence (rising flux) holds this long before build starts; gone this long, it ends
 const CONFIRM_BARS = 4    // an unconfirmed drop out of a quiet stretch this long has dropStrength 1
 const STEP_BARS = 0.5     // fitted: un-armed (a step from a thin verse), the step must hold this long
+export const QUIET_TO_BREAKDOWN_MS = 3000 // the owner's rule, not fitted: quiet this long is a breakdown
+export const QUIET_LEVEL = 0.1 // set, not fitted: loudness under this share of the reference is quiet
 
 // Bar length from a tempo folded into 90..180 bpm, so a half-time reading does not double it.
 const barMs = (bpm) => { let b = bpm > 0 ? bpm : 120; while (b < 90) b *= 2; while (b > 180) b /= 2; return 240000 / b }
@@ -103,6 +111,7 @@ export function createSectionDetector() {
   let loud = 0, risingSince = null, fallingSince = null, softSince = null, buildStart = null, progress = 0
   let dropConfirmed = false, dropStrength = 0
   let leftAt = null // when the bass left, for this quiet stretch
+  let hushSince = null // when the loudness fell far below its reference
   const bassRef = reference(), loudnessRef = reference()
   let loudRef = 0
 
@@ -154,9 +163,12 @@ export function createSectionDetector() {
     risingSince = trend && flux > BUILD_RISE * levels[0][1] ? (risingSince ?? now) : null
     fallingSince = trend && flux < BUILD_FALL * levels[0][1] ? (fallingSince ?? now) : null
     softSince = section === 'drop' && loud < DROP_FALL * loudRef ? (softSince ?? now) : null
+    hushSince = loudRef > 0 && rms < QUIET_LEVEL * loudRef ? (hushSince ?? now) : null // the frame's own level: no EMA lag
+    const hushed = hushSince != null && now - hushSince >= QUIET_TO_BREAKDOWN_MS
 
     let next = section
     if (landed) next = 'drop'
+    else if (hushed && !quiet) next = 'breakdown' // a build that goes quiet stays a build (the pause before a drop)
     else if (quiet) {
       if (backSince != null && now - backSince >= BACK_S * 1000) next = heard && now - quietSince >= QUIET_BARS * bar && full ? 'drop' : 'verse'
       else if (!heard && awaySince == null && now - presentSince >= INIT_BARS * bar && (frame.tempoConfidence ?? 0) >= GROOVE_TC) next = 'verse'
@@ -170,7 +182,7 @@ export function createSectionDetector() {
       next = 'verse'
     }
     // a section holds DWELL_BARS, unless a drop fires or the bass is back (a breakdown that was only a dip)
-    if (next !== section && next !== 'drop' && !(quiet && next === 'verse') && now - since < DWELL_BARS * bar) next = section
+    if (next !== section && next !== 'drop' && !(quiet && next === 'verse') && !(hushed && !quiet) && now - since < DWELL_BARS * bar) next = section
 
     // the first bass of a track only sets the reference: it is verse, not a drop
     if (!quiet && now - since >= HEARD_BARS * bar) heard = true

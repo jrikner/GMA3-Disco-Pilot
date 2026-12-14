@@ -189,3 +189,17 @@ test('steady pink noise yields no section change and no drop', () => {
   }
   assert.deepEqual(runAudio(out), { changes: 0, sections: ['breakdown'] })
 })
+
+// The owner's rule (QUIET_TO_BREAKDOWN_MS, not fitted): everything 20 dB down for 3 s is a breakdown, even inside the 2-bar dwell.
+test('a level far below the reference for 3 s is a breakdown, regardless of the dwell', () => {
+  const quietAt = 8.6 // the verse began about 8.3 s in, so the dwell and the bass rule hold it until about 12 s
+  const frames = planted().filter((f) => f.nowMs < 16000).map((f) => (f.nowMs >= quietAt * 1000
+    ? { ...f, lowBandEnergy: f.lowBandEnergy * 0.01, midBandEnergy: f.midBandEnergy * 0.01, rms: f.rms * 0.01, spectralFlux: f.spectralFlux * 0.01 }
+    : f))
+  const { changes } = run(frames)
+  const verse = changes.find((c) => c.section === 'verse')
+  assert.ok(verse && verse.t < quietAt, JSON.stringify(changes))
+  const breakdown = changes.find((c) => c.section === 'breakdown' && c.t > quietAt)
+  assert.ok(breakdown && breakdown.t >= quietAt + 3 && breakdown.t <= quietAt + 3 + 2 * FRAME_MS / 1000, JSON.stringify(changes))
+  assert.ok(breakdown.t - verse.t < 2 * BAR_S, 'inside the dwell')
+})
