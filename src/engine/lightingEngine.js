@@ -596,7 +596,14 @@ export function createLightingEngine({
   return {
     /** @param {{ plan: object, actions?: object, fallbackGenre?: string }} config */
     configure(config = {}) {
-      if (config.plan !== undefined) plan = config.plan
+      if (config.plan !== undefined && config.plan !== plan) {
+        plan = config.plan
+        // stop() keeps the song's choices across a Setup visit; a plan built another way may lack them
+        // (a compact library after a full one): pick again what it did not build before anything is sent.
+        const variants = built()
+        if (variants.length && !variants.includes(state.matricks)) state.matricks = nextVariant()
+        if (state.identity && state.identity.position != null && state.identity.position >= (plan?.positions ?? 0)) state.identity = null
+      }
       if (config.actions !== undefined) actions = config.actions || {}
       if (config.fallbackGenre && GENRES.includes(config.fallbackGenre)) {
         fallbackGenre = config.fallbackGenre

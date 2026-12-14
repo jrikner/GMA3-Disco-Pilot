@@ -2,10 +2,10 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createLightingEngine, listActions, lookHoldBeats, movementBpm } from '../src/engine/lightingEngine.js'
 import { QUIET_TO_BREAKDOWN_MS } from '../src/audio/sectionDetector.js'
-import { buildShowPlan } from '../src/ma3/showPlan.js'
+import { buildShowPlan, parseScriptText, scriptToText } from '../src/ma3/showPlan.js'
 import { TEST_VALUES, testCommand } from '../src/ma3/commands.js'
 import { getProfile } from '../src/profiles/genreProfiles.js'
-import { sectionRow } from '../src/engine/looks.js'
+import { COMPACT_MATRICKS, sectionRow } from '../src/engine/looks.js'
 import { frameStep } from '../src/dashboard/frameStep.js'
 import { createGenrePipeline } from '../src/audio/genreHeuristics.js'
 import { TILES, applyPress, layoutView, statusCommand, tileStates } from '../src/ma3/liveLayout.js'
@@ -1252,6 +1252,36 @@ test('freeze: a drop then Freeze still ends the strobe at its deadline and relea
     assert.ok(sent[0].t - 1_005_000 <= 8100, `strobe off at ${sent[0].t}`)
     assert.equal(engine.getState().active.hit, false)
   }
+})
+
+test('a new plan (compact library, another block) after a full one: every cue the engine asks for was built', () => {
+  const groups = [
+    { maGroupName: 'Movers', attributes: { pt: true, rgb: true, zoom: true } },
+    { maGroupName: 'Pars', attributes: { rgb: true } },
+  ]
+  const full = buildShowPlan({ fixtureGroups: groups, show: { positionPreset: '2.1, 2.2, 2.3' } })
+  const compact = buildShowPlan({ fixtureGroups: groups, show: { library: 'compact', seqStart: 951 } })
+  const stored = new Set(parseScriptText(scriptToText(compact.script)).map((c) => c.match(/^Store Sequence (\d+) Cue (\d+)/)).filter(Boolean).map((m) => `${m[1]}/${m[2]}`))
+  let checked = 0
+  for (let seed = 1; seed < 40; seed++) {
+    const { engine, sent, advance } = layeredRig(seed, { plan: full })
+    engine.start()
+    engine.lockGenre('edm')
+    engine.triggerDrop()
+    if (COMPACT_MATRICKS.includes(engine.getState().matricks) && engine.getState().identity.position === 0) continue
+    checked++
+    engine.stop()
+    engine.configure({ plan: compact })
+    sent.length = 0
+    engine.start()
+    engine.triggerDrop()
+    for (let i = 0; i < 100; i++) { advance(100); engine.onFrame(frame({ bpm: 120, rms: 0.2 })) }
+    for (const { command } of sent) {
+      const m = command.match(/^Goto Sequence (\d+) Cue (\d+)/)
+      if (m) assert.ok(stored.has(`${m[1]}/${m[2]}`), `seed ${seed}: ${command} was not built`)
+    }
+  }
+  assert.ok(checked > 5, `${checked} seeds kept a choice the compact plan lacks`)
 })
 
 test('freeze through the dashboard\'s frame step: frames stop at the guard and the strobe still ends at its bars', () => {
