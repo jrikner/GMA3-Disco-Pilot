@@ -5,7 +5,7 @@
  */
 
 import { DEFAULT_SHOW_CONFIG, MATRICKS_POOL_SIZE, NAMED_COLORS, SEQUENCE_SLOTS, hslToRgbPercent } from './showPlan.js'
-import { DEFAULT_CHECKED_RANGE, speedMasterUntouched } from './clobber.js'
+import { DEFAULT_CHECKED_RANGE, isOwnPresetName, speedMasterUntouched } from './clobber.js'
 import { MATRICKS_POOL } from '../engine/looks.js'
 
 // Groups that are a slice of another group make poor default picks.
@@ -254,12 +254,15 @@ export function recommend(dump, show = DEFAULT_SHOW_CONFIG) {
   const colors = recommendColors(dump)
   const groups = recommendGroups(dump)
   const ticked = groups.filter((g) => g.recommended).map((g) => g.no)
+  // Never the app's own presets as positions: its movement presets are relative phasers.
+  // ponytail: by label only; the reader does not say whether a preset holds a phaser or relative values.
+  const operatorPos = { ...dump, pos: (dump.pos || []).filter((p) => !isOwnPresetName(p.name)) }
   return {
     groups,
     colors,
     usePresets: Object.keys(colors).length >= 6 && uncoveredGroups({ groups, colors }, ticked).length === 0,
-    position: recommendPosition(dump),
-    groupPositions: recommendGroupPositions(dump, groups),
+    position: recommendPosition(operatorPos),
+    groupPositions: recommendGroupPositions(operatorPos, groups),
     numbers: recommendNumbers(dump, { ...DEFAULT_SHOW_CONFIG, ...show }),
   }
 }

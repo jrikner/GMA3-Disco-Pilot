@@ -4,6 +4,7 @@ import fs from 'node:fs'
 import { buildPingCommand, buildReaderCommands, readerSource } from '../src/ma3/reader.js'
 import { createAssembler, pickReplyAddress } from '../src/ma3/importShow.js'
 import { recommend, buildPatch, classifyType, presetRgb, uncoveredGroups } from '../src/ma3/recommend.js'
+import { buildShowPlan } from '../src/ma3/showPlan.js'
 
 // A real answer from onPC 2.5.1.1 (scripts/capture-show-dump.mjs).
 const captured = JSON.parse(fs.readFileSync(new URL('./fixtures/show-dump.json', import.meta.url)))
@@ -197,4 +198,15 @@ test('positions: a global preset still reaches a mixed group it holds, even when
   const groups = dump.groups.map((g) => (g.no === 16 ? { ...g, t: [[18, 20], [1, 8]], n: 28 } : g))
   const rec = recommend({ ...dump, groups, pos: [{ no: 5, name: 'Home', m: 'Global', ty: [1], gr: [16] }] })
   assert.deepEqual((rec.groupPositions[16] || []).map((p) => p.name), ['Home'])
+})
+
+test('positions: never the app\'s own movement presets, from an import or from saved settings', () => {
+  const pos = [{ no: 1, name: 'Home', m: 'Universal', ty: [1] }, { no: 901, name: 'DP Circle', m: 'Universal', ty: [1] }, { no: 902, name: 'DP Pan sweep', m: 'Universal', ty: [1] }]
+  const rec = recommend({ ...dump, pos })
+  for (const list of Object.values(rec.groupPositions)) assert.deepEqual(list.map((p) => p.preset), ['2.1'])
+  assert.deepEqual([rec.position, ...rec.position.more].map((p) => p.preset), ['2.1'])
+  // A list saved by an earlier import still names them: the plan leaves them out.
+  const show = { groupPositions: { Movers: '2.1, 2.901, 2.902' }, positionPreset: '2.901, 2.1' }
+  const plan = buildShowPlan({ fixtureGroups: [{ maGroupName: 'Movers', attributes: { pt: true, rgb: true } }], show })
+  assert.equal(plan.positions, 1)
 })

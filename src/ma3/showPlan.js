@@ -267,10 +267,17 @@ export function buildShowPlan(session = {}) {
   const movers = groups.filter((g) => g.attributes?.pt)
   const colorGroups = groups.filter(hasColor)
   const seqStart = Math.max(1, Math.floor(Number(config.seqStart) || DEFAULT_SHOW_CONFIG.seqStart))
-  const positions = movers.length ? positionList(config.positionPreset) : []
+  // The app's own movement presets (Position pool, from seqStart) are relative phasers, never a position:
+  // a list saved from an import of an earlier Disco Pilot build may still name them.
+  const notOwnMove = (ref) => {
+    const [pool, no] = ref.split('.').map(Number)
+    return !(pool === PRESET_POOLS.position && no >= seqStart && no < seqStart + MOVEMENT_POOL.length)
+  }
+  const usablePositions = (text) => positionList(text).filter(notOwnMove)
+  const positions = movers.length ? usablePositions(config.positionPreset) : []
   // Each mover group's own position presets (the operator's, never invented), else the shared list.
   const ownPositions = Object.keys(config.groupPositions || {}).length > 0
-  const groupPositions = (g) => positionList(config.groupPositions?.[g.maGroupName] ?? config.positionPreset)
+  const groupPositions = (g) => usablePositions(config.groupPositions?.[g.maGroupName] ?? config.positionPreset)
   const positionCount = ownPositions ? Math.max(0, ...movers.map((g) => groupPositions(g).length)) : positions.length
   const beat = Number(config.beatSpeedMaster) || 1
   const move = Number(config.moveSpeedMaster) || 2
