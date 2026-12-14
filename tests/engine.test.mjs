@@ -1289,9 +1289,10 @@ test('frame step: a tempo genre found under a lock reaches the display and the e
   engine.start()
   const pipeline = createGenrePipeline()
   let live = 'unknown', locked = 'rock'
+  const memo = {}
   const applyGenre = (genre) => { live = genre; engine.onGenre(genre) }
   engine.lockGenre('rock')
-  const step = () => frameStep(frame({ bpm: 90 }), { frozen: false, locked, published: live, pipeline, applyGenre, engine })
+  const step = () => frameStep(frame({ bpm: 90 }), { frozen: false, locked, memo, pipeline, applyGenre, engine })
   for (let i = 0; i < 60; i++) step()
   assert.equal(pipeline.genre, 'hiphop', 'the fallback picked a genre under the lock')
   assert.equal(engine.getState().genre, 'rock')
@@ -1299,6 +1300,15 @@ test('frame step: a tempo genre found under a lock reaches the display and the e
   engine.unlockGenre()
   step()
   assert.equal(live, 'hiphop')
+  assert.equal(engine.getState().genre, 'hiphop')
+  // already published, then locked and unlocked again: the engine follows the pipeline once more
+  locked = 'rock'
+  engine.lockGenre('rock')
+  step()
+  assert.equal(engine.getState().genre, 'rock')
+  locked = null
+  engine.unlockGenre()
+  step()
   assert.equal(engine.getState().genre, 'hiphop')
 })
 

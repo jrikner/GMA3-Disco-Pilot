@@ -60,6 +60,7 @@ export default function useAudioPipeline() {
   const shouldRunRef = useRef(true)
   const retryTimerRef = useRef(null)
   const genrePipelineRef = useRef(createGenrePipeline())
+  const frameMemoRef = useRef({ locked: null }) // frameStep's memory between frames
   const lastSignalAtRef = useRef(0)
   const gainImmediateRef = useRef(true)
   const autoGainTargetRef = useRef(1.6)
@@ -124,7 +125,7 @@ export default function useAudioPipeline() {
         isSilent: frame.isSilent,
       })
     }
-    frameStep(frame, { frozen, locked, published: state.live.genre, pipeline: genrePipelineRef.current, applyGenre, engine })
+    frameStep(frame, { frozen, locked, memo: frameMemoRef.current, pipeline: genrePipelineRef.current, applyGenre, engine })
   }, [applyGenre, updateLive])
 
   const handleGenreResult = useCallback((result) => {
