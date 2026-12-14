@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createLightingEngine, listActions, lookHoldBeats, movementBpm } from '../src/engine/lightingEngine.js'
+import { QUIET_TO_BREAKDOWN_MS } from '../src/audio/sectionDetector.js'
 import { buildShowPlan } from '../src/ma3/showPlan.js'
 import { getProfile } from '../src/profiles/genreProfiles.js'
 import { sectionRow } from '../src/engine/looks.js'
@@ -1204,4 +1205,20 @@ test('quiet: going to breakdown in silence sends no tempo; the breakdown rate go
   sent.length = 0
   run(300)
   assert.ok(sent.some(tempo), 'the speed masters follow the breakdown rate once there is sound')
+})
+
+test('quiet: a drop with the strobe running, then silence: strobe off and the dashboard state says breakdown', () => {
+  const { engine, sent, run } = quietRig([{ until: 5000, section: 'verse' }, { until: Infinity, section: 'drop' }])
+  run(1000)
+  assert.ok(sent.some((s) => s.action === 'on:strobe'), 'the confirmed drop strobes')
+  assert.equal(engine.getState().active.strobe, true)
+  sent.length = 0
+  run(QUIET_TO_BREAKDOWN_MS + 2000, { isSilent: true }) // + one breakdown fade (4 beats at 120 BPM)
+  const s = engine.getState()
+  assert.ok(sent.some((x) => x.action === 'off:strobe'), sent.map((x) => x.command).join(' · '))
+  assert.ok(!s.active.strobe)
+  assert.equal(s.section, 'breakdown')
+  assert.equal(s.inDrop, false)
+  assert.equal(s.dropConfirmed, false)
+  assert.equal(s.layers?.strobe ?? false, false)
 })
