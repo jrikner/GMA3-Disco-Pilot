@@ -239,6 +239,28 @@ function probeOscHost(host) {
   })
 }
 
+const djLink = require('./djLink.cjs')
+let stopDj
+function stopListening() {
+  stopDj?.()
+  stopDj = null
+}
+function currentFrame(event) {
+  return mainWindow && !mainWindow.isDestroyed() && event.senderFrame === mainWindow.webContents.mainFrame
+}
+ipcMain.handle('djlink:interfaces', event => currentFrame(event) ? djLink.interfaces() : [])
+ipcMain.handle('djlink:stop', event => { if (currentFrame(event)) stopListening() })
+ipcMain.handle('djlink:start', (event, address) => {
+  if (!currentFrame(event)) return { error: 'Unknown window.' }
+  stopListening()
+  try {
+    stopDj = djLink.listen(address, state => {
+      if (!event.sender.isDestroyed()) event.sender.send('djlink:state', state)
+    })
+    return { success: true }
+  } catch (error) { return { error: error.message } }
+})
+
 function createWindow() {
   mainWindow = new BrowserWindow({
     width: 1400,
@@ -254,6 +276,11 @@ function createWindow() {
     },
   })
 
+  mainWindow.on('closed', stopListening)
+  mainWindow.webContents.on('did-start-loading', stopListening)
+  mainWindow.webContents.on('render-process-gone', stopListening)
+  mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  mainWindow.webContents.on('will-navigate', event => event.preventDefault())
   mainWindow.webContents.on('did-finish-load', () => {
     sendMicrophonePermissionState()
   })
@@ -277,6 +304,12 @@ function localAddresses() {
   }
   return out
 }
+
+const { networkRoute } = require('./networkRoute.cjs')
+ipcMain.handle('net:route', (event, options) => {
+  if (event.senderFrame !== mainWindow?.webContents.mainFrame) return { error: 'Unknown window.' }
+  return networkRoute(options)
+})
 
 ipcMain.handle('osc:connect', async (_, { host, port } = {}) => {
   try {
@@ -355,7 +388,8 @@ ipcMain.handle('osc:startReceive', (_, { port } = {}) => {
 
 ipcMain.handle('file:save', async (_, { defaultName, content, fileType }) => {
   const { dialog } = require('electron')
-  const filters = fileType === 'csv'
+  const filters = fileType === 'json' ? [{ name: 'JSON', extensions: ['json'] }]
+    : fileType === 'csv'
     ? [{ name: 'CSV', extensions: ['csv'] }]
     : fileType === 'xml'
       ? [{ name: 'XML File', extensions: ['xml'] }]
@@ -380,10 +414,14 @@ function profilePath(name) {
   return path.join(profilesDir, `${safe}.json`)
 }
 
-ipcMain.handle('profile:save', (_, { name, data }) => {
+ipcMain.handle('profile:save', (_, { name, data, overwrite }) => {
   if (!fs.existsSync(profilesDir)) fs.mkdirSync(profilesDir, { recursive: true })
   const filePath = profilePath(name)
-  fs.writeFileSync(filePath, JSON.stringify(data, null, 2), 'utf8')
+  if (path.basename(filePath, '.json') !== name) return { success: false, error: 'Use letters, numbers, spaces, dots, underscores or dashes, up to 80 characters.' }
+  if (fs.existsSync(filePath) && !overwrite) return { success: false, error: 'This setup already exists. Refresh and confirm replacement.' }
+  const temp = filePath + '.tmp'
+  fs.writeFileSync(temp, JSON.stringify(data, null, 2), 'utf8')
+  fs.renameSync(temp, filePath)
   return { success: true }
 })
 
@@ -397,7 +435,7 @@ ipcMain.handle('profile:load', (_, { name }) => {
 ipcMain.handle('profile:list', () => {
   if (!fs.existsSync(profilesDir)) return { success: true, profiles: [] }
   const files = fs.readdirSync(profilesDir).filter(f => f.endsWith('.json'))
-  return { success: true, profiles: files.map(f => f.replace('.json', '')) }
+  return { success: true, profiles: files.map(f => f.slice(0, -5)) }
 })
 
 // ── Remote JSON Fetch (CORS-safe fixture library access) ───────────────────

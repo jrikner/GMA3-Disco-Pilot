@@ -16,7 +16,7 @@ const groups = [
   { maGroupName: 'Pars', attributes: { rgb: true } },
 ]
 const dump = {
-  ...shown, mat: [], matSize: 1000, speed: shown.speed.map((m) => ({ ...m, fader: 50 })),
+  ...shown, preview: false, seqRange: [901, 1200], seq: shown.seqUsed.map((no) => ({ no, name: String(no) })), mat: [], matSize: 1000, speed: shown.speed.map((m) => ({ ...m, fader: 50 })),
   presets: [], presetPools: [1, 2, 4, 21], groups: [...shown.groups, { no: 9001, name: 'Movers' }, { no: 9002, name: 'Pars' }],
 }
 const show = { seqStart: 903, beatSpeedMaster: 4, moveSpeedMaster: 5, positionPreset: '2.1, 2.2' }
@@ -169,7 +169,8 @@ test('an earlier build\'s presets (another palette, another slot) are the app\'s
   const older = { ...dump, presets: [{ pool, no, name: 'DP RGB 1/2/3 mix' }, { pool: 1, no: 999, name: 'DP Strobe' }] }
   assert.equal(checkTargets(older, targets).status, 'passed')
   const removal = removalCommands(plan, older)
-  assert.ok(removal.includes(`Delete Preset ${colour.no} /NoConfirmation`) && removal.includes('Delete Preset 1.999 /NoConfirmation'))
+  assert.ok(removal.includes(`Delete Preset ${colour.no} /NoConfirmation`))
+  assert.ok(!removal.includes('Delete Preset 1.999 /NoConfirmation'), 'a labelled preset outside this plan stays put')
   assert.equal(checkTargets({ ...dump, presets: [{ pool, no, name: 'DP Something else' }] }, targets).status, 'failed', 'any other name is foreign')
 })
 
@@ -179,9 +180,9 @@ test('a compact build over a full one reads back as complete', async () => {
   const { parts } = splitParts(compact, { max: 100000 })
   const part = parts[0]
   const seqs = [...new Set(compact.map((c) => c.match(/^Label Sequence (\d+) "([^"]*)"$/)).filter(Boolean).map((m) => `${m[1]}|${m[2]}`))]
-    .map((x) => ({ no: Number(x.split('|')[0]), name: x.split('|')[1], cues: 500 }))
+    .map((x) => ({ no: Number(x.split('|')[0]), name: x.split('|')[1], cues: 500, lines: 5000, mats: 5000 }))
   const mat = compact.map((c) => c.match(/^Label MAtricks (\d+) "([^"]*)"$/)).filter(Boolean).map((m) => ({ no: Number(m[1]), name: m[2] }))
-  const presets = compact.map((c) => c.match(/^Label Preset (\d+)\.(\d+) "([^"]*)"$/)).filter(Boolean).map((m) => ({ pool: Number(m[1]), no: Number(m[2]), name: m[3] }))
+  const presets = compact.map((c) => c.match(/^Label Preset (\d+)\.(\d+) "([^"]*)"$/)).filter(Boolean).map((m) => ({ pool: Number(m[1]), no: Number(m[2]), name: m[3], d: 1 }))
   const after = { ...dump, seq: [...(dump.seq || []), ...seqs], mat, presets }
   assert.deepEqual(verifyPart(part, { ...dump, seq: [...(dump.seq || []), ...seqs], mat, presets }, after), [])
 })

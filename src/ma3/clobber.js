@@ -82,6 +82,15 @@ export function scriptProblems(commands = []) {
   if (lines[0] !== 'Preview On' || lines[lines.length - 1] !== 'Preview Off') {
     problems.push('The script must start with Preview On and end with Preview Off, so it never uses the live programmer.')
   }
+  if (lines.filter((c) => c === 'EditRecipe').length % 2) problems.push('Pair each EditRecipe with a closing EditRecipe.')
+  const masters = new Set()
+  for (const line of lines) {
+    const match = line.match(/^Label Master 3\.(\d+) /)
+    if (!match) continue
+    const no = Number(match[1])
+    if (masters.has(no) || no < 1 || no > 16) problems.push('Choose different speed masters from 1 through 16.')
+    masters.add(no)
+  }
   const unknown = lines.slice(1, -1).filter((c) => !ALLOWED.some((shape) => shape.test(c)))
   if (unknown.length) problems.push(`Not a command Build writes: ${unknown.join(' · ')}`)
   return problems
@@ -139,8 +148,35 @@ export function scriptTargets(commands = []) {
 }
 
 export function targetsKey(targets) {
-  const part = (list = []) => list.map((t) => `${t.no}=${t.label ?? ''}`).join(',')
-  return `seq:${part(targets.sequences)}|speed:${part(targets.speedMasters)}|mat:${part(targets.matricks)}|pre:${part(targets.presets)}`
+  return JSON.stringify([targets.sequences, targets.speedMasters, targets.matricks, targets.presets, targets.groups, targets.presetRefs])
+}
+
+const slot = (n) => Number.isSafeInteger(n) && n > 0
+const records = (rows, preset = false) => Array.isArray(rows)
+  && rows.every((r) => slot(r?.no) && typeof r.name === 'string' && (!preset || slot(r.pool)))
+  && new Set(rows.map((r) => preset ? `${r.pool}.${r.no}` : r.no)).size === rows.length
+
+/** Never interpret unknown occupancy as an empty slot. Validate before iterating an IPC reply. */
+export function readProblems(dump, targets) {
+  if (!dump) return ['The console has not been read.']
+  const problems = []
+  if (typeof dump.preview !== 'boolean') problems.push('Preview state was not read.')
+  if (!Array.isArray(dump.seqRange) || dump.seqRange.length !== 2 || !dump.seqRange.every(slot)
+      || dump.seqRange[0] > dump.seqRange[1]) problems.push('The checked range is missing or invalid.')
+  if (!Array.isArray(dump.seqUsed) || !dump.seqUsed.every(slot) || !records(dump.seq)
+      || new Set(dump.seqUsed).size !== dump.seqUsed.length
+      || dump.seq.length !== dump.seqUsed.length || dump.seq.some((s) => !dump.seqUsed.includes(s.no))) {
+    problems.push('Sequence occupancy is missing or inconsistent.')
+  }
+  if (targets.matricks?.length && (!records(dump.mat) || !slot(dump.matSize))) problems.push('MAtricks or its pool size could not be read.')
+  if (targets.presets?.length && (!records(dump.presets, true) || !Array.isArray(dump.presetPools)
+      || !dump.presetPools.every(slot))) problems.push('Preset pools were not completely read.')
+  if (targets.speedMasters?.length && !records(dump.speed)) problems.push('Speed masters were not read.')
+  if (targets.groups?.length && !Array.isArray(dump.groups)) problems.push('Groups were not read.')
+  for (const key of ['groups', 'pos', 'color']) {
+    if (dump[key] != null && (!Array.isArray(dump[key]) || dump[key].some((r) => !r || typeof r !== 'object'))) problems.push(`Invalid ${key} list.`)
+  }
+  return problems
 }
 
 /**
@@ -148,10 +184,11 @@ export function targetsKey(targets) {
  * of the operator's is there) or 'not-checked' (the dump says nothing about it).
  */
 export function checkTargets(dump, targets) {
-  if (!dump) return { status: 'not-checked', problems: ['The console has not been read.'] }
+  const incomplete = readProblems(dump, targets)
+  if (incomplete.length) return { status: 'not-checked', problems: incomplete }
   // Build would store with the operator's preview programmer and then leave them in live.
   if (dump.preview) return { status: 'failed', problems: ['The console is in Preview. Leave Preview on the console, then check again.'] }
-  const [first, last] = dump.seqRange || DEFAULT_CHECKED_RANGE
+  const [first, last] = dump.seqRange
   const used = new Set(dump.seqUsed || [])
   const names = new Map((dump.seq || []).map((s) => [s.no, s.name]))
   const failed = []
@@ -262,9 +299,14 @@ export function connectionKey(status = {}) {
  */
 export function freshProblems(commands, dump, allowedRemoval = () => []) {
   if (commands[0] === 'Preview On') {
+    const invalid = scriptProblems(commands)
+    if (invalid.length) return invalid
     const result = checkTargets(dump, scriptTargets(commands))
     return result.status === 'passed' ? [] : result.problems
   }
+  if (dump?.preview !== false) return ['Removal needs confirmation that Preview is off.']
+  const invalid = readProblems(dump, scriptTargets(commands))
+  if (invalid.length) return invalid
   const allowed = allowedRemoval(dump)
   const same = allowed.length === commands.length && allowed.every((c, i) => c === commands[i])
   return same ? [] : ['The sequences to remove are no longer all labelled by Disco Pilot. Check the console again.']
@@ -296,15 +338,26 @@ export const PREVIEW_RECHECK_EVERY = 40
  * `run(list, offset)` sends commands; `inPreview()` asks the console; `sendOff()`
  * sends Preview Off when a build stops after Preview On went out.
  */
-export async function runBuild(commands, { run, inPreview, sendOff = async () => {} }) {
+export async function runBuild(commands, { run: execute, inPreview: query, sendOff = async () => {} }) {
+  const run = async (part, offset) => {
+    try { return await execute(part, offset) }
+    catch (error) { return { success: false, sent: 0, error: error.message } }
+  }
+  const inPreview = async () => {
+    try { return await query() } catch { return null }
+  }
   if (commands[0] !== 'Preview On') return run(commands, 0)
   if (await inPreview() !== false) {
     return { success: false, sent: 0, error: 'The console is in Preview or did not answer, so nothing was sent. Leave Preview on the console and send again.' }
   }
   const first = await run(commands.slice(0, 1), 0)
-  if (!first.success) return first
   // A build cut short must not leave the console in Preview.
-  const rescue = async (sent, error) => { await sendOff(sent); return { success: false, sent, error } }
+  const rescue = async (sent, error) => {
+    try { await sendOff(sent) }
+    catch { return { success: false, sent, error: `${error || 'Stopped.'} Check Preview and EditRecipe on the console. Cleanup failed.` } }
+    return { success: false, sent, error }
+  }
+  if (!first.success) return first.sent ? rescue(first.sent, first.error) : first
   if (await inPreview() !== true) {
     return rescue(1, 'The console did not confirm Preview, so nothing was stored. Check the console and send again.')
   }

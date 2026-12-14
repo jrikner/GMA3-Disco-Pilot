@@ -1,0 +1,27 @@
+.tools { margin:auto; width:min(880px,94vw); max-height:90vh; padding:0 24px 24px; border:1px solid #444; border-radius:14px; background:#1b1c20; color:#eee; font-size:14px; line-height:1.55; color-scheme:dark }
+.tools::backdrop { background:#0009 }
+.tools nav { display:flex; flex-wrap:wrap; position:sticky; top:0; z-index:3; padding:16px 0; background:#1b1c20; border-bottom:1px solid #444; margin-bottom:16px }
+.tools button, .trigger, .tools select, .tools input[type=number] { border:0; border-radius:6px; padding:7px 10px; background:#ffffff14; color:inherit; font-size:13px; margin:3px }
+.tools button[aria-pressed=true] { background:#275678; color:#fff }
+.tools button:hover,.trigger:hover { background:#ffffff25 }
+.tools button:disabled { opacity:.4 }
+.tools label { display:inline-flex; gap:5px; align-items:center; margin-right:12px }
+.tools input[type=number] { width:62px }
+.tools input[type=range],.row { display:block; width:100%; text-align:left; overflow-wrap:anywhere; margin:14px 0 }
+.tools h3 { margin:20px 0 6px }
+.tools p { margin:14px 0; color:#c2c6d1 }
+.tools hr { margin:16px 0; border:0; border-top:1px solid #444 }
+.trims { display:grid; grid-template-columns:repeat(auto-fit,minmax(125px,1fr)); gap:12px; margin-top:16px }
+.trims label { display:block; text-transform:capitalize; font-variant-numeric:tabular-nums }
+.trims input { accent-color:#76ccf7 }
+.mode { flex-basis:100%; overflow-wrap:anywhere; font-size:12px; color:#b6dae9; margin-bottom:5px }
+.tools summary { cursor:pointer; padding:12px 0; color:#9dd6ff }
+.tools :focus-visible { outline:2px solid #9de3ff; outline-offset:2px }
+.tools { scroll-padding-top:124px }
+.tools select,.tools input { max-width:100% }
+.tools option { color-scheme:dark; background:#202329 }
+.tools table { width:100%; text-align:left; border-collapse:collapse; overflow-wrap:anywhere }
+.tools th,.tools td { padding:7px; border-bottom:1px solid #ffffff20 }
+.tools [data-status=pass] { color:#80dcb6 }
+.tools [data-status=warning] { color:#ffd98e }
+.tools [data-status=blocked] { color:#ff9898 }

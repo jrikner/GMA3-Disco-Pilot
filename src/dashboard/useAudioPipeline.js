@@ -1,3 +1,4 @@
+import { phraseEvidence } from '../engine/night.js'
 /**
  * Audio pipeline for the dashboard: microphone capture → BPM + genre detectors
  * → lighting engine. Also owns the periodic auto input gain.
@@ -16,6 +17,9 @@ import {
   initGenreDetector, startGenreDetector, stopGenreDetector, getGenreDetectorStatus,
 } from '../audio/genreDetector.js'
 import { createGenrePipeline } from '../audio/genreHeuristics.js'
+import useDjLink from './useDjLink.js'
+import { mergeFrame } from '../djlink/mergeFrame.js'
+import { recordFrame } from './recorder.js'
 import { frameStep } from './frameStep.js'
 import { engine } from '../engine/show.js'
 
@@ -44,6 +48,7 @@ function percentile(values, ratio) {
 const clock = () => new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
 
 export default function useAudioPipeline() {
+  const link = useDjLink()
   const updateLive = useStore((s) => s.updateLive)
   const audioDeviceId = useStore((s) => s.audioDeviceId)
   const inputGain = useStore((s) => s.inputGain)
@@ -95,10 +100,12 @@ export default function useAudioPipeline() {
     engine.onGenre(genre)
   }, [updateLive])
 
-  const handleBpmFrame = useCallback((frame) => {
+  const handleBpmFrame = useCallback((audio) => {
+    const frame = mergeFrame(audio, link.current)
+    recordFrame(frame)
     const state = useStore.getState()
     const locked = state.overrides.lockedGenre
-    const bpm = frame.bpm // the detector's tempo, as it is
+    const bpm = frame.bpm
 
     if (autoGainCollectingRef.current) {
       autoGainSamplesRef.current.push({
@@ -118,7 +125,9 @@ export default function useAudioPipeline() {
     if (!frozen) {
       updateLive({
         // The detector reports its 120 default over silence: show no tempo rather than one nobody played.
-        bpm: frame.isSilent ? null : bpm,
+        bpm: frame.source === 'link' ? Number(bpm.toFixed(2)) : frame.isSilent || frame.tempoConfidence === 0 ? null : bpm,
+        source: frame.source ?? 'audio',
+        phrase: phraseEvidence(frame.audioFrame ?? frame),
         energy: frame.energy,
         spectralCentroid: frame.spectralCentroid,
         rms: frame.rms,
@@ -126,13 +135,15 @@ export default function useAudioPipeline() {
       })
     }
     frameStep(frame, { frozen, locked, memo: frameMemoRef.current, pipeline: genrePipelineRef.current, applyGenre, engine })
-  }, [applyGenre, updateLive])
+  }, [applyGenre, updateLive, link])
 
   const handleGenreResult = useCallback((result) => {
     if (useStore.getState().overrides.holdFreeze) return
-    const genre = genrePipelineRef.current.onModel(result)
-    const confidence = result.scores?.[genre] ?? result.rawConfidence ?? 0
-    applyGenre(genre, confidence, { topGenres: (result.topGenres || []).slice(0, 3), genreProvisional: Boolean(result.provisional) })
+    const pipeline = genrePipelineRef.current
+    const genre = pipeline.onModel(result)
+    const confidence = pipeline.rockBlocked ? 0 : result.scores?.[genre] ?? result.rawConfidence ?? 0
+    applyGenre(genre, confidence, { rockBlocked: pipeline.rockBlocked,
+      topGenres: (result.topGenres || []).slice(0, 3), genreProvisional: Boolean(result.provisional) })
   }, [applyGenre])
 
   // ── Start / stop ──────────────────────────────────────────────────────────
@@ -157,6 +168,7 @@ export default function useAudioPipeline() {
     startInFlightRef.current = true
     setIsStarting(true)
     genrePipelineRef.current = createGenrePipeline()
+    updateLive({ genre: 'unknown', genreConfidence: 0, rockBlocked: false, topGenres: [] })
     const token = ++startTokenRef.current
     const stale = () => token !== startTokenRef.current
 
@@ -165,14 +177,16 @@ export default function useAudioPipeline() {
       if (stale()) { await stopCapture(); return }
       autoGainTargetRef.current = getInputGain()
 
-      await initGenreDetector(useStore.getState().session.tonightContexts || [])
-      if (stale() || !audioContext || audioContext.state === 'closed') { await teardown(); return }
-      updateLive({ genreDetectorStatus: getGenreDetectorStatus() })
-
       await startBPMDetector(audioContext, sourceNode, (frame) => {
         if (!stale()) handleBpmFrame(frame)
       })
       if (stale()) { await teardown(); return }
+
+      // Show tempo and levels while the heavier genre model is loading.
+      updateLive({ isCapturing: true, audioError: null })
+      await initGenreDetector(useStore.getState().session.tonightContexts || [])
+      if (stale() || !audioContext || audioContext.state === 'closed') { await teardown(); return }
+      updateLive({ genreDetectorStatus: getGenreDetectorStatus() })
 
       const genreProcessor = await startGenreDetector(audioContext, (result) => {
         if (!stale()) handleGenreResult(result)
@@ -210,7 +224,7 @@ export default function useAudioPipeline() {
     genrePipelineRef.current = createGenrePipeline()
     await teardown()
     lastSignalAtRef.current = 0
-    updateLive({ isCapturing: false, noSignal: false })
+    updateLive({ isCapturing: false, noSignal: false, bpm: null, source: 'audio' })
   }, [updateLive])
 
   useEffect(() => {

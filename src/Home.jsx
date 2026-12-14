@@ -1,37 +1,59 @@
+import { clearRecording } from './dashboard/recorder.js'
 import React, { useEffect, useState } from 'react'
 import useStore from './store/appState.js'
+import { forgetChecks, setSendAnyway } from './ma3/sendGate.js'
+import { compareSetups } from './store/compareSetups.js'
 import styles from './wizard/Wizard.module.css'
 
 export default function Home() {
-  const { setScreen, setWizardStep, updateSession, resetSession, session } = useStore()
+  const { setScreen, setWizardStep, replaceSession, resetSession, session } = useStore()
   const [savedProfiles, setSavedProfiles] = useState([])
+  const [title, rename] = useState(session.name || "Setup")
   const [saved, setSaved] = useState(false)
   const hasSession = (session.fixtureGroups || []).some((g) => g.maGroupName)
     || Object.keys(session.actions || {}).length > 0
 
+  const [selected, select] = useState(null)
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
   const refresh = () => window.electronAPI?.profileList?.().then((r) => {
     if (r?.success) setSavedProfiles(r.profiles)
-  })
+  }).catch(e => setError(e.message))
   useEffect(() => { refresh() }, [])
 
   const loadProfile = async (name) => {
-    const r = await window.electronAPI?.profileLoad({ name })
-    if (r?.success && r.data?.session) {
-      updateSession(r.data.session)
-      setScreen('dashboard')
-    }
+    setBusy(true)
+    setError('')
+    select(null)
+    try {
+      const r = await window.electronAPI.profileLoad({ name })
+      if (!r?.success || !Array.isArray(r.data?.session?.fixtureGroups)) throw Error('Could not read this setup.')
+      select({ name, session: r.data.session })
+    } catch (e) { setError(e.message) }
+    finally { setBusy(false) }
   }
 
+  const clearTrust = () => { clearRecording(); setSendAnyway(false); forgetChecks() }
   const saveProfile = async () => {
-    const name = (session.name || '').trim() || `session-${new Date().toISOString().slice(0, 10)}`
-    await window.electronAPI?.profileSave?.({ name, data: { session } })
-    setSaved(true)
-    refresh()
+    const name = title.trim()
+    const overwrite = savedProfiles.some(p => p.toLowerCase() === name.toLowerCase())
+    if (!name || (overwrite && !window.confirm('Replace this saved setup?'))) return
+    setBusy(true)
+    setError('')
+    try {
+      const result = await window.electronAPI.profileSave({ name, overwrite, data: { session } })
+      if (!result?.success) { refresh(); throw Error(result?.error || 'Setup was not saved.') }
+      setSaved(true)
+      select(null)
+      refresh()
+    } catch (e) { setError(e.message) }
+    finally { setBusy(false) }
   }
 
   const newSetup = () => {
     if (hasSession && !window.confirm('Start a new setup? The current one is replaced (save it first to keep it).')) return
-    if (hasSession) resetSession()
+    clearTrust()
+    resetSession()
     setWizardStep(0)
     setScreen('wizard')
   }
@@ -64,9 +86,10 @@ export default function Home() {
               <button className={styles.btnSecondary} onClick={() => setScreen('wizard')}>Edit Setup</button>
               <button className={styles.btnSecondary} onClick={newSetup}>New Setup</button>
               {window.electronAPI?.profileSave && (
-                <button className={styles.btnSecondary} onClick={saveProfile} disabled={saved}>
+                <><input aria-label="Setup filename" maxLength={80} value={title} onChange={e => { rename(e.target.value); setSaved(false) }}/>
+                <button className={styles.btnSecondary} onClick={saveProfile} disabled={busy || !title.trim()}>
                   {saved ? 'Saved' : 'Save Setup'}
-                </button>
+                </button></>
               )}
             </div>
           </>
@@ -82,9 +105,27 @@ export default function Home() {
         )}
       </div>
 
+      {error && <p role="alert" style={{ color: 'var(--red)' }}>{error}</p>}
+      {selected && (
+        <section style={{ width: 'min(640px, 85vw)', maxHeight: '42vh', overflow: 'auto', WebkitAppRegion: 'no-drag' }}>
+          <h2>Compare with {selected.name}</h2>
+          <table style={{ width: '100%', textAlign: 'left', marginBlock: 12 }}>
+            <thead><tr><th>Changed</th><th>Current</th><th>Saved</th></tr></thead>
+            <tbody>{compareSetups(session, selected.session).map(([field, a, b]) =>
+              <tr key={field}><td>{field}</td><td>{a}</td><td>{b}</td></tr>)}</tbody>
+          </table>
+          <p>Opening replaces the current setup. The console address and audio input stay on this computer.</p>
+          <button className={styles.btnPrimary} onClick={() => {
+            clearTrust()
+            replaceSession(selected.session)
+            setScreen('dashboard')
+          }}>Open in rehearsal</button>
+          <button className={styles.btnSecondary} onClick={() => select(null)}>Cancel</button>
+        </section>
+      )}
       {savedProfiles.length > 0 && (
         <select
-          aria-label="Open a saved setup"
+          disabled={busy} aria-label="Open a saved setup"
           value=""
           onChange={(e) => e.target.value && loadProfile(e.target.value)}
           className={styles.input}

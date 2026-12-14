@@ -7,10 +7,21 @@ export function frameStep(frame, { frozen, locked, memo = {}, pipeline, applyGen
   if (frozen) return
   // Before the model's first verdict (or with no model at all), tempo alone may pick a genre.
   const before = pipeline.genre
-  const genre = pipeline.onFrame(frame.bpm, { silent: frame.isSilent })
+  const audio = frame.audioFrame ?? frame
+  const genre = pipeline.onFrame(audio.bpm, {
+    silent: audio.isSilent, confidence: audio.tempoConfidence, drums: audio.drums,
+  })
   // A change, or the genre a lock held back from the display and the engine, once it is released.
   const unlocked = Boolean(memo.locked) && !locked
   memo.locked = locked
-  if (!locked && (genre !== before || (unlocked && genre !== 'unknown'))) applyGenre(genre, 0.25)
+  // A manual lock, capture restart or Hold can outlast the change notification.
+  // Reconcile on release, even before the first verdict from a new input.
+  const stage = !locked && !audio.drums && engine.getState?.()
+  const retireRock = stage?.genre === 'rock' && !stage.hold
+  if (retireRock && (genre === 'unknown' || pipeline.rockBlocked)) {
+    applyGenre('corporate', 0, { rockBlocked: true })
+  } else if (!locked && (retireRock || genre !== before || (unlocked && genre !== 'unknown'))) {
+    applyGenre(genre, pipeline.rockBlocked ? 0 : 0.25, { rockBlocked: Boolean(pipeline.rockBlocked) })
+  }
   engine.onFrame(frame)
 }

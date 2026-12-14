@@ -1,3 +1,5 @@
+import { phraseEvidence } from './night.js'
+import { calibrateLayers, normalizeCalibration } from './calibration.js'
 /**
  * Lighting engine — turns "what the music is doing" into console commands.
  *
@@ -23,18 +25,15 @@ import {
 } from '../ma3/commands.js'
 import { LOOK_VARIANTS, lookCue } from '../ma3/showPlan.js'
 import {
-  BEAM_POOL, COLOUR_POOL, DIMMER_POOL, FADE_BEATS, MATRICKS_POOL, MOVEMENT_POOL,
-  chooseSongIdentity, effectCue, nextMatricks, poolCue, sectionState,
+  BEAM_POOL, COLOUR_POOL, DIMMER_POOL, MATRICKS_POOL, MOVEMENT_POOL,
+  chooseSongIdentity, effectCue, nextMatricks, poolCue, sectionRow, sectionState,
 } from './looks.js'
+import { RESTRAINT, initialRestraint, decideRestraint } from './restraint.js'
 import { createSongChangeDetector } from './songChange.js'
 
 // Which genres fire the hit and the drop pulse on an automatic drop. Every genre tracks sections.
 const DROP_GENRES = { edm: true, techno: true, pop: true, rock: true, hiphop: true, eighties: false, latin: false, corporate: false }
 const DROP_GENRE_DEFAULT = false // a genre missing from the table
-// ponytail: the owner's to tune. An unconfirmed drop (not out of a build) fires the hit only at this
-// dropStrength or above; on the evaluation set the strength sorted real from false drops no better than a
-// coin flip, so the default (1) leaves only the longest quiet stretches to fire it.
-const HIT_MIN_STRENGTH = 1
 const DROP_DEDUPE_BEATS = 8 // a manual drop and the detector's: one hit per this many beats
 const BUILD_PROGRESS_MS = 250 // buildProgress goes out at most 4 times a second
 const MOVER_ROTATE_MS = 180000
@@ -98,7 +97,10 @@ export function movementBpm(bpm, profile) {
   return Math.max(2, Math.round((bpm / divisor) * 10) / 10)
 }
 
+import { DEFAULT_PERFORMANCE, mergePerformance, shapeLayers, energyFactor } from './performance.js'
+
 export function createLightingEngine({
+  onShutdown = () => {},
   send,
   now = () => Date.now(),
   setTimer = (fn, ms) => setTimeout(fn, ms),
@@ -117,7 +119,29 @@ export function createLightingEngine({
   const songDetector = createSongChangeDetector()
   let sectionDetector = null // one per song: made on the first non-silent frame, dropped on stop and after silence
 
-  const state = {
+  const initialState = () => ({
+    listening: false,
+    white: false,
+    phase: null,
+    hold: false,
+    eventId: 0,
+    restraint: initialRestraint(),
+    restraintReason: '',
+    dropAllowed: false,
+    softDrop: false,
+    strobeUntil: 0,
+    lastMovementAt: null,
+    exposure: { white: 0, hit: 0, strobe: 0 },
+    exposureStart: {},
+    performance: DEFAULT_PERFORMANCE,
+    calibration: null,
+    held: {},
+    recent: [],
+    linkBpm: null,
+    lastSourceSent: null,
+    linkBeatId: null,
+    beatInBar: null,
+    linkBeats: 0,
     running: false,
     genre: null, // genre currently on stage
     lockedGenre: null,
@@ -138,6 +162,7 @@ export function createLightingEngine({
     dropUntil: 0, // the pulse of a manual drop
     lastDropAt: -Infinity,
     pulseForDrop: false,
+    pulseAllowed: false,
     dropDetection: true,
     section: null, // verse | build | drop | breakdown; null while stopped or silent
     dropConfirmed: false, // the detector's drop fired from a build: only then the full drop
@@ -165,7 +190,11 @@ export function createLightingEngine({
     silent: false, // the last frame was silent
     quietSince: null, // the first frame of the current silent or far-below-level stretch
     level: 0, // the song's running level (rms)
-  }
+  })
+  let state = initialState()
+  const policy = () => RESTRAINT[state.performance.restraint]
+  const restrained = () => state.performance.restraint !== 'off'
+  let pulseTimer = null
   let hitTimer = null
   let strobeTimer = null // ends a running strobe at its bars without frames (Freeze, a lost input)
   let bpmWindow = [] // [{ t, bpm }] of recent non-silent frames
@@ -175,6 +204,7 @@ export function createLightingEngine({
   // ── Output ──────────────────────────────────────────────────────────────────
 
   function emit(action, defaultCommand, values = {}) {
+    if (state.listening) return
     const override = actions?.[action]
     const hasOverride = typeof override === 'string' && override.trim() !== ''
     if (hasOverride && override.trim() === '-') return // "-" silences an action
@@ -187,26 +217,61 @@ export function createLightingEngine({
     return plan?.sequences?.[key] ?? null
   }
 
+  // Elapsed logical exposure only. Never infer physical state from OSC.
+  function exposure(key, on) {
+    if (on) state.exposureStart[key] ??= now()
+    else if (state.exposureStart[key] != null) {
+      state.exposure[key] += now() - state.exposureStart[key]
+      delete state.exposureStart[key]
+    }
+  }
+
+  function whiteLatch(on) {
+    if (state.white === on) return
+    exposure('white', on)
+    state.white = on
+    onEvent({ type: 'white', on })
+  }
+
+  function cancelHit() {
+    whiteLatch(false)
+    if (hitTimer != null) clearTimer(hitTimer)
+    hitTimer = null
+  }
+
   function setSequence(key, on, { force = false } = {}) {
+    if (key === 'hit' && !on) cancelHit()
+    if (on && actions?.[`on:${key}`]?.trim?.() === '-') return
+    if (on && key === 'pulse' && !canStart(key)) return
     const number = sequenceNumber(key)
     const hasOverride = Boolean(actions?.[`${on ? 'on' : 'off'}:${key}`])
     if (number == null && !hasOverride) return
     if (!force && Boolean(state.active[key]) === on) return
     state.active[key] = on
     emit(`${on ? 'on' : 'off'}:${key}`, number == null ? '' : (on ? sequenceOn(number) : sequenceOff(number)))
-    if (key === 'strobe') watchStrobe()
+    if (key === 'strobe') {
+      exposure('strobe', on)
+      if (!on && state.layers) state.layers.strobe = false
+      watchStrobe()
+    }
+    if (key === 'hit' && !on) exposure('hit', false)
   }
 
   /** While the strobe runs, check its bars on a timer: frames may stop (Freeze holds them, an input may vanish). */
   function watchStrobe() {
-    if (!state.active.strobe) { if (strobeTimer) clearTimer(strobeTimer); strobeTimer = null; return }
-    if (strobeTimer) return
+    if (!state.active.strobe) { if (strobeTimer != null) clearTimer(strobeTimer); strobeTimer = null; return }
+    if (strobeTimer != null) return
     strobeTimer = setTimer(() => {
       strobeTimer = null
       if (!state.running || state.blackout || !layered()) return
       strobeDue()
       watchStrobe()
-    }, STROBE_CHECK_MS)
+    }, Math.min(STROBE_CHECK_MS, Math.max(0, state.strobeUntil - now())))
+  }
+
+  function markLook() {
+    state.lastLookAt = now()
+    state.linkBeats = 0
   }
 
   function sendLook(fadeSeconds) {
@@ -217,11 +282,13 @@ export function createLightingEngine({
     emit(action, number == null || cue == null ? '' : gotoCue(number, cue, fadeSeconds), {
       genre: state.genre, variant: state.variant + 1, cue, fade: fadeSeconds,
     })
-    state.lastLookAt = now()
+    markLook()
     onEvent({ type: 'look', genre: state.genre, variant: state.variant })
   }
 
   function sendBpm({ force = false } = {}) {
+    // A legacy setup can still reach rehearsal before being repaired in Build.
+    if (plan && Number(plan.speedMasters.beat) === Number(plan.speedMasters.move)) return
     const profile = getProfile(state.genre || fallbackGenre)
     let bpm = effectiveBpm()
     if (!Number.isFinite(bpm) || bpm <= 0) return
@@ -231,7 +298,8 @@ export function createLightingEngine({
     // change forces a send; a tapped tempo is never held.
     let held = false
     const last = state.lastBpmSent
-    const octave = state.manualBpm == null && last != null && [0.5, 2].some((r) => Math.abs(bpm / (last * r) - 1) < 0.04)
+    const source = tempoSource()
+    const octave = source === 'audio' && state.lastSourceSent !== 'link' && last != null && [0.5, 2].some((r) => Math.abs(bpm / (last * r) - 1) < 0.04)
     if (!octave) state.octaveSince = null
     else {
       state.octaveSince ??= t
@@ -240,7 +308,8 @@ export function createLightingEngine({
     if (!force) {
       const change = state.lastBpmSent == null ? Infinity : Math.abs(bpm - state.lastBpmSent)
       const since = t - state.lastBpmSentAt
-      const changed = change >= BPM_JUMP || (change >= BPM_CHANGE_MIN && since >= BPM_HOLD_MS)
+      const changed = source !== state.lastSourceSent || (source === 'link' && change >= 0.1)
+        || change >= BPM_JUMP || (change >= BPM_CHANGE_MIN && since >= BPM_HOLD_MS)
       const due = since >= BPM_RESYNC_MS
       if (!changed && !due) return
       if (since < BPM_MIN_INTERVAL_MS) return
@@ -249,12 +318,13 @@ export function createLightingEngine({
     const beat = Math.round(fitRate(bpm, rates.beat))
     // layers: one movement master beat per bar, so the section table's rates mean the same bars in every genre
     const move = Math.round(fitRate(layered() ? bpm / 4 : movementBpm(bpm, profile), rates.move) * 10) / 10
-    if (profile.bpmTracking !== false || force) {
+    if (profile.bpmTracking !== false || source === 'link' || force) {
       emit('bpm', plan ? speedMasterBpm(plan.speedMasters.beat, beat) : '', { bpm: beat })
     }
     if (force || move !== state.lastMoveBpmSent) {
       emit('bpm:move', plan ? speedMasterBpm(plan.speedMasters.move, move) : '', { bpm: move })
     }
+    state.lastSourceSent = source
     state.lastBpmSent = bpm
     if (!held) state.octaveSince = null
     state.lastMoveBpmSent = move
@@ -268,7 +338,8 @@ export function createLightingEngine({
     unsure.lo = Math.min(unsure.lo, bpm)
     unsure.hi = Math.max(unsure.hi, bpm)
     unsure.values.push(bpm)
-    const last = state.lastBpmSent ?? state.bpm
+    if (unsure.values.length > 64) unsure.values.shift()
+    const last = state.lastSourceSent === 'link' ? state.bpm : state.lastBpmSent ?? state.bpm
     const jump = Math.min(...[1, 0.5, 2].map((r) => Math.abs(bpm - last * r))) >= BPM_JUMP
     if (!jump || t - unsure.since < UNSURE_JUMP_HOLD_MS || onsets.length < UNSURE_MIN_ONSETS) return
     const sorted = [...unsure.values].sort((a, b) => a - b)
@@ -288,6 +359,7 @@ export function createLightingEngine({
   // Everything the app switches, off, in either layout. The operator's extra "blackout" command is
   // not part of it: it may be a toggle, so it goes out only when blackout starts.
   function sendDark() {
+    onShutdown()
     if (layered()) {
       state.layerSent = {}
       for (const key of ['hit', 'strobe', 'beam', 'dimmer', 'movement', 'position', 'colour', 'base']) {
@@ -312,7 +384,11 @@ export function createLightingEngine({
   }
 
   function effectiveBpm() {
-    return state.manualBpm ?? state.bpm
+    return state.manualBpm ?? state.linkBpm ?? state.bpm
+  }
+
+  function tempoSource() {
+    return state.manualBpm != null ? 'manual' : state.linkBpm != null ? 'link' : 'audio'
   }
 
   function beatMs() {
@@ -326,11 +402,13 @@ export function createLightingEngine({
   }
 
   function inDrop() {
-    return (state.section === 'drop' && state.dropConfirmed && dropActs()) || now() < state.dropUntil
+    return (state.section === 'drop' && state.dropAllowed && dropActs()) || now() < state.dropUntil
   }
 
   function resetSections() {
     sectionDetector = null
+    state.dropAllowed = false
+    state.softDrop = false
     state.section = null
     state.dropConfirmed = false
     state.dropStrength = 0
@@ -345,7 +423,7 @@ export function createLightingEngine({
     const movers = Boolean(profile.phasers?.ptSlow)
     const wanted = {
       base: true,
-      pulse: Boolean(profile.phasers?.dimPulse) || inDrop_,
+      pulse: Boolean(profile.phasers?.dimPulse) || (inDrop_ && state.pulseAllowed),
       circle: movers && state.moverMode === 'circle',
       pan: movers && (state.moverMode === 'pan' || state.moverMode === 'both'),
       tilt: movers && (state.moverMode === 'tilt' || state.moverMode === 'both'),
@@ -359,7 +437,7 @@ export function createLightingEngine({
     const wanted = wantedSequences()
     // Switch things off before switching others on, so movers hand over cleanly.
     for (const key of Object.keys(wanted)) if (!wanted[key]) setSequence(key, false, { force })
-    for (const key of Object.keys(wanted)) if (wanted[key]) setSequence(key, true, { force })
+    for (const key of Object.keys(wanted)) if (wanted[key]) setSequence(key, true, { force: force && !(key === 'pulse' && state.active.pulse && inDrop()) })
   }
 
   function rotateMoverMode() {
@@ -367,6 +445,7 @@ export function createLightingEngine({
     const others = modes.filter((m) => m !== state.moverMode)
     state.moverMode = others[Math.floor(random() * others.length)] ?? 'circle'
     state.lastMoverRotateAt = now()
+    state.lastMovementAt = now()
   }
 
   // ── Layered looks ───────────────────────────────────────────────────────────
@@ -375,7 +454,9 @@ export function createLightingEngine({
   function newSong(reason) {
     const genre = state.genre || fallbackGenre
     let previous = state.identity
-    if (reason !== 'manual' && reason !== 'start' && state.identity && now() - state.songAt < SONG_SETTLE_MS) {
+    // A withdrawn Rock verdict must also retire its palette and movement family.
+    const leavingRock = state.identity?.genre === 'rock' && genre === 'corporate'
+    if (!leavingRock && reason !== 'manual' && reason !== 'start' && state.identity && now() - state.songAt < SONG_SETTLE_MS) {
       // Inside the settle time only one correction: the genre detector naming this song's real genre.
       if (reason !== 'genre' || state.songCorrected || state.identity.genre === genre) return
       state.songCorrected = true
@@ -385,9 +466,16 @@ export function createLightingEngine({
       state.songCorrected = false
       state.previousIdentity = state.identity
     }
-    // ponytail: the genre's movement speed stands in for live energy until energy is calibrated.
-    const energy = getProfile(genre).movementSpeed ?? 0.5
-    state.identity = chooseSongIdentity(genre, energy, previous, random, { positions: plan?.positions ?? 0, size: getProfile(genre).effectSize ?? 1, beams: plan?.beams ?? null })
+    const profile = getProfile(genre)
+    const { energy, avoidRepeats } = state.performance
+    if (state.identity) state.recent = [state.identity, ...state.recent.slice(0, 2)]
+    state.identity = chooseSongIdentity(genre, Math.min(1, (profile.movementSpeed ?? 0.5) * energyFactor(energy)), previous, random, {
+      positions: plan?.positions ?? 0, size: profile.effectSize ?? 1, beams: plan?.beams ?? null,
+      recent: avoidRepeats ? state.recent : [], colourSignatures: avoidRepeats ? plan?.colourSignatures : undefined,
+    })
+    for (const key of ['colour', 'position']) {
+      if (state.held[key]) state.identity[key] = state.held[key].value
+    }
     state.matricks = nextVariant()
     state.drops = 0
     onEvent({ type: 'song', reason, identity: state.identity })
@@ -397,32 +485,36 @@ export function createLightingEngine({
   function currentSection() {
     if (now() < state.dropUntil) return { section: 'drop', since: state.lastDropAt }
     // The operator's drop switch off: the detector's drop is played as a verse (no drop row, no strobe).
-    if (state.section === 'drop' && !state.dropDetection) return { section: 'verse', since: state.sectionSince }
+    if (state.section === 'drop' && (!state.dropDetection || (!state.dropAllowed && !state.softDrop))) return { section: 'verse', since: state.sectionSince }
     // An unconfirmed drop is a strong verse: the genre's most intense verse row, no strobe, not counted as a drop.
-    if (state.section === 'drop' && !state.dropConfirmed) return { section: 'verse', strong: true, since: state.sectionSince }
+    if (state.section === 'drop' && state.softDrop) return { section: 'verse', strong: true, since: state.sectionSince }
     return { section: state.section, since: state.sectionSince }
   }
 
   /** Send the layer commands that differ from what was sent; `force` sends them all. */
-  function applyLayers({ force = false, fade = null } = {}) {
+  function applyLayers({ force = false, fade = null, startStrobe = false, manual = false } = {}) {
     if (state.blackout || !state.running) return
     if (!state.identity) newSong('start')
     const seq = plan.sequences
+    const holding = Boolean(state.hold && state.layers && !manual)
     const { section, since, strong } = currentSection()
     const key = strong ? 'verse:strong' : section
-    const entering = key !== state.layerSection
+    const entering = !holding && key !== state.layerSection
     if (entering) {
       // MAtricks is the variation inside a song: a new section gets a new variant
       // (at most once a bar, against a detector that flaps between sections)
-      if (state.layerSection !== undefined && now() - state.lastLookAt >= SECTION_LOOK_MIN_BARS * 4 * beatMs()) {
+      if (state.layerSection !== undefined && canVary()) {
         state.matricks = nextVariant()
-        state.lastLookAt = now()
+        markLook()
       }
       state.layerSection = key
       if (section === 'drop') state.drops += 1
     }
     const genre = state.genre || fallbackGenre
-    const s = sectionState(state.identity, genre, section, state.buildPeak, (now() - since) / (4 * beatMs()), strong ? Infinity : state.drops, { unsure: strong })
+    const s = holding ? { ...state.layers } : sectionState(state.identity, genre, section, state.buildPeak, (now() - since) / (4 * beatMs()), strong ? Infinity : state.drops, { unsure: strong })
+    if (!holding && section !== 'breakdown') calibrateLayers(s, state.calibration, plan)
+    const variants = holding ? { movement: state.matricks, dimmer: state.matricks, ...state.shownMatricks } : shapeLayers(s, section, state, now(), built())
+    const { fades } = state.performance
     state.layers = s
 
     const layer = (key, on, action, command, values = {}) => {
@@ -451,14 +543,15 @@ export function createLightingEngine({
       state.layerSent[key] = 'off'
       state.active[key] = false
       state.masters[key] = 0
-      emit(`off:${key}`, seq[key] == null ? '' : sequenceLevel(seq[key], 0, seconds(FADE_BEATS.breakdown)))
+      emit(`off:${key}`, seq[key] == null ? '' : sequenceLevel(seq[key], 0, seconds(fades.breakdown)))
     }
     const goto = (key, cue, fadeSeconds) => (seq[key] == null || cue == null ? '' : gotoCue(seq[key], cue, fadeSeconds))
     const allowed = (key) => !state.disabled.has(key)
     const seconds = (beats) => Math.round((beats * beatMs()) / 100) / 10
     // onto a drop: a snap; into a breakdown: a slower fade down; otherwise a short crossfade
-    const effectFade = seconds(entering && section === 'drop' ? FADE_BEATS.drop
-      : entering && section === 'breakdown' ? FADE_BEATS.breakdown : FADE_BEATS.effect)
+    const transition = entering && (section === 'drop' || section === 'breakdown') ? fades[section] : null
+    const movementFade = seconds(transition ?? fades.movement)
+    const dimmerFade = seconds(transition ?? fades.dimmer)
 
     // Movement runs on its temp fader, whose level is its size (owner: temp 50 swings half as far). On onPC
     // 2.5.1.1 a temp above 0 started the sequence and 0 stopped it, so the temp alone switches it on and off;
@@ -473,7 +566,7 @@ export function createLightingEngine({
       state.layerSent.movement = 'off'
       state.active.movement = false
       // into a breakdown it fades out on the temp (at 0 it stops); elsewhere it goes off at once (Off sets the temp to 0)
-      if (entering && section === 'breakdown') { temp(0, seconds(FADE_BEATS.breakdown)); return }
+      if (entering && section === 'breakdown') { temp(0, seconds(fades.breakdown)); return }
       state.temps.movement = 0
       delete state.masters.movement
       emit('off:movement',seq.movement == null ? '' : sequenceOff(seq.movement))
@@ -481,7 +574,10 @@ export function createLightingEngine({
     const movement = Boolean(s.movement) && allowed('movement')
     const dimmer = Boolean(s.dimmer) && allowed('dimmer')
     const beam = Boolean(s.beam) && allowed('beam') && (!plan.beams || plan.beams.includes(s.beam)) // only a look the plan built
-    const strobe = s.strobe && allowed('strobe')
+    // Only the accepted edge can raise a strobe. Resync, unmute and
+    // tempo changes may shorten an active lease but never renew it.
+    const strobe = Boolean(s.strobe && allowed('strobe') && now() < state.strobeUntil && (startStrobe || state.active.strobe))
+    s.strobe = strobe
     // Off first, so nothing new is overridden by what is about to go.
     if (!strobe) setSequence('strobe', false, { force })
     if (!movement) movementOff()
@@ -489,33 +585,37 @@ export function createLightingEngine({
     if (!beam) layer('beam', false)
 
     setSequence('base', true, { force })
-    const colourFade = fade ?? seconds(FADE_BEATS.colour)
+    const colourFade = fades.colour === DEFAULT_PERFORMANCE.fades.colour && fade != null ? fade : seconds(fades.colour)
     layer('colour', true, `colour:${s.colour}`, goto('colour', poolCue(COLOUR_POOL, s.colour), colourFade), { fade: colourFade })
     if (s.position != null) layer('position', true, `position:${s.position + 1}`, goto('position', s.position + 1, colourFade))
     if (movement) {
-      state.shownMatricks.movement = state.matricks
-      const action = `movement:${s.movement.form}:${state.matricks}`
+      state.shownMatricks.movement = variants.movement
+      const action = `movement:${s.movement.form}:${variants.movement}`
       if (force || state.layerSent.movement !== action) {
+        if (state.layerSent.movement !== action) state.lastMovementAt = now()
         state.layerSent.movement = action
         state.active.movement = true
         // A temp fade still running when the Goto came made the temp take the next cue instead (read back on
         // onPC 2.5.1.1); the temp to 0 first kept the cue asked for.
         if (state.temps.movement) emit('stop:movement', seq.movement == null ? '' : sequenceTemp(seq.movement, 0), { size: 0, fade: 0 })
-        emit(action, goto('movement', effectCue(MOVEMENT_POOL, s.movement.form, state.matricks)))
+        emit(action, goto('movement', effectCue(MOVEMENT_POOL, s.movement.form, variants.movement)))
         // An older engine faded this master to 0; the sequence runs now, so raising it starts nothing.
         master('movement', 100, 0)
         emit('restart:movement', seq.movement == null ? '' : sequenceOff(seq.movement))
         state.temps.movement = 0
       }
-      temp(s.movement.size, effectFade)
+      temp(s.movement.size, movementFade)
     }
     if (dimmer) {
-      state.shownMatricks.dimmer = state.matricks
-      layer('dimmer', true, `dimmer:${s.dimmer.effect}:${state.matricks}`, goto('dimmer', effectCue(DIMMER_POOL, s.dimmer.effect, state.matricks), effectFade))
-      master('dimmer', s.dimmer.intensity, effectFade)
+      state.shownMatricks.dimmer = variants.dimmer
+      layer('dimmer', true, `dimmer:${s.dimmer.effect}:${variants.dimmer}`, goto('dimmer', effectCue(DIMMER_POOL, s.dimmer.effect, variants.dimmer), dimmerFade))
+      master('dimmer', s.dimmer.intensity, dimmerFade)
     }
-    if (beam) layer('beam', true, `beam:${s.beam}`, goto('beam', poolCue(BEAM_POOL, s.beam), effectFade))
-    if (strobe) setSequence('strobe', true, { force })
+    if (beam) layer('beam', true, `beam:${s.beam}`, goto('beam', poolCue(BEAM_POOL, s.beam), dimmerFade))
+    if (strobe) {
+      setSequence('strobe', true)
+      s.strobe = Boolean(state.active.strobe)
+    }
 
     const rates = { beat: s.dimmer?.rate ?? 1, move: s.movement?.rate ?? 1 }
     // No tempo while the input is silent (a quiet breakdown): the new rate goes out with the first sound.
@@ -536,7 +636,7 @@ export function createLightingEngine({
     const profile = getProfile(target)
     if (layered()) {
       if (changed || !state.identity) newSong(reason)
-      applyLayers({ fade: fade ?? profile.transitionTime })
+      applyLayers({ manual: reason === 'manual', fade: fade ?? profile.transitionTime })
     } else {
       sendLook(fade ?? profile.transitionTime)
       applySequences()
@@ -547,27 +647,95 @@ export function createLightingEngine({
   }
 
   function nextLook({ fade } = {}) {
-    if (!state.genre || state.blackout) return
+    if (!state.running || !state.genre || state.blackout) return
     if (layered()) { // the manual "next look" starts a new song identity
       newSong('manual')
-      applyLayers({ fade: fade ?? Math.min(2, (beatMs() * 2) / 1000) })
-      state.lastLookAt = now()
+      applyLayers({ manual: true, fade: fade ?? Math.min(2, (beatMs() * 2) / 1000) })
+      markLook()
       return
     }
     state.variant = (state.variant + 1) % (plan?.variants || LOOK_VARIANTS)
     sendLook(fade ?? Math.min(2, (beatMs() * 2) / 1000))
   }
 
-  /** pulse: hold the drop pulse for DROP_PULSE_BEATS; a section drop holds it while the section lasts. */
-  function triggerDrop({ auto = false, pulse = true } = {}) {
+  const holdFactor = () => policy().hold * (state.performance.type === 'band' ? 2 : 1)
+
+  function canVary() {
+    if (state.hold) return false
+    if (restrained()) {
+      if (!(state.sectionConfidence >= policy().confidence)) return false
+      if (state.section === 'drop' && !inDrop()) return false
+    }
+    return now() - state.lastLookAt >= SECTION_LOOK_MIN_BARS * 4 * holdFactor() * beatMs()
+  }
+
+  function cancelPulse() {
+    state.dropAllowed = false
+    if (pulseTimer != null) clearTimer(pulseTimer)
+    pulseTimer = null
+    state.pulseAllowed = false
+    state.dropUntil = 0
+    if (!layered() && state.pulseForDrop && !getProfile(state.genre || fallbackGenre).phasers?.dimPulse) {
+      setSequence('pulse', false)
+    }
+    state.pulseForDrop = false
+  }
+
+  function canStart(key) {
+    if (state.disabled.has(key)) return false
+    return ['on', 'off'].every(verb => {
+      const action = actions?.[`${verb}:${key}`]?.trim?.()
+      return action !== '-' && (sequenceNumber(key) != null || Boolean(action))
+    })
+  }
+
+  function triggerDrop({ auto = false } = {}) {
     if (state.blackout || !state.running) return
-    if (auto && now() - state.lastDropAt < DROP_DEDUPE_BEATS * beatMs()) return
+    if (state.listening) return
+    const { restraint: level, noFlash, noStrobe } = state.performance
+    const bandAuto = auto && state.performance.type === 'band'
+    const phaseAllows = !bandAuto && state.performance.night[state.phase]?.effects !== false
+    const decision = decideRestraint(state.restraint, {
+      eventId: ++state.eventId, now: now(), level, manual: !auto,
+      confirmed: !auto || state.dropConfirmed, strength: state.dropStrength,
+      confidence: state.sectionConfidence, white: state.white, hold: state.hold,
+      hit: (!auto || (phaseAllows && !noFlash)) && canStart('hit'),
+      strobe: layered() && (!auto || (phaseAllows && !noStrobe)) && canStart('strobe')
+        && sectionRow(state.genre || fallbackGenre, 'drop').strobeBars > 0,
+      dedupeMs: DROP_DEDUPE_BEATS * beatMs(),
+    })
+    state.restraint = decision.next
+    if (auto) {
+      state.dropAllowed = decision.action === 'allow'
+      state.softDrop = decision.action === 'soften' || (!restrained() && !state.dropConfirmed && !state.hold)
+      if (restrained() || state.hold) {
+        if (state.restraintReason !== decision.reason) {
+          onEvent({ type: 'decision', reason: decision.reason, action: decision.action, dominant: decision.dominant })
+        }
+        state.restraintReason = decision.reason
+      } else if (decision.action === 'soften') onEvent({ type: 'decision', reason: decision.reason })
+      if (!state.dropAllowed) {
+        if (decision.hit) flashHit()
+        return
+      }
+    }
+    if (!auto && restrained()) state.restraintReason = decision.reason
     state.lastDropAt = now()
-    if (pulse) state.dropUntil = now() + beatMs() * DROP_PULSE_BEATS
+    if (!auto) state.dropUntil = now() + beatMs() * DROP_PULSE_BEATS
+    // A cue pulse that only exists for a drop must expire even without frames.
+    if (!layered()) {
+      state.pulseAllowed = !bandAuto && canStart('pulse')
+      if (pulseTimer != null) clearTimer(pulseTimer)
+      pulseTimer = !auto || restrained() ? setTimer(cancelPulse, beatMs() * DROP_PULSE_BEATS) : null
+    }
     onEvent({ type: 'drop', auto, bpm: Math.round(effectiveBpm()) })
-    flashHit()
-    emit('drop', '', { bpm: Math.round(effectiveBpm()) })
-    if (layered()) { applyLayers(); return }
+    if (decision.hit && (!restrained() || hitTimer == null)) flashHit()
+    if (!bandAuto) emit('drop', '', { bpm: Math.round(effectiveBpm()) })
+    if (layered()) {
+      if (!state.active.strobe) state.strobeUntil = now() + policy().strobeMs
+      applyLayers({ startStrobe: decision.strobe, manual: !auto })
+      return
+    }
     rotateMoverMode()
     state.variant = (state.variant + 1) % (plan?.variants || LOOK_VARIANTS)
     sendLook(0)
@@ -576,20 +744,28 @@ export function createLightingEngine({
 
   /** Switch the strobe off once its bars have run out, and change nothing else. */
   function strobeDue() {
+    if (now() >= state.strobeUntil) { setSequence('strobe', false); return }
     if (!state.identity) return // a new plan dropped it (configure): the next applyLayers picks one and decides
     const { section, since, strong } = currentSection()
     const s = sectionState(state.identity, state.genre || fallbackGenre, section, state.buildPeak, (now() - since) / (4 * beatMs()), strong ? Infinity : state.drops, { unsure: strong })
-    if (!s.strobe) setSequence('strobe', false)
+    if (!s.strobe) {
+      if (state.layers) state.layers.strobe = false
+      setSequence('strobe', false)
+    }
   }
 
   /** The hit: one full-intensity flash for a beat. */
   function flashHit() {
+    if (!canStart('hit')) return false
+    cancelHit()
     setSequence('hit', true, { force: true })
-    if (hitTimer) clearTimer(hitTimer)
+    if (!state.active.hit) return false
+    exposure('hit', true)
     hitTimer = setTimer(() => {
       hitTimer = null
       setSequence('hit', false, { force: true })
     }, Math.max(HIT_MIN_MS, beatMs()))
+    return true
   }
 
   // ── Public API ──────────────────────────────────────────────────────────────
@@ -598,9 +774,13 @@ export function createLightingEngine({
     /** @param {{ plan: object, actions?: object, fallbackGenre?: string }} config */
     configure(config = {}) {
       if (config.plan !== undefined && config.plan !== plan) {
+        cancelPulse()
         // Off through the old plan's numbers: the new plan may number the strobe and hit differently.
         setSequence('strobe', false)
         setSequence('hit', false)
+        state.held = {}
+        state.layers = null
+        state.calibration = null
         plan = config.plan
         // stop() keeps the song's choices across a Setup visit; a plan built another way may lack them
         // (a compact library after a full one): pick again what it did not build before anything is sent.
@@ -609,7 +789,15 @@ export function createLightingEngine({
         const id = state.identity
         if (id && ((id.position != null && id.position >= (plan?.positions ?? 0)) || (id.beam && plan?.beams && !plan.beams.includes(id.beam)))) state.identity = null
       }
-      if (config.actions !== undefined) actions = config.actions || {}
+      if (config.actions !== undefined) {
+        // Release through the original commands before changing a timed pair.
+        for (const key of ['hit', 'strobe']) {
+          if (['on', 'off'].some(verb => actions?.[`${verb}:${key}`] !== config.actions?.[`${verb}:${key}`])) {
+            setSequence(key, false)
+          }
+        }
+        actions = config.actions || {}
+      }
       if (config.fallbackGenre && GENRES.includes(config.fallbackGenre)) {
         fallbackGenre = config.fallbackGenre
       }
@@ -617,6 +805,7 @@ export function createLightingEngine({
 
     /** Put the starting look on stage. Safe to call again: it re-sends everything. */
     start() {
+      if (!state.running) markLook()
       state.running = true
       state.lastMoverRotateAt = now()
       this.resync()
@@ -624,13 +813,76 @@ export function createLightingEngine({
 
     stop() {
       state.running = false
+      cancelPulse()
       // The look stays on the console, but a strobe or flash has no end once its timer is gone.
       setSequence('strobe', false)
       setSequence('hit', false)
-      if (hitTimer) { clearTimer(hitTimer); hitTimer = null }
-      if (strobeTimer) { clearTimer(strobeTimer); strobeTimer = null }
+      if (hitTimer != null) { clearTimer(hitTimer); hitTimer = null }
+      if (strobeTimer != null) { clearTimer(strobeTimer); strobeTimer = null }
+      bpmWindow = []
+      unsure = null
+      onsets = []
+      state.dropUntil = 0
+      state.lastDropAt = -Infinity
+      state.linkBpm = null
+      state.linkBeatId = null
+      state.beatInBar = null
+      state.quietSince = null
+      state.silent = false
+      state.level = 0
+      state.lastPhraseStartMs = null
+      state.layerSection = undefined
       songDetector.reset()
       resetSections()
+    },
+
+    resetSession() {
+      this.stop()
+      state = initialState()
+    },
+
+    // The output owner must disarm first, including cleanup of dispatched effects.
+    // Keep analysing frames and computing pictures silently. Leaving this mode
+    // never sends anything. Only an explicit resync can restore the full picture.
+    setListening(on) {
+      const next = Boolean(on)
+      if (state.listening === next) return
+      state.listening = next
+      if (!next) return
+      cancelPulse()
+      setSequence('hit', false)
+      setSequence('strobe', false)
+      state.strobeUntil = 0
+      state.softDrop = false
+      state.restraintReason = ''
+      if (state.running && !state.frozen && !state.blackout) {
+        layered() ? applyLayers() : applySequences()
+      }
+    },
+
+    setPhase(index) {
+      state.phase = Number.isInteger(index) && state.performance.night[index] ? index : null
+      if (layered() && !state.frozen) applyLayers()
+      onEvent({ type:'decision', reason: state.performance.night[state.phase]?.name ?? 'Night limits off' })
+    },
+
+    setCalibration(value) {
+      state.calibration = layered() ? normalizeCalibration(value) : null
+      if (layered() && !state.frozen) applyLayers()
+    },
+
+    setPerformance(patch) {
+      const updated = mergePerformance(state.performance, patch)
+      for (const [key, locked] of Object.entries(updated.locks)) {
+        if (!locked) delete state.held[key]
+        else if (!state.performance.locks[key] && state.layers) {
+          state.held[key] = { value: state.layers[key], variant: state.shownMatricks[key] ?? state.matricks }
+        }
+      }
+      if (updated.restraint !== state.performance.restraint) state.restraintReason = ''
+      state.performance = updated
+      if (layered() && !state.frozen) applyLayers()
+      return updated
     },
 
     /** Re-assert the complete state — after a console restart or a lost packet. */
@@ -653,7 +905,7 @@ export function createLightingEngine({
 
     /** Detector output. Ignored while locked, frozen or stopped. */
     onGenre(genre) {
-      if (!state.running || state.frozen || state.lockedGenre) return false
+      if (!state.running || state.frozen || state.hold || state.lockedGenre) return false
       if (!GENRES.includes(genre)) return false // "unknown" holds the current look
       if (genre === state.genre) return false
       return showGenre(genre)
@@ -669,11 +921,25 @@ export function createLightingEngine({
     },
 
     /** Called ~10×/s with the BPM detector frame. */
-    onFrame(frame = {}) {
+    onFrame(input = {}) {
       if (!state.running) return
       // Freeze holds the look; a running strobe still ends at its bars by its own timer (watchStrobe), as the hit does.
       if (state.frozen) return
       const t = now()
+      const linked = input.source === 'link' && Number.isFinite(input.bpm) && input.bpm > 0
+      const frame = linked ? input.audioFrame ?? { ...input, bpm: undefined } : input
+      const previousSource = tempoSource()
+      state.linkBpm = linked ? input.bpm : null
+      const source = tempoSource()
+      if (previousSource !== source) onEvent({ type: 'decision', reason: source === 'link' ? 'DJ link acquired' : 'Audio tempo restored' })
+      state.beatInBar = input.beatInBar ?? null
+      const id = source === 'link' ? input.linkBeatId ?? state.beatInBar : null
+      const freshBeat = id != null && id !== state.linkBeatId
+      if (freshBeat) {
+        if (state.linkBeatId == null) state.linkBeats = Math.floor((t - state.lastLookAt) / beatMs())
+        else state.linkBeats++
+      }
+      state.linkBeatId = id
       state.silent = Boolean(frame.isSilent)
       // Quiet from the first silent or far-below-level frame (the detector calls it silent only ~3 s in).
       const rms = Number.isFinite(frame.rms) ? frame.rms : null
@@ -695,8 +961,8 @@ export function createLightingEngine({
           if (was !== 'breakdown') {
             state.sectionSince = t
             if (!state.blackout) {
-              emit('sectionChanged', '', { section: 'breakdown' })
-              onEvent({ type: 'sectionChanged', section: 'breakdown', confidence: 0 })
+              if (!state.hold) emit('sectionChanged', '', { section: 'breakdown' })
+              onEvent({ type: 'sectionChanged', section: 'breakdown', confidence: 0, reason: 'Sustained silence' })
               layered() ? applyLayers() : applySequences()
             }
           } else if (!state.blackout) {
@@ -719,10 +985,10 @@ export function createLightingEngine({
         state.bpm = sorted[Math.floor((sorted.length - 1) / 2)]
       }
       const song = songDetector.update({ nowMs: t, bpm: state.bpm })
-      if (song.changed && layered() && !state.blackout) newSong(song.reason)
+      if (song.changed && layered() && !state.blackout && !state.hold) newSong(song.reason)
 
       sectionDetector ??= createSections() // no genre: a genre change mid-song keeps the section
-      const detected = sectionDetector.update({ ...frame, bpm: effectiveBpm(), nowMs: t })
+      const detected = sectionDetector.update({ ...frame, bpm: state.manualBpm ?? state.bpm, nowMs: t })
       // Far below the level for too long: breakdown whatever the detector says, until the level returns.
       const section = quietLong && detected.section !== 'breakdown'
         ? { ...detected, section: 'breakdown', dropConfirmed: false, dropStrength: 0, buildProgress: 0 }
@@ -731,63 +997,67 @@ export function createLightingEngine({
       const changed = section.section !== state.section && (state.section != null || detected.changed)
       if (changed) state.sectionSince = t
       state.section = section.section
+      if (changed) {
+        state.dropAllowed = false
+        state.softDrop = false
+      }
       state.dropConfirmed = section.dropConfirmed === true
-      state.dropStrength = section.dropStrength ?? 0
+      state.dropStrength = section.dropStrength ?? (state.dropConfirmed ? 1 : 0)
       state.buildProgress = section.buildProgress
       state.buildPeak = section.section === 'build' ? Math.max(changed ? 0 : state.buildPeak, section.buildProgress) : 0
       state.sectionConfidence = section.confidence
 
       if (state.blackout) return
       if (changed) {
-        emit('sectionChanged', '', { section: section.section })
-        onEvent({ type: 'sectionChanged', section: section.section, confidence: section.confidence })
-        if (section.section === 'drop' && dropActs()) {
-          if (state.dropConfirmed) triggerDrop({ auto: true, pulse: false })
-          // unconfirmed: the hit alone (no drop action, no drop event), and only when strong enough
-          else if (state.dropStrength >= HIT_MIN_STRENGTH) flashHit()
+        if (!state.hold) emit('sectionChanged', '', { section: section.section })
+        onEvent({ type: 'sectionChanged', section: section.section, confidence: section.confidence,
+          reason: quietLong ? 'Sustained low level' : section.section !== 'drop' ? 'Audio section change'
+            : state.dropConfirmed ? 'Drop confirmed after build' : 'Unconfirmed drop, holding verse effects' })
+        if (section.section === 'drop' && !state.listening) {
+          if (dropActs()) triggerDrop({ auto: true })
+          else if (!restrained() && state.dropDetection && !state.hold) {
+            state.dropAllowed = state.dropConfirmed
+            state.softDrop = !state.dropConfirmed
+          }
         }
-        // a new section is a new look (a drop that fired has already moved it); layered: a new MAtricks variant
-        if (!layered() && t - state.lastLookAt >= SECTION_LOOK_MIN_BARS * 4 * beatMs()) nextLook()
+        if (!layered() && canVary()) nextLook()
       }
       if (section.section === 'build' && t - state.lastBuildProgressAt >= BUILD_PROGRESS_MS) {
         state.lastBuildProgressAt = t
         const progress = Math.round(section.buildProgress * 100) / 100
-        emit('buildProgress', '', { progress })
+        if (!state.hold) emit('buildProgress', '', { progress })
         onEvent({ type: 'buildProgress', buildProgress: progress })
       }
-      if (layered()) {
-        // A trusted phrase start re-spreads the running effects; untrusted, the variant waits for a section.
-        const phraseStarted = frame.phraseStartMs != null && frame.phraseStartMs !== state.lastPhraseStartMs
-        state.lastPhraseStartMs = frame.phraseStartMs ?? null
-        const holdMs = lookHoldBeats(getProfile(state.genre || fallbackGenre)) * beatMs()
-        if ((frame.downbeatConfidence ?? 0) > DOWNBEAT_CONFIDENT && phraseStarted
-          && t - state.lastLookAt >= holdMs - PHRASE_SLACK_BEATS * beatMs()) {
+      const profile = getProfile(state.genre || fallbackGenre)
+      const phraseStarted = frame.phraseStartMs != null && frame.phraseStartMs !== state.lastPhraseStartMs
+      state.lastPhraseStartMs = frame.phraseStartMs ?? null
+      const trusted = (frame.downbeatConfidence ?? 0) > DOWNBEAT_CONFIDENT
+      const hold = lookHoldBeats(profile) * holdFactor() * (state.performance.direction?.hold ?? 1)
+      const held = (t - state.lastLookAt) / beatMs()
+      const bars = state.performance.phrase
+      const boundary = bars && phraseEvidence(frame)?.[bars] === 1 && frame.beatInBar === 1 &&
+        frame.barStartMs != null && frame.barStartMs !== state.lastAudioBar
+      state.lastAudioBar = frame.barStartMs
+      const advance = bars ? boundary && previousSource === source && held >= hold - PHRASE_SLACK_BEATS : source === 'link'
+        ? freshBeat && state.beatInBar === 1 && state.linkBeats >= hold
+        : trusted ? phraseStarted && held >= hold - PHRASE_SLACK_BEATS : !layered() && held >= hold
+      if (advance && state.genre && !state.hold && (!restrained() || canVary())) {
+        if (layered()) {
           state.matricks = nextVariant()
-          state.lastLookAt = t
-        }
-        applyLayers() // sends only what changed: section, build ramp, the end of the strobe bars
+          markLook()
+        } else nextLook()
+        onEvent({ type: 'decision', reason: !bars && source === 'link' ? 'DJ downbeat after look hold'
+          : trusted ? 'Trusted audio phrase' : 'Tempo hold elapsed' })
+      }
+      if (layered()) {
+        applyLayers()
         sendBpm()
         return
       }
       sendBpm()
-
-      // The drop pulse started or ran out.
       if (inDrop() !== state.pulseForDrop) applySequences()
 
-      // Otherwise the look holds for lookHoldBeats, then changes on the next phrase start when the
-      // downbeat is trusted, or right away (a bar count from the tempo) when it is not.
-      const profile = getProfile(state.genre || fallbackGenre)
-      const phraseStarted = frame.phraseStartMs != null && frame.phraseStartMs !== state.lastPhraseStartMs
-      state.lastPhraseStartMs = frame.phraseStartMs ?? null
-      const held = t - state.lastLookAt
-      const holdMs = lookHoldBeats(profile) * beatMs()
-      if (state.genre && ((frame.downbeatConfidence ?? 0) > DOWNBEAT_CONFIDENT
-        ? phraseStarted && held >= holdMs - PHRASE_SLACK_BEATS * beatMs()
-        : held >= holdMs)) {
-        nextLook()
-      }
-
-      if (profile.phasers?.ptSlow && (t - state.lastMoverRotateAt) >= MOVER_ROTATE_MS) {
+      if (!state.hold && profile.phasers?.ptSlow && (t - state.lastMoverRotateAt) >= MOVER_ROTATE_MS * holdFactor()) {
         rotateMoverMode()
         applySequences()
       }
@@ -795,12 +1065,21 @@ export function createLightingEngine({
 
     nextLook,
     triggerDrop: () => triggerDrop(),
+    triggerAccent: () => !state.listening && state.running && !state.blackout && !state.white && hitTimer == null && flashHit(),
+
+    setHold(on) {
+      if (state.hold && !on) state.restraintReason = ''
+      state.hold = Boolean(on)
+    },
 
     /** Latch the full-white hit look (panic "all white"). */
     setHit(on) {
-      if (!state.running || state.blackout) return
-      if (hitTimer) { clearTimer(hitTimer); hitTimer = null }
+      if (!state.running || state.blackout || (on && (state.listening || !canStart('hit')))) return false
+      cancelHit()
+      exposure('hit', false)
       setSequence('hit', Boolean(on), { force: true })
+      whiteLatch(Boolean(on && state.active.hit))
+      return state.white
     },
 
     setManualBpm(bpm) {
@@ -811,6 +1090,8 @@ export function createLightingEngine({
     },
 
     setDisabled(key, disabled) {
+      if (disabled && key === 'pulse') state.pulseAllowed = false
+      if (disabled && key === 'hit') setSequence('hit', false)
       if (disabled) state.disabled.add(key)
       else state.disabled.delete(key)
       if (state.running) layered() ? applyLayers() : applySequences()
@@ -818,6 +1099,7 @@ export function createLightingEngine({
 
     setDropDetection(enabled) {
       state.dropDetection = Boolean(enabled)
+      if (!enabled) state.dropAllowed = false
       if (state.running && !state.blackout) layered() ? applyLayers() : applySequences()
     },
 
@@ -830,8 +1112,9 @@ export function createLightingEngine({
       if (next === state.blackout) return
       if (next) {
         state.blackout = true
-        if (hitTimer) { clearTimer(hitTimer); hitTimer = null }
-        if (strobeTimer) { clearTimer(strobeTimer); strobeTimer = null }
+        cancelPulse()
+        if (hitTimer != null) { clearTimer(hitTimer); hitTimer = null }
+        if (strobeTimer != null) { clearTimer(strobeTimer); strobeTimer = null }
         sendDark()
         emit('blackout', '')
       } else {
@@ -843,7 +1126,25 @@ export function createLightingEngine({
     },
 
     getState() {
+      const time = now()
       return {
+        listening: state.listening,
+        phase: state.phase,
+        performance: state.performance,
+        effectiveTrims: state.effectiveTrims,
+        tempoSource: tempoSource(),
+        beatInBar: state.beatInBar,
+        white: state.white,
+        hold: state.hold,
+        restraintReason: state.restraintReason,
+        restraintStats: {
+          ...state.restraint,
+          lookAgeMs: time - state.lastLookAt,
+          movementAgeMs: state.lastMovementAt == null ? null : time - state.lastMovementAt,
+          recoveryMs: Math.max(0, policy().recoveryMs - (time - state.restraint.lastPeak)),
+          exposureMs: Object.fromEntries(Object.entries(state.exposure).map(([key, ms]) =>
+            [key, ms + (time - (state.exposureStart[key] ?? time))])),
+        },
         running: state.running,
         genre: state.genre,
         lockedGenre: state.lockedGenre,
@@ -857,7 +1158,7 @@ export function createLightingEngine({
         frozen: state.frozen,
         inDrop: inDrop(),
         section: state.section,
-        dropConfirmed: (state.section === 'drop' && state.dropConfirmed) || now() < state.dropUntil, // a manual drop is confirmed
+        dropConfirmed: (state.section === 'drop' && state.dropAllowed) || now() < state.dropUntil, // a manual drop is confirmed
         buildProgress: state.buildProgress,
         confidence: state.sectionConfidence,
         identity: layered() ? state.identity : null,

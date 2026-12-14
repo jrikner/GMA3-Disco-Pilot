@@ -36,7 +36,7 @@ const browser = await chromium.launch({
   headless: true,
   executablePath: process.env.E2E_CHROMIUM || undefined,
   args: [
-    '--mute-audio',
+    '--mute-audio', '--disable-webgl',
     '--use-fake-ui-for-media-stream',
     '--use-fake-device-for-media-stream',
     `--use-file-for-fake-audio-capture=${silentWav()}`,
@@ -45,6 +45,8 @@ const browser = await chromium.launch({
 })
 const page = await browser.newPage({ viewport: { width: 1400, height: 900 } })
 
+// Leave model assets available and verify a GPU failure keeps the dashboard usable.
+page.on('pageerror', e => console.error(e))
 await page.addInitScript(() => {
   localStorage.setItem('disco-pilot', JSON.stringify({
     version: 2,
@@ -77,7 +79,21 @@ await page.addInitScript(() => {
 
 try {
   await page.goto(`http://localhost:${port}/`)
-  await page.getByRole('button', { name: /Continue: Dashboard E2E/ }).click()
+  if (process.env.DJ_LOOPBACK) {
+    await page.evaluate(() => {
+      const session = JSON.parse(localStorage.getItem('disco-pilot')).state.session
+      window.electronAPI.profileSave = async () => ({ success: false, error: 'Test failure' })
+      window.electronAPI.profileList = async () => ({ success: true, profiles: ['Comparison'] })
+      window.electronAPI.profileLoad = async () => ({ success: true, data: { session: { ...session, name: 'Comparison' } } })
+    })
+    await page.getByRole('button', { name: 'Save Setup' }).click()
+    await page.getByText('Test failure').waitFor({ timeout: 3000 })
+    await page.getByLabel('Open a saved setup').selectOption('Comparison')
+    await page.getByText('Compare with Comparison').waitFor({ timeout: 3000 })
+    await page.getByRole('button', { name: 'Open in rehearsal' }).click()
+  } else {
+    await page.getByRole('button', { name: /Continue: Dashboard E2E/ }).click()
+  }
   await page.getByText('On Stage').waitFor()
 
   // Empty tempo: a light placeholder with an accessible name, not a heavy dash.
@@ -89,11 +105,50 @@ try {
   // Silent input: a visible, announced hint naming the input and the picker.
   const hint = page.getByRole('status').filter({ hasText: /No signal/ })
   await hint.waitFor({ timeout: 15000 })
+  await page.getByText(/WebGL unavailable/).waitFor({ timeout: 5000 })
   assert.match(await hint.innerText(), /system default input/i)
   assert.match(await hint.innerText(), /input picker|Audio input/i)
   // Silence is no tempo: not the detector's 120 default.
   assert.equal(await page.getByLabel('no tempo yet').count(), 1, 'a silent input shows no tempo')
   if (shots) await page.screenshot({ path: path.join(shots, 'dashboard-no-signal.png') })
+  if (process.env.DJ_LOOPBACK) {
+    const { testOperator } = await import('./operator.mjs')
+    await testOperator(page)
+  }
+  if (!process.env.DJ_LOOPBACK) {
+    const click = name => page.getByRole('button',{name,exact:true}).click({timeout:4000})
+    await page.setViewportSize({width:1024,height:700})
+    await page.emulateMedia({reducedMotion:'reduce'})
+    await click('Tools')
+    await click('Compare synthetic passage')
+    await page.getByText(/4 automatic hits/).waitFor({timeout:5000})
+    await click('moderate')
+    await click('Cinematic')
+    await page.getByText('Stage map and colour').click()
+    await page.getByText(/Stage map ·/).click()
+    await click('Place at centre')
+    await click('Open 3D rehearsal')
+    await click('Capture A')
+    await page.getByLabel('2D plan').check()
+    if (shots) await page.screenshot({path:path.join(shots,'design.png')})
+    await click('System')
+    await page.getByText('Show preflight').waitFor({timeout:2000})
+    await click('Lock setup')
+    await click('Design')
+    assert(await page.getByRole('button',{name:'Save to setup'}).isDisabled())
+    await click('Apply')
+    await click('Close')
+    assert.equal(await page.evaluate(() => document.activeElement.textContent),'Tools')
+    await page.getByText(/Cinematic · .*moderate/).waitFor({timeout:3000})
+    await click('Hold')
+    await click('Release Hold')
+    await page.getByText('Director cues').click()
+    await click('Run 16s')
+    await page.getByRole('button',{name:/Undo Bigger/}).click({timeout:2000})
+    await click('Tools')
+    await click('Blackout')
+    if (shots) await page.screenshot({path:path.join(shots,'blackout.png')})
+  }
   console.log('DASHBOARD E2E PASS')
 } catch (error) {
   if (shots) await page.screenshot({ path: path.join(shots, 'dashboard-failure.png') }).catch(() => {})

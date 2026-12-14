@@ -46,3 +46,6 @@ __pycache__/
 Thumbs.db
 .vscode/
 .idea/
+
+# Local captures contain private network data
+djlink-capture*.jsonl

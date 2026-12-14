@@ -22,6 +22,7 @@ import { getAppAssetUrl } from '../utils/appAssetUrl.js'
 import { computeAdaptiveThreshold } from './tempoAnalysis.js'
 import { createTempoTracker } from './tempoTracker.js'
 import { createBarTracker } from './barTracker.js'
+import { createDrumEvidence } from './drumEvidence.js'
 
 const BUFFER_SIZE = 4096
 const DEFAULT_SAMPLE_RATE = 44100
@@ -78,6 +79,7 @@ let hopHighLowpassState = 0         // the high band is the signal minus this 3 
 let hopHighLowpassAlpha = 0
 let tempoTracker = null
 let barTracker = null
+let drums = null
 let barPosition = null              // where the latest beat sits: beat in bar, bar in phrase
 let barStartMs = null               // sample-clock time of the latest bar start
 let phraseStartMs = null            // and of the latest phrase boundary (8 bars or longer)
@@ -97,6 +99,7 @@ function resetHopTracker(sampleRate) {
   hopHighLowpassAlpha = Math.exp(-(2 * Math.PI * 3000) / sampleRate)
   tempoTracker = createTempoTracker({ hopSeconds: HOP_SIZE / sampleRate })
   barTracker = createBarTracker({ hopSeconds: HOP_SIZE / sampleRate })
+  drums = createDrumEvidence()
   barPosition = null
   barStartMs = null
   phraseStartMs = null
@@ -123,6 +126,7 @@ function finishHop() {
   else tempoTracker.push(0, 0, 0)
 
   const t = clockMs()
+  drums.push(t, energy, low, high)
   const level = Math.log(1 + energy / SILENCE_THRESHOLD) + Math.log(1 + low / SILENCE_THRESHOLD)
   const beat = barTracker.push(tempoTracker.onset, level, tempoTracker.bpm)
   if (beat) {
@@ -415,6 +419,7 @@ function handleFrame(features, frameSamples = null) {
     onsetStrength,
     onsetThreshold: fluxThreshold,
     beatLockStrength,
+    drums: !isSilent && drums.present,
     tempoConfidence: tempoTracker.confidence,
     // Beat, bar and phrase (barTracker.js). Times are on the sample clock, in ms from the start.
     beatPhase: barTracker.beatPhase,

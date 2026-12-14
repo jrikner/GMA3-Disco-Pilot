@@ -1,7 +1,17 @@
 const { contextBridge, ipcRenderer } = require('electron')
 
 contextBridge.exposeInMainWorld('electronAPI', {
+  djInterfaces: () => ipcRenderer.invoke('djlink:interfaces'),
+  djStart: address => ipcRenderer.invoke('djlink:start', address),
+  djStop: () => ipcRenderer.invoke('djlink:stop'),
+  onDjState: cb => {
+    const listener = (_, state) => cb(state)
+    ipcRenderer.on('djlink:state', listener)
+    return () => ipcRenderer.removeListener('djlink:state', listener)
+  },
+
   // OSC
+  networkRoute: (opts) => ipcRenderer.invoke('net:route', opts),
   oscConnect: (opts) => ipcRenderer.invoke('osc:connect', opts),
   oscSend: (msg) => ipcRenderer.invoke('osc:send', msg),
   oscDisconnect: () => ipcRenderer.invoke('osc:disconnect'),
@@ -16,8 +26,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
 
   // Permissions
   onMicrophonePermission: (cb) => {
-    ipcRenderer.on('permissions:microphone', (_, data) => cb(data))
-    return () => ipcRenderer.removeAllListeners('permissions:microphone')
+    const listener = (_, data) => cb(data)
+    ipcRenderer.on('permissions:microphone', listener)
+    return () => ipcRenderer.removeListener('permissions:microphone', listener)
   },
 
   // File operations

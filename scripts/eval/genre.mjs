@@ -14,7 +14,8 @@
  * one analysis tick per 5 s of audio, exactly the app's cadence. Nothing plays.
  * The model's raw label scores per window are cached under DIR/cache on the
  * first whole-track run; later runs replay them through the current
- * aggregation, smoothing and pipeline in seconds. GENRE_REFRESH=1 reruns the model.
+ * aggregation, smoothing and pipeline. Both paths use the audio for percussion.
+ * GENRE_REFRESH=1 reruns the model.
  * Hold-out tracks are only ever printed as one summed line.
  */
 import fs from 'node:fs'
@@ -71,7 +72,7 @@ const evalAssets = {
  * page with the real model, or in node replaying cached model scores.
  * Self-contained: the page receives its source.
  */
-async function simulate(g, h, { length, chunkAt, bpm, log, onTick }) {
+async function simulate(g, h, detector, { length, chunkAt, bpm, log, onTick }) {
   let tick = null
   const realSetInterval = window.setInterval
   window.setInterval = (fn) => { tick = fn; return 1 }
@@ -94,12 +95,16 @@ async function simulate(g, h, { length, chunkAt, bpm, log, onTick }) {
   window.setInterval = realSetInterval
 
   const CHUNK = 4096
+  let drums = false
+  detector.startOfflineBPMDetector(44100, frame => { drums = frame.drums })
   const TICK_S = 5
   let nextTick = TICK_S
   for (let i = 0; i + CHUNK <= length; i += CHUNK) {
-    port.onmessage({ data: chunkAt(i, CHUNK).buffer })
+    const chunk = chunkAt(i, CHUNK)
+    detector.feedBPMDetector(chunk)
+    port.onmessage({ data: chunk.buffer })
     t = (i + CHUNK) / 44100
-    for (const [name, pipeline] of Object.entries(variants)) if (pipeline) note(name, pipeline.onFrame(bpm))
+    for (const [name, pipeline] of Object.entries(variants)) if (pipeline) note(name, pipeline.onFrame(bpm, { drums }))
     if (t >= nextTick) {
       nextTick += TICK_S
       onTick?.()
@@ -109,6 +114,7 @@ async function simulate(g, h, { length, chunkAt, bpm, log, onTick }) {
     }
   }
   g.stopGenreDetector()
+  detector.stopBPMDetector()
   const duration = length / 44100
   return Object.fromEntries(Object.entries(state).map(([name, v]) => [name, { duration, events: v.events }]))
 }
@@ -117,13 +123,14 @@ async function simulate(g, h, { length, chunkAt, bpm, log, onTick }) {
 async function runTrack({ id, bpm, log, src }) {
   const g = await import('/src/audio/genreDetector.js')
   const h = await import('/src/audio/genreHeuristics.js')
+  const detector = await import('/src/audio/bpmDetector.js')
   const status = await g.initGenreDetector([])
   if (status.reason !== 'ready') return { error: status.detail }
   const samples = new Float32Array(await (await fetch(`/__eval/${id}`)).arrayBuffer())
   const logits = []
   g.tapGenreLogitsForTest((l) => logits.push(Array.from(l)))
   const started = performance.now()
-  const variants = await (0, eval)(`(${src})`)(g, h, { length: samples.length, chunkAt: (i, n) => samples.slice(i, i + n), bpm, log })
+  const variants = await (0, eval)(`(${src})`)(g, h, detector, { length: samples.length, chunkAt: (i, n) => samples.slice(i, i + n), bpm, log })
   g.tapGenreLogitsForTest(null)
   return { wallMs: Math.round(performance.now() - started), length: samples.length, logits, variants }
 }
@@ -133,10 +140,12 @@ async function runTrack({ id, bpm, log, src }) {
  * model runs on every tick from the second (10 s of audio), so the window at
  * tick k is cached at k - 2; a detector that skips ticks still gets its own.
  */
-async function replayTrack(g, h, labels, cached, bpm) {
+async function replayTrack(g, h, labels, cached, bpm, id) {
   let ticks = 0
   g.useGenreModelForTest({ labels, predict: async () => cached.logits[ticks - 2] })
-  return simulate(g, h, { length: Math.min(cached.length, MAX_SECONDS * SR), chunkAt: (i, n) => new Float32Array(n), bpm, onTick: () => { ticks += 1 } })
+  const detector = await import(path.join(appRoot, 'src/audio/bpmDetector.js'))
+  const samples = decode(path.join(DIR, 'audio', `${id}.m4a`))
+  return simulate(g, h, detector, { length: Math.min(cached.length, samples.length), chunkAt: (i, n) => samples.slice(i, i + n), bpm, onTick: () => { ticks += 1 } })
 }
 
 /** Seconds of the track that the app spent on each genre. */
@@ -184,7 +193,7 @@ async function main() {
     const h = await import(path.join(appRoot, 'src/audio/genreHeuristics.js'))
     const modelLabels = fs.readFileSync(path.join(MODELS, 'discogs_519labels.txt'), 'utf8').split('\n').map((l) => l.trim()).filter(Boolean)
     for (const id of ids) {
-      const variants = await replayTrack(g, h, modelLabels, JSON.parse(fs.readFileSync(cached(id), 'utf8')), labels[id].bpm)
+      const variants = await replayTrack(g, h, modelLabels, JSON.parse(fs.readFileSync(cached(id), 'utf8')), labels[id].bpm, id)
       for (const [name, v] of Object.entries(variants)) results.push({ variant: name, ...score(id, labels[id].genre, v) })
     }
   } else {

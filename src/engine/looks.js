@@ -309,8 +309,10 @@ export function moveSize(entry) {
 const MIN_MOVE_SIZE = 0.3 // a genre with a tiny effect size still gets a few gentle forms
 
 /** One entry from the pool: genre, energy (and `fits`) first, never `avoid` while anything else is left. */
-function pick(pool, { genre, band, avoid, fits = () => true }, rng) {
-  const fresh = pool.filter((e) => e.id !== avoid)
+function pick(pool, { genre, band, avoid, recent = [], signature = (id) => id, fits = () => true }, rng) {
+  const alternatives = pool.filter((e) => e.id !== avoid)
+  const distinct = alternatives.filter((e) => signature(e.id) !== signature(avoid))
+  const fresh = distinct.length ? distinct : alternatives
   const tiers = [
     fresh.filter((e) => suits(e, genre) && e.energy.includes(band) && fits(e)),
     fresh.filter((e) => suits(e, genre) && e.energy.includes(band)),
@@ -318,7 +320,11 @@ function pick(pool, { genre, band, avoid, fits = () => true }, rng) {
     fresh,
     pool,
   ]
-  const list = tiers.find((t) => t.length) || []
+  let list = tiers.find((t) => t.length) || []
+  for (const id of recent) {
+    const remaining = list.filter((entry) => signature(entry.id) !== signature(id))
+    if (remaining.length) list = remaining
+  }
   return list.length ? list[Math.min(list.length - 1, Math.floor(rng() * list.length))].id : null
 }
 
@@ -334,14 +340,14 @@ function pickIndex(count, avoid, rng) {
  * `positions` is how many position cues the console has (0 = no position layer).
  * `size` (the genre's effectSize, 0–1) prefers movement forms no bigger than it.
  */
-export function chooseSongIdentity(genre, energy, previous = null, rng = Math.random, { positions = 0, size = 1, beams = null } = {}) {
+export function chooseSongIdentity(genre, energy, previous = null, rng = Math.random, { positions = 0, size = 1, beams = null, recent = [], colourSignatures = {} } = {}) {
   const band = energyBand(energy)
   return {
     genre,
-    colour: pick(COLOUR_POOL, { genre, band, avoid: previous?.colour }, rng),
+    colour: pick(COLOUR_POOL, { genre, band, avoid: previous?.colour, recent: recent.map(x => x.colour), signature: id => colourSignatures[id] ?? id }, rng),
     position: pickIndex(positions, previous?.position, rng),
-    movement: pick(MOVEMENT_POOL, { genre, band, avoid: previous?.movement, fits: (e) => moveSize(e) <= Math.max(size, MIN_MOVE_SIZE) }, rng),
-    dimmer: pick(DIMMER_POOL.filter((e) => e.id !== 'breathe' || band === 'calm'), { genre, band, avoid: previous?.dimmer }, rng),
+    movement: pick(MOVEMENT_POOL, { genre, band, avoid: previous?.movement, recent: recent.map(x => x.movement), fits: (e) => moveSize(e) <= Math.max(size, MIN_MOVE_SIZE) }, rng),
+    dimmer: pick(DIMMER_POOL.filter((e) => e.id !== 'breathe' || band === 'calm'), { genre, band, avoid: previous?.dimmer, recent: recent.map(x => x.dimmer) }, rng),
     beam: pick(beams ? BEAM_POOL.filter((e) => beams.includes(e.id)) : BEAM_POOL, { genre, band, avoid: previous?.beam }, rng),
   }
 }

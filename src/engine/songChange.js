@@ -23,6 +23,7 @@ export function createSongChangeDetector({ tempoJump = TEMPO_JUMP, tempoHoldMs =
     /** @returns {{ changed: boolean, reason: 'tempo'|'silence'|'genre'|null }} */
     update({ nowMs, bpm, isSilent = false, genre: frameGenre = null }) {
       if (isSilent) {
+        awaySince = null
         silentSince ??= nowMs
         if (nowMs - silentSince >= silenceMs) ended = true
         return { changed: false, reason: null }

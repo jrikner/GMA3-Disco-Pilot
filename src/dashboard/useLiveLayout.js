@@ -5,7 +5,7 @@
 
 import { useEffect, useRef } from 'react'
 import useStore from '../store/appState.js'
-import { engine, liveSend } from '../engine/show.js'
+import { engine, liveSend, getOutputState } from '../engine/show.js'
 import * as oscClient from '../osc/client.js'
 import { pickReplyAddress } from '../ma3/importShow.js'
 import {
@@ -31,13 +31,15 @@ export default function useLiveLayout({ enabled, white, layered, controls }) {
     const api = typeof window !== 'undefined' ? window.electronAPI : null
     if (!enabled || !api?.oscStartReceive) return undefined
 
+    let cancelled = false
+    const active = () => !cancelled && getOutputState().mode === 'armed'
     let sent = []
     let lastFull = 0
     let soon = null
     let dropped = 0
 
     const push = () => {
-      if (!oscClient.isReady()) return
+      if (!active() || !oscClient.isReady()) return
       const { live, overrides } = useStore.getState()
       const states = tileStates(layoutView(engine.getState(), {
         manualBpm: overrides.manualBpm,
@@ -45,6 +47,8 @@ export default function useLiveLayout({ enabled, white, layered, controls }) {
         white: whiteRef.current,
         capturing: live.isCapturing,
         layered: layeredRef.current,
+        modernLayout: Boolean(useStore.getState().session.layoutInventory?.layered),
+        available: useStore.getState().session.layoutInventory?.available,
       }))
       const full = Date.now() - lastFull >= KEEPALIVE_MS
       const status = oscClient.getStatus()
@@ -60,18 +64,21 @@ export default function useLiveLayout({ enabled, white, layered, controls }) {
 
     void api.oscStartReceive({ port: LIVE_PORT }).then((listening) => {
       // Presses from the console cannot arrive: say so where the operator looks.
-      if (listening?.success) return
+      if (!active() || listening?.success) return
       oscClient.note(listening?.error || `Could not listen on port ${LIVE_PORT}.`)
       useStore.getState().updateOsc({ lastError: listening?.error })
     })
     const stopListening = api.onOscReceived(({ address, args, from }) => {
-      if (address !== PRESS_ADDRESS) return
+      if (!active() || address !== PRESS_ADDRESS) return
       const status = oscClient.getStatus()
       if (!pressFromAllowed(from, { consoleHost: status.host, localAddresses: status.localAddresses })) {
         dropped += 1
         if (dropped % DROP_LOG_EVERY === 1) oscClient.note(`Ignored a layout press from ${from || 'an unknown address'}: only the console may press (${dropped} ignored)`)
         return
       }
+      const available = useStore.getState().session.layoutInventory?.available
+      const [kind, key] = String(args?.[0] ?? '').split(':')
+      if (available && ['layer', 'fx'].includes(kind) && !available.includes(key)) return
       if (!applyPress(args?.[0], controlsRef.current, { layered: layeredRef.current })) return
       // Show the result of a press right away instead of on the next tick.
       clearTimeout(soon)
@@ -81,6 +88,7 @@ export default function useLiveLayout({ enabled, white, layered, controls }) {
     push()
 
     return () => {
+      cancelled = true
       clearInterval(timer)
       clearTimeout(soon)
       stopListening?.()

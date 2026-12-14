@@ -1,3 +1,5 @@
+import PerformanceBar from './PerformanceBar.jsx'
+import Director from './Director.jsx'
 /**
  * Live operator dashboard.
  *
@@ -8,21 +10,26 @@
  *           B blackout · F freeze · R resync
  */
 
-import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import OperatorTools from './OperatorTools.jsx'
+import { recordEvent, describe } from './recorder.js'
+import { DEFAULT_PERFORMANCE, mergePerformance } from '../engine/performance.js'
+import { setupCalibration } from '../engine/calibration.js'
+import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import useStore from '../store/appState.js'
 import { setContextWeights } from '../audio/genreDetector.js'
+import { initialGenre } from '../audio/genreHeuristics.js'
 import { silentDefaultAlternative } from '../audio/capture.js'
 import { getProfile, TONIGHT_CONTEXTS } from '../profiles/genreProfiles.js'
 import { buildShowPlan } from '../ma3/showPlan.js'
 import { COLOUR_POOL, MOVEMENT_POOL } from '../engine/looks.js'
-import { currentGate, engine, onShowEvent, setGateTargets } from '../engine/show.js'
-import { consoleHeader, consoleKey, recentLines, gateStatus, onTrustChange, ownProblems, planTargets, recordVerified, setSendAnyway } from '../ma3/sendGate.js'
+import { configureShow, engine, forgetOutputTrust, onShowEvent, output } from '../engine/show.js'
+import { acceptsShortcut } from '../engine/liveOutput.js'
+import { consoleHeader, recentLines, getTrust } from '../ma3/sendGate.js'
+import useOutputControl from './useOutputControl.js'
 import * as oscClient from '../osc/client.js'
 import useAudioPipeline, { MIN_INPUT_GAIN, MAX_INPUT_GAIN } from './useAudioPipeline.js'
 import ConsolePanel from './ConsolePanel.jsx'
 import useLiveLayout from './useLiveLayout.js'
-import { importShow, pingConsole } from '../ma3/importShow.js'
-import { createConsoleWatch, PING_TIMEOUT_MS } from '../osc/heartbeat.js'
 import styles from './Dashboard.module.css'
 
 // Layered and 24-cue layouts have different effect sequences; only the plan's own are shown.
@@ -45,17 +52,18 @@ const genreColors = {
 
 function useConsoleLog() {
   const version = useRef(0)
-  return useSyncExternalStore(
-    (notify) => oscClient.subscribe(() => { version.current += 1; notify() }),
-    () => version.current,
-  )
+  const subscribe = useCallback(notify => oscClient.subscribe(() => {
+    version.current += 1
+    notify()
+  }), [])
+  return useSyncExternalStore(subscribe, () => version.current)
 }
 
 const poolLabel = (pool, id) => pool.find((e) => e.id === id)?.label ?? id
 
 export default function Dashboard() {
   const {
-    live, osc, updateOsc,
+    live, osc,
     overrides, setLockedGenre, clearLockedGenre,
     setManualBpm, clearManualBpm, togglePhaser, setBlackout, setHoldFreeze,
     setScreen, session, updateSession,
@@ -69,90 +77,91 @@ export default function Dashboard() {
   // A silent system default (often a virtual device): offer a real input, never over a chosen one.
   const fallbackInput = silentDefaultAlternative(audioDevices, audioDeviceId)
 
-  useConsoleLog()
+  const logVersion = useConsoleLog()
+  const [showLocked, lockShow] = useState(false)
+  const [compact, setCompact] = useState(false)
+  const [decision, setDecision] = useState("")
   const [tapTimes, setTapTimes] = useState([])
   const [dropFlash, setDropFlash] = useState(false)
   const [genreFlash, setGenreFlash] = useState(false)
   const [showConsole, setShowConsole] = useState(false)
   const [showContextEditor, setShowContextEditor] = useState(false)
   const [showHistory, setShowHistory] = useState(false)
-  const [whiteOn, setWhiteOn] = useState(false)
+  const whiteOn = Boolean(engine.getState().white)
   const [dropDetection, setDropDetection] = useState(true)
   const [, forceRender] = useState(0)
 
   // The library size the show was built with, so the engine never picks a cue that was not stored.
-  const plan = useMemo(() => buildShowPlan(session.builtLibrary ? { ...session, show: { ...session.show, library: session.builtLibrary } } : session), [session])
+  const plan = useMemo(() => buildShowPlan(session.builtLibrary ? { ...session, show: { ...session.show, library: session.builtLibrary } } : session),
+    [session.builtLibrary, session.show, session.fixtureGroups, session.avoidColors, session.emphasizeColors])
 
-  // ── Engine lifecycle ──────────────────────────────────────────────────────
+  const control = useOutputControl(plan, session, osc)
+  const calibration = useMemo(() => setupCalibration(session),
+    [session.calibration, session.fixtureGroups, session.buildInventory])
+  const { state: outputState, armed, rehearsal, held, busy, listening } = control
 
   useEffect(() => {
-    setGateTargets(planTargets(plan))
-    engine.configure({
-      plan,
-      actions: session.actions || {},
-      fallbackGenre: (session.tonightContexts || [])[0] || 'edm',
+    recordEvent({ type: 'output', mode: listening ? 'listen only' : outputState.mode,
+      reason: outputState.problem || (outputState.verified ? 'Console verified' : '') })
+  }, [listening, outputState.mode, outputState.problem, outputState.verified])
+
+  useEffect(() => {
+    configureShow({
+      plan, actions: session.actions || {},
+      fallbackGenre: initialGenre(session.tonightContexts),
     })
   }, [plan, session.actions, session.tonightContexts])
 
   useEffect(() => {
-    let cancelled = false
-    const boot = async () => {
-      if (!oscClient.isReady() && osc.host) {
-        const result = await oscClient.connect({ host: osc.host, port: osc.port, prefix: osc.prefix })
-        const ping = result?.success ? await pingConsole() : null
-        if (cancelled) return
-        updateOsc({
-          ready: Boolean(result?.success),
-          reachable: ping ? ping.success : null,
-          lastError: result?.success ? (ping.success ? null : /reply port/i.test(ping.error || '') ? ping.error : 'grandMA3 did not answer') : (result?.error || 'Not connected'),
-        })
-      }
-      if (!cancelled) engine.start()
-      // Build may have run in an earlier session: a read of the app's own labels opens the gate.
-      if (!cancelled) autoVerify.current?.()
-    }
-    boot()
-    // Keep asking the console to answer; when it comes back, put the show back on it.
-    const watch = createConsoleWatch({
-      ping: async () => {
-        const { osc: link } = useStore.getState()
-        if (!link.host) return false
-        if (!oscClient.isReady()) {
-          const result = await oscClient.connect({ host: link.host, port: link.port, prefix: link.prefix })
-          if (!result?.success) return false
-        }
-        return (await pingConsole({ timeoutMs: PING_TIMEOUT_MS, action: 'ping' })).success
-      },
-      onLost: () => updateOsc({ reachable: false, lastError: 'Console lost: grandMA3 stopped answering' }),
-      onFound: () => {
-        updateOsc({ ready: true, reachable: true, lastError: null })
-        engine.resync()
-        autoVerify.current?.()
-      },
-    })
-    watch.start()
-    return () => {
-      cancelled = true
-      watch.stop()
-      engine.stop()
-    }
-    // Boot once per dashboard visit.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+    engine.setCalibration(calibration)
+  }, [plan, calibration])
 
-  useEffect(() => onShowEvent((event) => {
-    if (event.type === 'drop') {
-      setDropFlash(true)
-      window.setTimeout(() => setDropFlash(false), 1500)
+  useEffect(() => {
+    engine.setPerformance(mergePerformance(DEFAULT_PERFORMANCE, session.performance))
+  }, [plan, session.actions, session.tonightContexts, session.performance])
+
+  useEffect(() => {
+    let dropTimer, genreTimer
+    const off = onShowEvent(event => {
+      recordEvent(event)
+      if (['decision','sectionChanged','song','drop','look'].includes(event.type)) setDecision(describe(event))
+      if (event.type === 'command') return
+      if (event.type === 'drop') {
+        setDropFlash(true)
+        clearTimeout(dropTimer)
+        dropTimer = setTimeout(() => setDropFlash(false), 1500)
+      }
+      if (event.type === 'genre') {
+        const { bpm, genreConfidence } = useStore.getState().live
+        appendHistory({ ts: Date.now(), genre: event.genre, bpm, confidence: genreConfidence || 0 })
+        setGenreFlash(true)
+        clearTimeout(genreTimer)
+        genreTimer = setTimeout(() => setGenreFlash(false), 600)
+      }
+      forceRender(n => n + 1)
+    })
+    engine.setListening(output.getState().listening)
+    engine.start()
+    const beforeUnload = event => {
+      const current = output.getState()
+      if (current.mode === 'armed' || current.pending.length) {
+        event.preventDefault()
+        event.returnValue = true
+      }
     }
-    if (event.type === 'genre') {
-      const liveState = useStore.getState().live
-      appendHistory({ ts: Date.now(), genre: event.genre, bpm: liveState.bpm, confidence: liveState.genreConfidence || 0 })
-      setGenreFlash(true)
-      window.setTimeout(() => setGenreFlash(false), 600)
+    window.addEventListener('beforeunload', beforeUnload)
+    return () => {
+      window.removeEventListener('beforeunload', beforeUnload)
+      off()
+      clearTimeout(dropTimer)
+      clearTimeout(genreTimer)
+      output.disarm()
+      engine.stop()
+      engine.resetSession()
+      forgetOutputTrust()
+      output.rehearse()
     }
-    forceRender((n) => n + 1)
-  }), [appendHistory])
+  }, [appendHistory])
 
   // ── Overrides → engine ────────────────────────────────────────────────────
 
@@ -162,6 +171,9 @@ export default function Dashboard() {
   }, [overrides.lockedGenre])
 
   useEffect(() => { engine.setManualBpm(overrides.manualBpm) }, [overrides.manualBpm])
+  useEffect(() => {
+    if (!armed && !rehearsal && engine.getState().white) engine.setHit(false)
+  }, [armed, rehearsal])
   useEffect(() => { engine.setBlackout(overrides.blackout) }, [overrides.blackout])
   useEffect(() => { engine.setFrozen(overrides.holdFreeze) }, [overrides.holdFreeze])
   useEffect(() => { engine.setDropDetection(dropDetection) }, [dropDetection])
@@ -186,15 +198,11 @@ export default function Dashboard() {
     else setLockedGenre(id)
   }
 
-  const toggleWhite = () => {
-    const next = !whiteOn
-    setWhiteOn(next)
-    engine.setHit(next)
-  }
+  const toggleWhite = () => engine.setHit(!engine.getState().white)
 
   // The console layout shows the same state and presses the same buttons.
   useLiveLayout({
-    enabled: Boolean(session.show?.liveLayout),
+    enabled: armed && Boolean(session.show?.liveLayout),
     white: whiteOn,
     layered: plan.mode === 'layers',
     controls: {
@@ -233,10 +241,10 @@ export default function Dashboard() {
 
   const keyHandlerRef = useRef(null)
   keyHandlerRef.current = (event) => {
-    if (event.metaKey || event.ctrlKey || event.altKey) return
-    const tag = event.target?.tagName
-    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return
+    if (!acceptsShortcut(event)) return
     const key = event.key.toLowerCase()
+    if ((showConsole || document.querySelector('[aria-modal="true"]')) && (key !== 'b' || overrides.blackout)) return
+    if (!armed && !rehearsal && ['d', 'r'].includes(key)) return
     if (/^[1-8]$/.test(key)) lockGenre(TONIGHT_CONTEXTS[Number(key) - 1].id)
     else if (key === '0') clearLockedGenre()
     else if (key === ' ') tap()
@@ -254,67 +262,28 @@ export default function Dashboard() {
     return () => window.removeEventListener('keydown', handler)
   }, [])
 
-  // ── Send gate: the app's sequences and speed masters only after a check ──
-
-  const [, setTrustVersion] = useState(0)
-  const [verifying, setVerifying] = useState(false)
-  const [verifyError, setVerifyError] = useState('')
-  useEffect(() => onTrustChange(() => setTrustVersion((v) => v + 1)), [])
-  const gate = gateStatus(currentGate())
-  const gateWasOk = useRef(gate.ok)
-  useEffect(() => {
-    // Commands held back while the gate was shut: put the whole show on the console now.
-    if (gate.ok && !gateWasOk.current) engine.resync()
-    gateWasOk.current = gate.ok
-  }, [gate.ok])
-
-  const verifyConsole = async () => {
-    setVerifying(true)
-    setVerifyError('')
-    const targets = planTargets(plan)
-    const numbers = targets.sequences.map((t) => t.no)
-    const result = await importShow(numbers.length ? { seqFrom: Math.min(...numbers), seqTo: Math.max(...numbers) } : {})
-    setVerifying(false)
-    if (!result.success) { setVerifyError(result.error || 'The console could not be read.'); return }
-    const problems = ownProblems(result.dump, targets)
-    if (problems.length) {
-      const more = problems.length > 1 ? ` (and ${problems.length - 1} more)` : ''
-      setVerifyError(`Disco Pilot's show is not on this console: ${problems[0].replace(/\.$/, '')}${more}. Build the show in Setup first.`)
-      return
-    }
-    recordVerified(consoleKey(oscClient.getStatus()), targets)
-  }
-  // The boot and the console watch run once per visit: they reach the latest verify through this.
-  const autoVerify = useRef(null)
-  autoVerify.current = () => { if (!gateStatus(currentGate()).ok && oscClient.isReady()) void verifyConsole() }
-
-  const toggleSendAnyway = (on) => {
-    setSendAnyway(on)
-    oscClient.note(on ? 'Send anyway switched on by the operator: no console check' : 'Send anyway switched off')
-  }
-
-  // ── Derived ───────────────────────────────────────────────────────────────
-
   const stage = engine.getState()
   const displayGenre = overrides.lockedGenre ?? live.genre ?? 'unknown'
   const profile = getProfile(displayGenre)
   const stageProfile = getProfile(stage.genre || 'unknown')
   const consoleStatus = oscClient.getStatus()
-  const recentCommands = recentLines(oscClient.getLog())
+  const recentCommands = useMemo(() => rehearsal
+    ? outputState.commands.slice(-7).reverse().map(entry => ({ ...entry, ok: true, ts: entry.at }))
+    : recentLines(oscClient.getLog()), [logVersion, rehearsal, outputState.commands])
   const hasShow = plan.groups.length > 0 || Object.keys(session.actions || {}).length > 0
-  const header = consoleHeader({ ...consoleStatus, reachable: osc.reachable, lastError: consoleStatus.lastError || osc.lastError, gateOk: gate.ok, host: osc.host, port: osc.port })
+  const header = listening ? { text:'Manual · Output disarmed', dot:'offline' } : rehearsal ? { text: 'Rehearsal · Offline', dot: 'offline' } : consoleHeader({ ...consoleStatus, reachable: osc.reachable, lastError: consoleStatus.lastError || osc.lastError, gateOk: armed })
 
   return (
-    <div className={styles.dashboard}>
+    <div className={styles.dashboard} data-compact={compact}>
       <header className={styles.topBar}>
         <span className={styles.appTitle}>{session.name || 'Disco Pilot'}</span>
 
-        <button className={styles.oscStatus} onClick={() => setShowConsole(true)} title="Open console connection">
-          <span className={`${styles.oscDot} ${styles[header.dot]}`} />
+        <button className={styles.oscStatus} disabled={showLocked || listening} onClick={() => setShowConsole(true)} title="Open console connection">
+          <span className={`${styles.oscDot} ${styles[header.dot] || ''}`} />
           {header.text}
-          {consoleStatus.ready && (osc.reachable === false || /reply port/i.test(osc.lastError || '')) && (
+          {!rehearsal && consoleStatus.ready && (osc.reachable === false || /reply port/i.test(osc.lastError || '')) && (
             <span style={{ color: 'var(--orange)', marginLeft: 6 }} role="status">
-              {/reply port/i.test(osc.lastError || '') ? 'Reply port in use' : /lost/i.test(osc.lastError || '') ? 'Console lost, reconnecting…' : 'grandMA3 not answering'}
+              {/reply port/i.test(osc.lastError || '') ? 'Reply port in use' : /lost/i.test(osc.lastError || '') ? 'Console lost' : 'grandMA3 not answering'}
             </span>
           )}
         </button>
@@ -327,11 +296,33 @@ export default function Dashboard() {
           {overrides.lockedGenre && !overrides.holdFreeze && (
             <span className={`${styles.badge} ${styles.badgeOrange}`}>Locked: {getProfile(overrides.lockedGenre).label}</span>
           )}
-          <button className={styles.btnSmall} onClick={() => setShowConsole(true)}>Console</button>
-          <button className={styles.btnSmall} onClick={() => setScreen('wizard')}>Setup</button>
+          <button className={styles.btnSmall} disabled={showLocked || listening} onClick={() => setShowConsole(true)}>Console</button>
+          <OperatorTools showLocked={showLocked} lockShow={lockShow} session={session} plan={plan} calibration={calibration} control={control} compact={compact} toggle={() => setCompact(v => !v)} blackout={() => setBlackout(true)}/>
+          {!listening && (armed
+            ? <button className={styles.btnSmall} style={{ color: 'var(--red)' }} onClick={() => control.disarm()}>DISARM</button>
+            : <button className={styles.btnSmall} disabled={!control.canArm || busy || held} onClick={() => control.verify(true)}>ARM</button>)}
+          <button className={styles.btnSmall} disabled={showLocked || listening || armed || busy || held} onClick={() => setScreen('wizard')}>Setup</button>
         </div>
       </header>
+      <PerformanceBar stage={stage} live={live} control={control} change={type => {
+        engine.setPerformance({ type })
+        recordEvent({type:'decision',reason:'Performance · '+type})
+        forceRender(n => n+1)
+      }}/>
 
+      {!armed && held && (
+        <div role="alert" style={{ position: 'fixed', top: 60, left: '12%', right: '12%', zIndex: 100, padding: 18, background: '#401414', color: 'white' }}>
+          {outputState.draining ? 'Sending Off commands…' : <>
+            {outputState.recovery && <div style={{ overflowWrap: 'anywhere' }}>
+              <strong>{outputState.recovery.show}</strong> · {outputState.recovery.destination} · Armed {new Date(outputState.recovery.armedAt).toLocaleString()}
+            </div>}
+            {outputState.problem && <div>{outputState.problem}</div>}
+            Output interrupted. Check the original console and turn off any remaining effects manually.
+            {outputState.pending.length > 0 && <strong> Check {outputState.pending.join(', ')}.</strong>}
+            <button className={styles.btnSmall} onClick={() => output.acknowledge()}>I checked the console</button>
+          </>}
+        </div>
+      )}
       {/* Genre */}
       <section
         className={`${styles.panel} ${styles.genrePanel}`}
@@ -344,13 +335,17 @@ export default function Dashboard() {
         <div className={styles.genreConfidence}>
           {overrides.lockedGenre
             ? 'Locked by you'
+            : live.rockBlocked ? 'Ambient fallback · no sustained drums'
             : live.genreConfidence > 0
               ? `${Math.round(live.genreConfidence * 100)}% confidence`
               : (live.isCapturing ? 'Listening…' : 'Not listening')}
-          {live.isSilent && live.isCapturing && ' · Silence, holding the current look'}
+          {live.isSilent && live.isCapturing && ' · Silent input'}
         </div>
 
-        {(live.topGenres || []).slice(0, 3).map(({ genre, raw }) => (
+        <small>{live.isCapturing && live.phrase ? 'Audio bars · '+Object.entries(live.phrase).map(([n,b]) => b+'/'+n).join(' · ') : 'Phrase unknown'}</small>
+        <small>{stage.hold ? 'Holding composition · clock running' : stage.restraintReason || decision}</small>
+        <small>{stage.performance.direction?.name || 'Genre direction'} · {stage.layers?.colour || 'Cue'} · restraint {stage.performance.restraint}</small>
+        {(live.topGenres || []).filter(g => !live.rockBlocked || g.genre !== 'rock').slice(0, 3).map(({ genre, raw }) => (
           <div key={genre} className={styles.genreCandidateRow}>
             <span style={{ minWidth: 120 }}>{getProfile(genre).label}</span>
             <div className={styles.genreBar}>
@@ -365,7 +360,7 @@ export default function Dashboard() {
 
         {live.genreDetectorStatus && live.genreDetectorStatus.mode !== 'maest' && (
           <div className={styles.footnote} style={{ marginTop: 'auto', color: 'var(--orange)' }} title={live.genreDetectorStatus.detail || ''}>
-            Genre model not installed. Genre follows tempo only; use keys 1–8 to choose.
+            {live.genreDetectorStatus.reason === 'no_webgl' ? 'WebGL unavailable.' : 'Genre model unavailable.'} Genre follows tempo only. Use keys 1–8 to choose.
           </div>
         )}
       </section>
@@ -392,6 +387,7 @@ export default function Dashboard() {
             {isStarting ? 'Starting…' : live.isCapturing ? '● Listening' : 'Start Listening'}
           </button>
         </div>
+        <small>DJ link · {live.djStatus || 'not found'} · Tempo {overrides.manualBpm ? 'manual' : live.source || 'audio'}</small>
 
         {live.audioError && (
           <div className={styles.footnote} style={{ color: 'var(--red)', marginBottom: 8 }} role="alert">
@@ -423,7 +419,7 @@ export default function Dashboard() {
 
         <div className={styles.bpmRow}>
           {overrides.manualBpm ?? live.bpm
-            ? <div className={styles.bpmDisplay}>{overrides.manualBpm ?? live.bpm}</div>
+            ? <div data-testid="bpm" className={styles.bpmDisplay}>{overrides.manualBpm ?? live.bpm}</div>
             : <div className={`${styles.bpmDisplay} ${styles.bpmEmpty}`} role="img" aria-label="no tempo yet">No tempo yet</div>}
           {(overrides.manualBpm ?? live.bpm) ? <div className={styles.bpmLabel}>BPM{overrides.manualBpm ? ' · tapped' : ''}</div> : null}
         </div>
@@ -490,7 +486,8 @@ export default function Dashboard() {
 
       {/* On stage */}
       <section className={`${styles.panel} ${styles.profilePanel}`}>
-        <h2 className={styles.panelTitle}>On Stage</h2>
+        <h2 className={styles.panelTitle}>{listening ? 'Return preview' : 'On Stage'}</h2>
+        {!armed && <small>{listening ? 'Proposed look · check actual levels at the desk' : rehearsal ? 'Simulation' : 'Output held'}</small>}
         {!hasShow && (
           <div className={styles.footnote} style={{ color: 'var(--orange)', marginBottom: 12 }}>
             No show set up yet. Open <strong>Setup</strong> to add your lights and build the looks,
@@ -499,17 +496,20 @@ export default function Dashboard() {
         )}
         <div className={styles.stageLook} style={{ color: stage.blackout ? 'var(--red)' : (genreColors[stage.genre] || 'var(--label-2)') }}>
           {stage.blackout ? 'Blackout'
-            : stage.identity ? `${stageProfile.label} · ${poolLabel(COLOUR_POOL, stage.identity.colour)} · ${poolLabel(MOVEMENT_POOL, stage.identity.movement)}`
+            : stage.identity ? `${stageProfile.label} · ${poolLabel(COLOUR_POOL, stage.layers?.colour ?? stage.identity.colour)} · ${stage.active.movement && stage.layers?.movement ? poolLabel(MOVEMENT_POOL, stage.layers.movement.form) : 'Stationary'}`
               : stage.genre ? `${stageProfile.label} · look ${stage.variant + 1}` : '—'}
         </div>
+        {listening && <small>{stage.section} · {stage.layers
+          ? 'Movement '+(stage.active.movement ? stage.layers.movement?.size ?? 0 : 0)+'% · Dimmer depth '+(stage.active.dimmer ? stage.layers.dimmer?.intensity ?? 0 : 0)+'%'
+          : 'Cue playback'}{stage.hold ? ' · Hold' : ''}</small>}
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, margin: '10px 0 16px' }}>
           {[{ key: 'base', label: 'Base' }, ...EFFECTS.filter((e) => plan.sequences[e.key] != null), { key: 'hit', label: 'Flash' }].map((item) => (
-            <span key={item.key} className={`${styles.pill} ${stage.active[item.key] && gate.ok ? styles.pillOn : ''}`}>
+            <span key={item.key} className={`${styles.pill} ${stage.active[item.key] && (armed || rehearsal) ? styles.pillOn : ''}`}>
               {item.label}
             </span>
           ))}
         </div>
-        <div className={styles.meterLabel}><span>Last commands</span></div>
+        <div className={styles.meterLabel}><span>{rehearsal ? 'Simulated commands' : 'Last commands'}</span></div>
         <div className={styles.commandLog}>
           {recentCommands.length === 0 && <div style={{ color: 'var(--label-2)' }}>{consoleStatus.sentCount ? `${consoleStatus.sentCount} sent: console status only so far.` : 'Nothing sent yet.'}</div>}
           {recentCommands.map((entry, i) => (
@@ -526,22 +526,21 @@ export default function Dashboard() {
 
       {/* Live controls */}
       <section className={`${styles.panel} ${styles.controlsPanel}`}>
-        <h2 className={styles.panelTitle}>Live Controls</h2>
-        {(!gate.ok || gate.via === 'override') && (
-          <div className={styles.footnote} style={{ color: 'var(--orange)', marginBottom: 10 }} role="alert">
-            {gate.ok ? 'Sending anyway: the console was not checked for these numbers.' : gate.reason}
-            <div style={{ display: 'flex', gap: 10, alignItems: 'center', marginTop: 6, flexWrap: 'wrap' }}>
-              <button className={styles.btnSmall} disabled={verifying || !consoleStatus.ready} onClick={verifyConsole}>
-                {verifying ? 'Reading console…' : 'Verify Console'}
-              </button>
-              <label>
-                <input type="checkbox" checked={gate.via === 'override'} onChange={(e) => toggleSendAnyway(e.target.checked)} />
-                {' '}Send anyway
-              </label>
-            </div>
-            {verifyError && <div style={{ color: 'var(--red)', marginTop: 6 }}>{verifyError}</div>}
-          </div>
-        )}
+        <h2 className={styles.panelTitle}>Perform · Live Controls</h2>
+        <div className={styles.footnote} style={{ marginBottom: 10 }} role="status">
+          {listening ? 'Manual control · Use the desk for blackout. Other looks may remain active.' : rehearsal ? 'Rehearsal · No console output.' : armed ? 'Armed · Disarm releases flash and strobe. Other looks stay.' : 'Disarmed · Verify, then ARM to send the current look.'}
+          {' '}{osc.host}:{osc.port} · {oscClient.cmdAddress(osc.prefix)} {outputState.verified && outputState.show}
+          {armed && getTrust().override && <strong style={{ color: 'var(--orange)' }}> Sending with unverified targets</strong>}
+          {!armed && !listening && <div style={{ display: 'flex', gap: 8, marginTop: 6, flexWrap: 'wrap' }}>
+            <button className={styles.btnSmall} disabled={busy || held} onClick={() => control.verify()}>
+              {busy ? 'Reading console…' : 'Verify Console'}
+            </button>
+            {!rehearsal && <button className={styles.btnSmall} disabled={busy || held} onClick={control.rehearse}>Rehearsal</button>}
+            {control.exception && outputState.verified && <button className={styles.btnSmall} disabled={busy || held}
+              onClick={control.confirmException}>Send anyway</button>}
+          </div>}
+          {(outputState.problem || control.exception) && <div style={{ color: 'var(--orange)' }}>{outputState.problem || control.exception}</div>}
+        </div>
         <div className={styles.overrideGrid}>
           <button className={`${styles.overrideBtn} ${overrides.manualBpm ? styles.active : ''}`} onClick={tap}>
             <span>{overrides.manualBpm ? `Tapped ${overrides.manualBpm} BPM` : 'Tap Tempo'}</span><kbd>Space</kbd>
@@ -552,18 +551,39 @@ export default function Dashboard() {
           <button className={styles.overrideBtn} onClick={() => engine.nextLook()}>
             <span>Next Look</span><kbd>N</kbd>
           </button>
-          <button className={styles.overrideBtn} onClick={() => engine.triggerDrop()}>
+          <button className={styles.overrideBtn} disabled={!armed && !rehearsal} onClick={() => engine.triggerDrop()}>
             <span>Drop</span><kbd>D</kbd>
           </button>
-          <button className={styles.overrideBtn} onClick={() => engine.resync()} title="Send the current look and tempo to the console again">
-            <span>Resend to Console</span><kbd>R</kbd>
+          <button className={styles.overrideBtn} disabled={!armed && !rehearsal} onClick={() => engine.resync()}>
+            <span>{rehearsal ? 'Replay Preview' : 'Resend to Console'}</span><kbd>R</kbd>
           </button>
         </div>
 
-        <button className={styles.disclosure} aria-expanded={showContextEditor} onClick={() => setShowContextEditor((v) => !v)}>
+        <div className={styles.overrideGrid}>
+          <button className={styles.overrideBtn} aria-pressed={stage.hold} onClick={() => {
+            engine.setHold(!stage.hold)
+            forceRender(n => n+1)
+          }}>{stage.hold ? 'Release Hold' : 'Hold'}</button>
+          <button className={styles.overrideBtn} disabled={!armed && !rehearsal} onClick={() => engine.triggerAccent()}>Accent</button>
+          <button className={styles.overrideBtn} onClick={() => {
+            engine.setPerformance({trims:{energy:75}, energy:'balanced'})
+            forceRender(n => n+1)
+          }}>Lift</button>
+          <button className={styles.overrideBtn} onClick={() => {
+            const saved = mergePerformance(DEFAULT_PERFORMANCE, session.performance)
+            engine.setPerformance({energy:saved.energy, trims:saved.trims, direction:saved.direction})
+            forceRender(n => n+1)
+          }}>Reset trims</button>
+        </div>
+        <Director enabled={armed || rehearsal} mode={outputState.mode}/>
+        <label>Night phase <select value={stage.phase ?? ''} onChange={e => {
+          engine.setPhase(e.target.value === '' ? null : Number(e.target.value))
+          forceRender(n => n+1)
+        }}><option value="">Off</option>{stage.performance.night.map((p,i) => <option key={p.name} value={i}>{p.name}</option>)}</select></label>
+        <button disabled={showLocked} className={styles.disclosure} aria-expanded={showContextEditor} onClick={() => setShowContextEditor((v) => !v)}>
           {showContextEditor ? '▾' : '▸'} Tonight's genres
         </button>
-        {showContextEditor && (
+        {showContextEditor && !showLocked && (
           <div className={styles.genreChips}>
             {TONIGHT_CONTEXTS.map((ctx) => {
               const active = (session.tonightContexts || []).includes(ctx.id)
@@ -572,6 +592,7 @@ export default function Dashboard() {
                   key={ctx.id}
                   aria-pressed={active}
                   className={`${styles.genreChip} ${active ? styles.current : ''}`}
+                  disabled={armed || busy || held}
                   onClick={() => toggleContext(ctx.id)}
                 >
                   {ctx.label}
@@ -628,7 +649,7 @@ export default function Dashboard() {
         <div className={styles.panicRow}>
           <button
             className={`${styles.panicBtn} ${whiteOn ? styles.panicWhiteOn : ''}`}
-            aria-pressed={whiteOn}
+            disabled={overrides.blackout || (!armed && !rehearsal)} aria-pressed={whiteOn}
             onClick={toggleWhite}
           >
             {whiteOn ? 'White Is On' : 'All White'}
@@ -638,7 +659,7 @@ export default function Dashboard() {
             aria-pressed={overrides.blackout}
             onClick={() => setBlackout(!overrides.blackout)}
           >
-            {overrides.blackout ? 'End Blackout' : 'Blackout'}<kbd>B</kbd>
+            {overrides.blackout ? 'End Blackout' : listening ? 'Preview blackout' : 'Blackout'}<kbd>B</kbd>
           </button>
           <button
             className={`${styles.panicBtn} ${overrides.holdFreeze ? styles.panicActive : ''}`}
@@ -659,7 +680,7 @@ export default function Dashboard() {
             <div key={effect.key} className={styles.phaserRow}>
               <span>
                 {effect.label}
-                {stage.active[effect.key] && gate.ok && <span style={{ marginLeft: 8, color: 'var(--green)', fontSize: 11 }}>● on</span>}
+                {stage.active[effect.key] && (armed || rehearsal) && <span style={{ marginLeft: 8, color: 'var(--green)', fontSize: 11 }}>● on</span>}
               </span>
               <label className={styles.toggleSwitch}>
                 <input
@@ -693,7 +714,7 @@ export default function Dashboard() {
         </p>
       </section>
 
-      {showConsole && <ConsolePanel plan={plan} onClose={() => setShowConsole(false)} />}
+      {showConsole && <ConsolePanel control={control} locked={armed || busy || held} rehearsal={rehearsal} plan={plan} onClose={() => setShowConsole(false)} />}
     </div>
   )
 }

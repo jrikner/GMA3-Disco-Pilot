@@ -11,7 +11,7 @@
  * Pure except `sendInParts`, whose console io is injected (like runBuild).
  */
 
-import { checkTargets, isOwnName, runBuild, scriptTargets } from './clobber.js'
+import { checkTargets, isOwnName, readProblems, runBuild, scriptProblems, scriptTargets } from './clobber.js'
 
 /** Largest part sent in one Preview block (see above: 1,845 survived, 4,920 did not). */
 export const BUILD_PART_MAX = 2000
@@ -94,6 +94,7 @@ const objectName = (dump, ref) => {
   return (dump.presets || []).find((p) => `${p.pool}.${p.no}` === number)?.name
 }
 
+const hasPresetData = (p) => Number.isSafeInteger(p?.d) && p.d > 0
 const presetOf = (dump, ref) => (dump.presets || []).find((p) => `Preset ${p.pool}.${p.no}` === ref)
 
 /**
@@ -108,10 +109,10 @@ export function segmentComplete(segment, dump) {
     const seq = (dump.seq || []).find((s) => s.no === want.no)
     // A recipe line gets its MAtricks after its cue is stored: a cut in between leaves the count right and a line short.
     // A cue stored outside edit recipe mode (a toggle left on in Preview turns every one round) holds no lines.
-    return Boolean(seq) && isOwnName(seq.name, want.label) && seq.cues >= want.cues && (seq.mats == null || seq.mats >= want.mats)
-      && (seq.lines == null || seq.lines >= want.lines)
+    return Boolean(seq) && isOwnName(seq.name, want.label) && ['cues', 'mats', 'lines'].every((key) =>
+      Number.isSafeInteger(seq[key]) && seq[key] >= want[key])
   }
-  return want.objects.every((o) => isOwnName(objectName(dump, o.ref), o.label) && presetOf(dump, o.ref)?.d !== 0)
+  return want.objects.every((o) => isOwnName(objectName(dump, o.ref), o.label) && (!o.ref.startsWith('Preset ') || hasPresetData(presetOf(dump, o.ref))))
 }
 
 /**
@@ -190,7 +191,7 @@ export function verifyPart(part, before, after) {
     if (want.no != null) {
       const seq = (after.seq || []).find((s) => s.no === want.no)
       if (!seq || !isOwnName(seq.name, want.label)) problems.push(`Sequence ${want.no} is not there as "${want.label}".`)
-      // ponytail: a reader that cannot count cues passes on the name alone; the read is unproven on a console.
+      else if (!['cues', 'lines', 'mats'].every((key) => Number.isSafeInteger(seq[key]))) problems.push(`Sequence ${want.no} could not be counted. Check its cues and recipes.`)
       // More cues than written is a bigger earlier build (full, then compact): only fewer is missing.
       else if (seq.cues != null && seq.cues < want.cues) problems.push(`Sequence ${want.no} has ${seq.cues} of ${want.cues} cues.`)
       else if (seq.lines != null && seq.lines < want.lines) problems.push(`Sequence ${want.no} has ${seq.lines} of ${want.lines} recipe lines.`)
@@ -199,7 +200,7 @@ export function verifyPart(part, before, after) {
       for (const o of want.objects) {
         if (!isOwnName(objectName(after, o.ref), o.label)) problems.push(`${o.ref} is not there as "${o.label}".`)
         // A store a pop-up blocked or emptied still takes its label (seen on onPC 2.5.1.1).
-        else if (presetOf(after, o.ref)?.d === 0) problems.push(`${o.ref} is empty.`)
+        else if (o.ref.startsWith('Preset ') && !hasPresetData(presetOf(after, o.ref))) problems.push(`${o.ref} is empty or could not be read.`)
       }
     }
   }
@@ -230,14 +231,23 @@ export function verifyPart(part, before, after) {
 export async function sendInParts(commands, { readConsole, pause = async () => {}, max = BUILD_PART_MAX, pauseMs = BUILD_PART_PAUSE_MS, onPart = () => {}, passed = [], ...io }) {
   let done = new Set(passed)
   const fail = (error, extra = {}) => ({ success: false, error, passed: [...done], ...extra })
+  const targets = scriptTargets(commands)
+  const invalid = scriptProblems(commands)
+  if (invalid.length) return fail(invalid.join(' '), { sent: 0 })
   let read = await readConsole(commands)
   if (!read?.success) return fail(`The console could not be read just before sending, so nothing was sent.${read?.error ? ` ${read.error}` : ''}`, { sent: 0 })
+  const incomplete = readProblems(read.dump, targets)
+  if (incomplete.length) return fail(incomplete.join(' '), { sent: 0 })
   if (read.dump.preview) {
     return fail('The console is in Preview, perhaps left there by a build that was cut short. Leave Preview first; nothing was sent.', { sent: 0, preview: true })
   }
   // Only what an attempt at these same commands saw pass is skipped; any other Send rebuilds everything
   // (a sequence with the right label and cue count may still hold an older palette).
+  const full = checkTargets(read.dump, targets)
+  if (full.status !== 'passed') return fail(full.problems.join(' '), { sent: 0 })
   const { parts } = resumeParts(commands, read.dump, { max, passed })
+  const badPart = parts.flatMap((part) => scriptProblems(part.commands))
+  if (badPart.length) return fail(badPart.join(' '), { sent: 0 })
   const sending = new Set(parts.flatMap((p) => p.segments.map((s) => s.key)))
   done = new Set([...done].filter((key) => !sending.has(key)))
   let sent = 0
@@ -269,6 +279,9 @@ export async function sendInParts(commands, { readConsole, pause = async () => {
     if (!after?.success) {
       return fail(`${name} was sent, but the console did not answer afterwards (it may have quit). When it is back, Check Console and Send again: parts that passed their read-back are skipped, this one is sent again.${after?.error ? ` ${after.error}` : ''}`, { sent, parts: parts.length, done: i })
     }
+    if (after.dump?.show !== read.dump.show) return fail('The active show changed. Check Console again.', { sent, parts: parts.length, done: i, passed: [] })
+    const unread = readProblems(after.dump, targets)
+    if (unread.length) return fail(`${name} read-back failed. ${unread.join(' ')}`, { sent, parts: parts.length, done: i })
     const problems = after.dump.preview ? ['The console is still in Preview.'] : verifyPart(part, read.dump, after.dump)
     if (problems.length) {
       return fail(`${name} is not complete on the console: ${problems.join(' ')} Send again sends this part again.`, { sent, parts: parts.length, done: i })
@@ -276,5 +289,10 @@ export async function sendInParts(commands, { readConsole, pause = async () => {
     for (const segment of part.segments) done.add(segment.key)
     read = after
   }
-  return { success: true, sent, error: null, parts: parts.length, done: parts.length, passed: [...done] }
+  const incompleteSegment = scriptSegments(commands).segments.find((s) => !segmentComplete(s, read.dump))
+  const missingMaster = targets.speedMasters.find(({ no, label }) => !isOwnName(read.dump.speed.find((m) => m.no === no)?.name, label))
+  if (incompleteSegment || missingMaster) {
+    return fail(`Final check failed for ${incompleteSegment?.key ?? 'speed master ' + missingMaster.no}. Check Console again.`, { sent, passed: [] })
+  }
+  return { success: true, sent, error: null, parts: parts.length, done: parts.length, passed: [...done], dump: read.dump }
 }

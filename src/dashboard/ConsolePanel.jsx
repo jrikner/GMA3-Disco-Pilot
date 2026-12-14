@@ -8,26 +8,34 @@ import useStore from '../store/appState.js'
 import * as oscClient from '../osc/client.js'
 import { listActions } from '../engine/lightingEngine.js'
 import { testCommand } from '../ma3/commands.js'
-import { dashboardDecision } from '../ma3/sendGate.js'
-import { currentGate, liveSend } from '../engine/show.js'
+import { getOutputState, liveSend } from '../engine/show.js'
 import ConsoleConnection from '../wizard/ConsoleConnection.jsx'
 import ui from '../wizard/Wizard.module.css'
 import styles from './Dashboard.module.css'
 
-export default function ConsolePanel({ plan, onClose }) {
-  const { session, setAction } = useStore()
+export default function ConsolePanel({ control, plan, onClose, locked, rehearsal }) {
+  const { session, updateSession } = useStore()
+  const [draft, setDraft] = useState(session.actions || {})
+  const [preview, setPreview] = useState('')
+  const dirty = JSON.stringify(draft) !== JSON.stringify(session.actions || {})
+  function apply() {
+    if (locked || getOutputState().mode === 'armed') return
+    const actions = Object.fromEntries(Object.entries(draft).filter(([, value]) => value.trim()))
+    updateSession({ actions })
+    setDraft(actions)
+  }
   const [tab, setTab] = useState('actions')
   const actions = listActions(plan)
   const groups = [...new Set(actions.map((a) => a.group))]
   const log = oscClient.getLog().slice().reverse()
 
   const test = (action) => {
-    const override = session.actions?.[action.id]
+    if (locked || getOutputState().mode !== 'rehearsal') return
+    const override = draft[action.id]
     const { command, missing } = testCommand(override?.trim() ? override : action.command)
-    if (!command || command === '-') return
-    if (missing.length) { oscClient.note(`Not sent (no test value for ${missing.map((m) => `{${m}}`).join(', ')}): ${command}`); return }
-    // A test press goes through the same gate as the show: the app's numbers only after a check.
-    if (!dashboardDecision(command, currentGate()).send) { oscClient.note(`Not sent (console not checked): ${command}`); return }
+    if (!command || command === '-') return setPreview('No command for this action.')
+    if (missing.length) return setPreview('Missing example values for ' + missing.join(', '))
+    setPreview(command)
     liveSend(command, 'test')
   }
 
@@ -49,6 +57,7 @@ export default function ConsolePanel({ plan, onClose }) {
             ))}
           </div>
           <div style={{ flex: 1 }} />
+          {control && <button className={styles.btnSmall} onClick={() => { control.takeOver(); onClose() }}>Take Over</button>}
           <button className={ui.btnPrimary} onClick={onClose}>Done</button>
         </div>
 
@@ -61,7 +70,13 @@ export default function ConsolePanel({ plan, onClose }) {
                 Each row is one thing the app does and the grandMA3 command it sends.
                 Type your own command to drive sequences you programmed yourself
                 (for example <code>Go+ Sequence 12</code>), or <code>-</code> to send nothing.
-                Test sends the command now.
+                Tests run in rehearsal only. Pair each custom flash or strobe with an Off command.
+                Closing discards unapplied changes.
+              </p>
+              <button className={ui.btnPrimary} disabled={locked || !dirty} onClick={apply}>Apply commands</button>
+              <button className={ui.btnSecondary} disabled={!dirty} onClick={() => setDraft(session.actions || {})}>Discard edits</button>
+              <p role="status" style={{ overflowWrap: 'anywhere' }}>
+                {locked ? 'Disarm and finish verification or recovery before editing.' : preview && 'Simulation · ' + preview}
               </p>
               {groups.map((group) => (
                 <div key={group} style={{ marginBottom: 20 }}>
@@ -72,12 +87,12 @@ export default function ConsolePanel({ plan, onClose }) {
                       <input
                         className={ui.input}
                         style={{ fontFamily: 'var(--mono)', fontSize: 12 }}
-                        value={session.actions?.[action.id] ?? ''}
+                        disabled={locked} value={draft[action.id] ?? ''}
                         placeholder={action.command || '(nothing)'}
-                        onChange={(e) => setAction(action.id, e.target.value)}
+                        onChange={(e) => setDraft({ ...draft, [action.id]: e.target.value })}
                         aria-label={`Command for ${action.label}`}
                       />
-                      <button className={ui.btnSecondary} onClick={() => test(action)}>Test</button>
+                      <button className={ui.btnSecondary} disabled={locked || !rehearsal} onClick={() => test(action)}>Test</button>
                     </div>
                   ))}
                 </div>

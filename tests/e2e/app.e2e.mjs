@@ -29,7 +29,7 @@ const listenSeconds = Number(process.env.E2E_LISTEN_SECONDS || 80)
 
 // A free port, so another tool on the old fixed one cannot stop the test.
 const port = await new Promise((resolve) => { const s = net.createServer().listen(0, () => { const p = s.address().port; s.close(() => resolve(p)) }) })
-const server = await preview({ root, preview: { port, strictPort: true }, logLevel: 'error' })
+const server = await preview({ root, build: { outDir: process.env.E2E_DIST || 'dist' }, preview: { port, strictPort: true }, logLevel: 'error' })
 const browser = await chromium.launch({
   headless: true,
   executablePath: process.env.E2E_CHROMIUM || undefined,
@@ -42,9 +42,14 @@ const browser = await chromium.launch({
   ],
 })
 const page = await browser.newPage({ viewport: { width: 1400, height: 900 } })
+// Exercise the offline fallback without headless CPU model inference blocking
+// the synthetic audio clock. The dedicated genre suite tests the real model.
+await page.route('**/models/**', route => route.fulfill({ status: 404, body: '' }))
 const errors = []
 page.on('pageerror', (e) => errors.push(String(e)))
-page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()) })
+page.on('console', m => {
+  if (m.type() === 'error' && !m.location().url.includes('/models/')) errors.push(m.text())
+})
 
 await page.addInitScript(() => {
   window.__osc = []
@@ -83,20 +88,25 @@ await page.addInitScript(() => {
     oscSend: async (msg) => {
       const cmd = String(msg.args?.[0])
       // Stand in for the console: answer the "are you there" ping with the version and whether it is in Preview,
-      const ping = cmd.match(/p\('\/dp\/ping'\)\.\.p\(',sss'\)\.\.p\('(\w+)'\)/)
+      const ping = cmd.match(/p\('\/dp\/ping'\)\.\.p\(',ssss'\)\.\.p\('(\w+)'\)/)
       // ...and the show reader: an empty show (default speed masters at their default level) plus what was built.
       const read = cmd.match(/f\('[^']+',\d+,'(\w+)'/)
       remember(cmd)
       const emptyShow = JSON.stringify({
-        v: 1, show: 'e2e', preview, types: [], groups: [{ no: 1, name: 'Movers' }, { no: 2, name: 'Pars' }], color: [], pos: [],
+        v: 1, show: 'e2e', preview, seqRange: [901, 1200], types: [], groups: [{ no: 1, name: 'Movers' }, { no: 2, name: 'Pars' }], color: [], pos: [],
         seqUsed: [...seq.keys()], seq: [...seq.values()].map((x) => ({ no: x.no, name: x.name, cues: x.cueSet.size, mats: x.mats, lines: x.lines })),
         mat: [...mat.values()], matSize: 1000, presets: [...presets.values()], presetPools: [1, 2, 3, 4, 21],
         speed: Array.from({ length: 16 }, (_, i) => ({ no: i + 1, name: masters.get(i + 1) ?? `Speed${i + 1}`, refs: 0, fader: 50 })),
       })
       if (cmd === 'Preview On') preview = true
       if (cmd === 'Preview Off') preview = false
-      if (ping) setTimeout(() => window.__oscReceived?.({ address: '/dp/ping', args: [ping[1], '2.5.1.1', String(preview)] }), 20)
-      else if (read) setTimeout(() => window.__oscReceived?.({ address: '/dp/import', args: [read[1], 1, 1, emptyShow] }), 20)
+      if (ping) setTimeout(() => window.__oscReceived?.({ address: '/dp/ping', args: [ping[1], '2.5.1.1', String(preview), 'e2e'] }), 20)
+      else if (read) setTimeout(() => {
+        const chunks = emptyShow.match(/[\s\S]{1,900}/g)
+        chunks.forEach((chunk, index) => window.__oscReceived?.({
+          address: '/dp/import', args: [read[1], index + 1, chunks.length, chunk],
+        }))
+      }, 20)
       else if (!/^Lua "DP_SRC/.test(cmd)) window.__osc.push({ ...msg, t: Date.now() })
       return { success: true }
     },
@@ -126,7 +136,7 @@ try {
   await page.getByRole('button', { name: 'Test Connection' }).click()
   await page.getByText('grandMA3 2.5.1.1 answered').waitFor()
   let sent = await osc()
-  assert.equal(sent[0].address, '/gma3/cmd')
+  assert.equal(sent[0].address, '/cmd')
   assert.match(sent[0].cmd, /Disco Pilot connected/)
   await shot('1-console')
 
@@ -145,6 +155,11 @@ try {
   await shot('3-build')
 
   // The layered layout is the default and gated until a check passes.
+  const waitForBuild = async timeout => {
+    const status = page.locator('[role="status"]').filter({ hasText: /Sent \d+ commands|Stopped after/ })
+    await status.waitFor({ timeout })
+    assert.match(await status.innerText(), /^Sent \d+ commands/)
+  }
   const send = page.getByRole('button', { name: /Send to Console|Sending/ })
   const checked = page.getByText('Console checked: the numbers Build writes are free.')
   assert.equal(await page.getByLabel(/In layers/).isChecked(), true, 'the layered build is the default')
@@ -156,7 +171,7 @@ try {
   await checked.waitFor({ timeout: 10000 })
   let before = (await osc()).length
   await send.click()
-  await page.getByText(/Sent \d+ commands/).waitFor({ timeout: 120000 })
+  await waitForBuild(120000)
   const build = (await osc()).slice(before).map((m) => m.cmd)
   assert.ok(build.includes('Group "Movers"'), 'selects named group')
   assert.ok(build.includes('Group 2'), 'selects numbered group')
@@ -175,7 +190,7 @@ try {
   await checked.waitFor({ timeout: 10000 })
   before = (await osc()).length
   await send.click()
-  await page.getByText(/Sent \d+ commands/).waitFor({ timeout: 180000 })
+  await waitForBuild(180000)
   const layered = (await osc()).slice(before).map((m) => m.cmd)
   assert.equal(layered[0], 'Preview On')
   assert.equal(layered.at(-1), 'Preview Off')
@@ -189,6 +204,16 @@ try {
   const liveFrom = (await osc()).length
   await page.getByRole('button', { name: 'Open Dashboard' }).click()
   await page.getByText('On Stage').waitFor()
+  const button = name => page.getByRole('button', { name, exact: true })
+  const arm = async () => {
+    await button('Verify Console').click()
+    await button('ARM').click()
+    await button('DISARM').waitFor()
+  }
+  await page.waitForTimeout(300)
+  assert.equal((await osc()).length, liveFrom, 'rehearsal opens without OSC')
+  await arm()
+  console.log('ARM confirmed, listening to proof track')
   const t0 = Date.now()
   await page.waitForTimeout(listenSeconds * 1000)
   await shot('4-dashboard')
@@ -210,7 +235,7 @@ try {
   assert.ok(tempos.length >= 2, 'tempo sent and updated')
   assert.ok(Math.abs(Number(bpmText) - 128) <= 3, `screen shows ~128 (got ${bpmText})`)
   assert.ok(tempos.some((b) => [32, 64, 128].some((x) => Math.abs(b - x) <= 3)), `tempo follows 128 (got ${tempos})`)
-  assert.ok(live.every((m) => m.address === '/gma3/cmd'))
+  assert.ok(live.every((m) => m.address === '/cmd'))
   const perSecond = cmds.length / listenSeconds
   assert.ok(perSecond < 3, `command rate stays low (${perSecond.toFixed(2)}/s)`)
 
@@ -254,31 +279,39 @@ try {
   assert.ok(fresh.includes('On Sequence 902') && fresh.some((c) => c.startsWith('Goto Sequence 901 Cue')), 'restore brings the look back')
 
   // Operator's own command for the drop flash
+  await button('DISARM').click()
   await page.getByRole('button', { name: 'Console', exact: true }).click()
   await page.getByLabel('Command for Drop flash on').fill('Go+ Sequence 12')
+  await page.getByLabel('Command for Drop flash off').fill('Off Sequence 12')
+  await button('Apply commands').click()
   await shot('6-console-panel')
   await page.keyboard.press('Escape')
+  await arm()
   await page.mouse.click(100, 400)
   mark = (await osc()).length
   await page.keyboard.press('d')
-  await page.waitForTimeout(300)
+  await page.waitForTimeout(900)
   fresh = (await osc()).slice(mark).map((m) => m.cmd)
-  assert.ok(fresh.includes('Go+ Sequence 12'), `override is used: ${fresh}`)
+  assert.ok(fresh.includes('Go+ Sequence 12') && fresh.includes('Off Sequence 12'), `override is used: ${fresh}`)
 
   // ── Restart mid-show ──────────────────────────────────────────────────────
+  await button('DISARM').click()
   await page.reload()
   await page.getByRole('button', { name: /Continue: E2E Night/ }).click()
   await page.getByText('On Stage').waitFor()
+  await page.waitForTimeout(200)
+  assert.equal((await osc()).length, 0, 'restart returns to rehearsal')
+  await arm()
   await page.waitForTimeout(1000)
   const after = (await osc()).map((m) => m.cmd)
-  assert.ok(after.some((c) => c.startsWith('Goto Sequence')), 'after a restart the look goes straight back on')
+  assert.ok(after.some((c) => c.startsWith('Goto Sequence')), 'after a restart the operator can re-arm')
 
   assert.deepEqual(errors.filter((e) => !/models\/|Failed to load resource|GenreDetector/.test(e)), [], 'no page errors')
   console.log('E2E PASS')
 } catch (error) {
-  await shot('failure')
   console.error('page errors:', errors)
   console.error(error)
+  await shot('failure').catch(() => {})
   process.exitCode = 1
 } finally {
   await browser.close()

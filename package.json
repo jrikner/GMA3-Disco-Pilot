@@ -12,6 +12,8 @@
     "test:e2e": "node tests/e2e/app.e2e.mjs",
     "test:e2e:genre": "node tests/e2e/genre.e2e.mjs",
     "test:e2e:import": "node tests/e2e/import.e2e.mjs",
+    "test:e2e:output": "node tests/e2e/output.e2e.mjs",
+    "test:e2e:operator": "node tests/e2e/djlink.e2e.mjs",
     "test:e2e:dashboard": "node tests/e2e/dashboard.e2e.mjs",
     "test:bpm": "node scripts/test-bpm-detection.mjs",
     "test:live-bpm": "node scripts/test-live-bpm.mjs",
@@ -43,6 +45,7 @@
     "zustand": "^5.0.3"
   },
   "build": {
+    "afterPack": "scripts/uniqueMacUuid.cjs",
     "appId": "com.jrikner.gma3-disco-pilot",
     "productName": "GMA3 Disco Pilot",
     "icon": "build/icon.png",
@@ -58,6 +61,7 @@
         }
       ],
       "extendInfo": {
+        "NSLocalNetworkUsageDescription": "Disco Pilot uses the local network to connect to your lighting console and receive its replies.",
         "NSMicrophoneUsageDescription": "GMA3 Disco Pilot needs microphone access to analyze BPM and detect music genre for live lighting automation."
       },
       "hardenedRuntime": true,
@@ -67,7 +71,8 @@
     "files": [
       "dist/**/*",
       "!dist/test-audio",
-      "electron/**/*"
+      "electron/**/*",
+      "src/djlink/liveDeck.js"
     ],
     "directories": {
       "output": "release"

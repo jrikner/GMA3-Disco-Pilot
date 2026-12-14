@@ -1,0 +1,108 @@
+# Disco Pilot Operator
+
+## First run
+
+Start in **Rehearsal**. A separate local Operator build has its own profile. Save a setup from Home using the filename beside Save Setup. Selecting a saved setup opens a comparison before replacing the current one. Console and input settings stay on the computer. Manual tempo, locks from the live controls, DJ interface and recorder history reset when opening a different setup.
+
+Rehearsal records what the engine would send. Console tests, Verify Console, import, Build and layout installation are separate operations that contact the desk. Use the dashboard without those actions for offline work.
+
+## Prepare a show
+
+1. In Console, use **Check Network** to inspect the local route. **Test Connection** sends a diagnostic. Check the actual socket destination, command prefix, last reply and elapsed time. The Operator revision is the renderer asset identifier.
+2. Choose distinct speed masters. Review the Build range, commands, parts and time estimate. Large indivisible sequences can exceed the target part size. Allow extra time for reads and console processing.
+3. Check Console and review conflicts. A partial read, unknown counts, changed show or uncertain Preview state requires another check. Stop interrupts the script between commands. Check Preview and unfinished objects on the desk before continuing.
+4. Save the setup again after building. Build ownership uses local records plus fresh show evidence. Another computer or a legacy setup may need a new verified build. Review replacements carefully. Uncertain and shared objects can be retained during removal. Existing layout plugin files need manual review before reinstallation.
+5. On the dashboard choose **Verify Console**. Verify the show and destination, then **ARM** sends the current look. For a legacy setup with no read-back packets before timeout, Send anyway is a temporary operator exception. It expires on disarm or setup change.
+
+## Run and recover
+
+- **Blackout** clears superseded work and prioritises shutdown. Press B once. Press again to restore. Shortcuts ignore key repeats and text entry. The dashboard panic buttons remain available when shortcuts are suppressed.
+- **DISARM** stops new live output and releases tracked hit and strobe effects. Other looks may stay on stage. For darkness, use Blackout first. A successful UDP send cannot confirm the fixtures went dark.
+- ARM saves the original show name, destination and arm time locally. If the record cannot be saved, rehearsal remains available and ARM is blocked. Older records can trigger recovery without those details.
+- A pause of nine seconds or more since the last verification or matching heartbeat, or a clock reading earlier than that check, expires live permission when the app next checks it. Pending playback is discarded. A late reply cannot restore permission. Check the original desk for effects that may still be running.
+- After an interrupted show or failed shutdown, check the original console and clear remaining effects there before acknowledging. Recheck the show before arming again. A matching show name alone cannot identify a copied show or detect every edit.
+- The compact dashboard keeps warnings and critical controls visible. Panels scroll when space is limited.
+
+## Tools
+
+**Performance** changes energy, repeat avoidance, layer holds and fade lengths. Apply affects this run. Save to setup while disarmed to remember settings. Breakdown can park held effects. Save a named copy again from Home to update its file.
+
+**Audition** compares two combinations at the same phase without sending commands. Position and beam drawings are illustrative. Console presets and actual fixture optics determine the result on stage.
+
+**Timeline** snapshots up to 1,200 recent events and 1,200 meter samples. Refresh for new events. Filter by Decisions to hide commands, Output to review mode changes and failures, or Feedback to see marked moments. Export includes the full snapshot regardless of the filter. Select an event before marking an incorrect drop or unwanted look. Replay advances a visual cursor through the snapshot. It never issues commands or pauses a running show. Feedback stays local and does not train a model. Export JSON before leaving if you need the record. The export can include operator command text. It contains no audio.
+
+**DJ Link** is optional. Choose the interface connected to the decks and keep audio capture running. The app listens for beats and mixer information, preferring a fresh on-air deck. After two missing beats it returns to audio timing. Manual tap takes priority. Genre, song changes and section decisions still use audio. Turn the interface off for audio only.
+
+## Offline verification
+
+Run npm test and npx vite build. With E2E_CHROMIUM pointing to a Chromium headless shell, run npm run test:e2e:output and npm run test:e2e:operator. The latter uses synthetic loopback traffic and a silent input with real model assets but WebGL disabled. The six-hour test in tests/musicEngine.test.mjs advances a simulated clock. Use node --expose-gc --test tests/musicEngine.test.mjs for memory samples after garbage collection.
+
+Live console commissioning, real deck timing, network interruptions and a wall-clock soak remain separate checks.
+
+When WebGL is unavailable, the dashboard uses tempo-based genre selection and displays a warning. CPU inference on the renderer can block manual controls. Choose a genre manually when the tempo alone is ambiguous.
+
+## Design rehearsal candidate
+
+Start in Rehearsal. Open **Tools → Design → Compare synthetic passage** for a repeatable, silent comparison of three restraint settings. It runs a separate seeded layered rig for 64 simulated seconds. The selected show, the live audio and Timeline are independent of this comparison. Automatic hits exclude manual hits. Strobe duration includes the scripted manual Drop. The last exposure counters refer to engine intent. The comparison measures simulated dispatch. Neither measures light from the fixtures.
+
+**Apply** changes this run. **Save to setup** remembers the draft while disarmed. Save a named setup again from Home to update its file. Changing tabs retains the draft. Closing Tools discards unapplied changes. Reset draft clears staged choices, including the draft motif list and map. Reset trims on Perform restores the saved trims, energy and direction without changing blackout, Freeze, effect mutes or output permission.
+
+### Choosing a picture
+
+- Off is the compatibility default. Moderate and High require confidence of 0.4 and 0.7 respectively, with a strength threshold of 0.6. A confirmed automatic strobe also needs confidence of 0.85. Peak recovery is 12 or 24 seconds, phrase hold is doubled or quadrupled and the strobe deadline is 2 or 1 seconds. These are rehearsal choices. Keep venue limits and fixture protections in place.
+- An automatic exclusion blocks new automatic starts. Manual Drop can replace White, and White can take over a timed hit. Use the effect switches to mute manual starts too. Review custom commands separately. Their semantics cannot be determined by the app.
+- Pick a preset, edit the name and select **Keep named motif**. Duplicate, edit, then keep the copy. Recall changes the draft and Apply makes it current. Up to 32 motifs travel with a setup. Layered shows use existing colour and movement cue IDs and available symmetry variants. Cue shows retain the programmed looks.
+- Energy replaces the three-position gain when adjusted. Movement changes size. Contrast changes dimmer effect depth. Density can remove beam and dimmer layers. Variation uses the selected symmetry, available unison or a changing variant. Density and variation wait for a section or variant change. Held layers can retain their captured levels. The effect ceiling applies to automatic shaping of unlocked effects.
+- **Stage map and colour** is a design study. Assign roles, place groups and adjust palette exclusions. Verify the capability notes. A position on the drawing never authorizes audience use. Stage proposals, artist protection, colour exclusions in the study and focal changes do not modify the active recipes or enforce console restrictions. Individual group assignment requires new programming and a verified rebuild.
+- **Open 3D rehearsal** while disarmed. Map groups first. Compare the current decision against a captured A, scrub or pause the shared symbolic cycle, or choose 2D plan. Stage proposal previews the draft group and palette study. Unknown positions are omitted. Beam angles, height and optics are illustrative.
+
+### Running the night
+
+**Hold** retains composition while analysis continues. **Freeze** suspends engine frame updates. Next and Drop remain deliberate choices. Accent requests one timed hit. Lift sets energy to 75 until another edit or reset. Choose night phase manually. Each phase has editable effect level and density ceilings and a switch for automatic accents. Phase selection resets with the engine session. Explicit phrase lengths use trusted audio bar evidence, including during DJ timing. An unknown phrase does not establish a boundary.
+
+**Director cues** run for 16 seconds and offer Undo. A named signature uses the selected cue, requires Peak and has a two-minute cooldown. A later performance edit takes precedence over automatic restoration. Like and Dislike record explicit feedback. Enable local learning to count votes per cue. Review the highest positive score before selecting a suggestion. Export ratings separately. Reset ratings clears local scores and disables learning.
+
+**Tools → System** shows preflight and queue activity, including simulated dispatches in rehearsal. Lock setup disables the dashboard setup and console entry points and saving to setup. It permits performance changes. Take over at console disarms output. Ordinary looks can remain. Verify the original console separately. A healthy local queue or a saved recovery marker does not establish physical output.
+
+## Perform candidate · dinner, speeches and music
+
+**Take Over** hands playback back to the desk in one action. It cancels pending permission checks and queued playback, disarms, and requests release of tracked White, flash and strobe effects on the original connection when possible. It does not issue a new blackout. A shutdown already requested can finish. Other looks and ordinary playbacks, including movement, may remain on stage. Check the desk and set the dinner or speech look yourself. Dispatched commands cannot be recalled.
+
+**Listen Only** keeps the music analysis and a proposed return look on screen while the engine sends no playback. No applause, song change, deck switch, timer or late verification can return the app to live control. A read already in flight can finish. If Freeze is selected, frame analysis stays frozen. Hold keeps the composition. Stopping capture stops the input. The preview describes the app’s proposal and cannot see your manual desk edits. Use the desk for actual blackout during manual control.
+
+**Resume Preview** is offline. If cleanup failed, first check and release effects on the original desk, then acknowledge recovery. Choose the next performance type and review the current look, phase, mutes, holds and blackout. The proposed look follows the music as it changes. Check the destination and show. Use **Verify Console** and then **ARM** only when ready for the current picture to go live. Restart always requires new authorization.
+
+| Type | When to use it | Response |
+|---|---|---|
+| Classic | Existing shows | Original behavior and default for older setups |
+| Band | Dinner band, vocalist or concert | Longer holds, gentler layered movement and dimmer effects, lift on confirmed peaks, no automatic hit or strobe |
+| DJ | Dance floor | Rhythmic builds that keep part of the permitted movement and dimmer range for the drop |
+
+Choose a type in the performance bar for the current run. To retain it, open Tools → Design, select the type, and Save to setup while disarmed. Update a named setup separately from Home. Genre and direction are independent choices. DJ does not enable networking or override an effect exclusion. Band does not add a protected artist key to fixed recipes. Manual accents and operator-defined commands remain deliberate exceptions. Keep an artist key under independent control at the desk when needed.
+
+### Offline reproducibility
+
+Run `npm test` and `npx vite build`. With E2E_CHROMIUM pointing to the local Chromium headless shell, run `node tests/e2e/handover.e2e.mjs`. It uses a fake console, muted fake audio and a 1024 × 700 viewport. It checks takeover during authorization, a late reply, White release, quiet playback, offline resume, failed release and recovery. No real console setup is required.
+
+## Calibrate a show
+
+In **Rehearsal**, open **Tools → Calibrate**. Start with **Groove**. Choose a shape and preview tempo, then press **Play preview** or drag the time slider. Compare the saved and draft looks. The eight lights are illustrative. This page sends no test commands and cannot measure the rig.
+
+- Use **Smaller / Bigger**, **Slower / Faster** and **Softer / Deeper** for movement size, movement speed and dimmer effect depth. Each adjustment teaches the three values shown for that reference. **Keep** accepts an estimate unchanged. The app only learns from those choices.
+- Check **Subtle** and **Peak**. The app interpolates between the points you taught, starting at zero. An untrained peak keeps the usual maximum unless another point needs a higher speed. Taught values can stay flat or rise across the three references. **Forget** frees a point for estimation. **Undo** reverses draft edits.
+- **Save calibration** stores the curve with the current setup and applies it in rehearsal. Close Tools to discard unsaved changes. To restore the original response, choose **Reset calibration** and save. Save the named setup again from Home to update its file. Opening a different setup loads that setup’s calibration.
+- Check again when a rig changes. Changing the ordered group names, fixture types, pan/tilt flags or recorded build show name makes the saved curve inactive. A matching name cannot detect every physical change. Calibrate after the first verified build if you want to keep the curve tied to its show name.
+
+| Reference | Movement size | Movement speed | Dimmer depth |
+| --- | ---: | ---: | ---: |
+| Subtle | 40% | 0.5× | 40% |
+| Groove | 60% | 1× | 60% |
+| Peak | 100% | 2× | 100% |
+
+These are inputs to the calibration curve. A circle at 1× takes two bars. Movement speed follows the music. The shared beat master, strobe timing, base light and breakdown are unchanged. The saved curve adjusts existing layered effects before performance trims, Band or DJ shaping, direction and night limits. Holds and mutes still apply. The reference preview excludes these later changes. Check the actual movement range and effect timing on the rig before relying on them.
+
+## Automatic Rock selection
+
+The Rock look needs both a Rock verdict and recent audio evidence of drums. The app checks for four short, decaying low or high frequency attacks spanning at least one second within 4.5 seconds. Evidence expires three seconds after the last qualifying attack. Rock as the first preferred genre starts on Corporate / Ambient. If drum evidence disappears, the automatic Rock look returns to Corporate / Ambient. A new Rock verdict with drums is required to return. Manual genre locks take priority, and Hold and Freeze can retain the picture.
+
+This percussion estimate can confuse other sharp sounds with drums or miss soft drums. DJ Link and tapping tempo alone cannot supply drum evidence. The score model and its labels are unchanged.

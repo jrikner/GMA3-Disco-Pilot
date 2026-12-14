@@ -346,7 +346,9 @@ export function buildShowPlan(session = {}) {
   const labelCue = (key, cue, text) => cmd(`Label Sequence ${sequences[key]} Cue ${cue} ${quote(text)}`)
   let ownPresets = [] // the presets the layered build stores: { ref, label }
   let beamIds = null // the BEAM_POOL entries the layered build stores (null: not layered)
+  let colourSignatures = {}
   const plan = () => ({
+    colourSignatures,
     presets: ownPresets,
     mode,
     seqStart,
@@ -361,6 +363,11 @@ export function buildShowPlan(session = {}) {
     script,
     warnings,
   })
+
+  if (![beat, move].every((n) => Number.isInteger(n) && n >= 1 && n <= 16) || beat === move || !Number(config.beatSpeedMaster) || !Number(config.moveSpeedMaster)) {
+    warnings.push('Choose two different speed masters from 1 through 16 before building.')
+    return plan()
+  }
 
   if (!groups.length) {
     warnings.push('No fixture groups with a name — nothing to build.')
@@ -461,6 +468,7 @@ export function buildShowPlan(session = {}) {
       .map((group, i) => ({ group, preset: colourPreset(group, colours[colourIndex(layout, i, colorGroups.length, colours.length, 0)]) }))
       .filter((line) => line.preset)
     const colourCues = sequences.colour == null ? [] : COLOUR_POOL.map((entry) => colourLines(colourEntryColors(entry, session), entry.layout))
+    colourSignatures = Object.fromEntries(colourCues.map((lines, i) => [COLOUR_POOL[i].id, lines.map((l) => l.preset).join('|')]))
     const white = colourLines([{ h: 0, s: 0, l: 100 }])
     const effectPresets = (pool, list, kind, speedMaster, relative) => Object.fromEntries(pool.map((entry) => [entry.id,
       ownPreset(kind, entry.label, 'Universal', () => { select(list); phaserLines(entry, { speedMaster, relative }).forEach(cmd) })]))
@@ -771,9 +779,10 @@ export function removalCommands(plan, dump) {
   const matricks = MATRICKS_POOL.map((v, i) => start + i).filter((no) => variantLabels.some((label) => isOwnName(matNames.get(no), label)))
   const numbers = [...sequences].sort((a, b) => a - b)
   // The app's own presets: a slot in its pools and block whose name is a label this plan gives.
-  // Any name the app gives a preset, in any slot of the block (an earlier build's palette included).
+  // The reader can include other setups further up the pool. Never scan to the end of its block.
+  const refs = new Set(plan.presets.map((p) => p.ref))
   const presets = (dump?.presets || [])
-    .filter((p) => Object.values(PRESET_POOLS).includes(p.pool) && p.no >= start && isOwnPresetName(p.name))
+    .filter((p) => refs.has(`${p.pool}.${p.no}`) && isOwnPresetName(p.name))
     .map((p) => `${p.pool}.${p.no}`)
   // A speed master Build claimed was default-named at its default level (the clobber check allows no other),
   // so it goes back to exactly that: "Speed n" at 60 BPM.

@@ -51,10 +51,12 @@ export const DEFAULT_LIVE_CONFIG = {
 }
 
 /** The live-layout numbers out of the session's show settings. */
-export function liveConfig(show = {}) {
+export function liveConfig(show = {}, plan) {
   return {
     macroStart: show.liveMacroStart ?? DEFAULT_LIVE_CONFIG.macroStart,
     appearanceStart: show.liveAppearanceStart ?? DEFAULT_LIVE_CONFIG.appearanceStart,
+    layered: (plan?.mode ?? show.looks) === 'layers',
+    available: plan ? Object.keys(plan.sequences).filter((key) => plan.sequences[key] != null) : null,
     layout: show.liveLayoutNumber ?? DEFAULT_LIVE_CONFIG.layout,
   }
 }
@@ -133,7 +135,7 @@ export function tileStates(view = {}) {
   } = view
   const genreLabel = GENRE_TILE_LABELS[genre] || 'No genre'
 
-  return TILES.map((tile) => {
+  return layoutTiles(view.modernLayout, view.available).map((tile) => {
     const [kind, arg] = tile.id.split(':')
     let color = COLORS.idle
     let text = ''
@@ -161,10 +163,12 @@ export function tileStates(view = {}) {
       color = blackout ? COLORS.alert : COLORS.idle
     } else if (kind === 'freeze') {
       color = frozen ? COLORS.warn : COLORS.idle
-    } else if (kind === 'fx') {
-      const key = effectKey(arg, layered)
+    } else if (kind === 'unused') {
+      text = tile.label
+    } else if (kind === 'fx' || kind === 'layer') {
+      const key = kind === 'layer' ? arg : effectKey(arg, layered)
       color = disabled[key] ? COLORS.alert : (active[key] && !blackout ? COLORS.on : COLORS.idle)
-      text = `${EFFECT_LABELS[arg]}${disabled[key] ? ' OFF' : ''}`
+      text = `${tile.label}${disabled[key] ? ' OFF' : ''}`
     }
     return `${color}.${tileText(text)}`
   })
@@ -199,6 +203,7 @@ export function applyPress(action, controls, { layered = false } = {}) {
   else if (kind === 'blackout') controls.toggleBlackout()
   else if (kind === 'freeze') controls.toggleFreeze()
   else if (kind === 'resync') controls.resync()
+  else if (kind === 'layer' && layered && LAYERS.includes(arg)) controls.toggleEffect(arg)
   else if (kind === 'fx' && EFFECT_KEYS.includes(arg)) controls.toggleEffect(effectKey(arg, layered))
   else return false
   return true
@@ -206,8 +211,20 @@ export function applyPress(action, controls, { layered = false } = {}) {
 
 // ── The console plugin ───────────────────────────────────────────────────────
 
-function luaTiles() {
-  const rows = TILES.map((t) => `{'${t.id}','${t.label}','${t.action}',${t.x},${t.y},${t.w},${t.h}}`)
+const LAYERS = ['dimmer', 'movement', 'beam', 'strobe']
+export function layoutTiles(layered, available) {
+  return TILES.map((tile) => {
+    if (!tile.id.startsWith('fx:')) return tile
+    const effect = tile.id.slice(3)
+    const key = layered ? LAYERS[EFFECT_KEYS.indexOf(effect)] : effect
+    if (available && !available.includes(key)) return { ...tile, id: `unused:${key}`, label: 'Unused', action: '' }
+    if (!layered) return tile
+    return { ...tile, id: `layer:${key}`, label: key[0].toUpperCase() + key.slice(1), action: `layer:${key}` }
+  })
+}
+
+function luaTiles(layered, available) {
+  const rows = layoutTiles(layered, available).map((t) => `{'${t.id}','${t.label}','${t.action}',${t.x},${t.y},${t.w},${t.h}}`)
   return `{${rows.join(',')}}`
 }
 
@@ -312,31 +329,45 @@ local function run(command)
   if result ~= 'OK' then error(command .. ': ' .. tostring(result)) end
 end
 
-local function ours(pool, keyword, names)
-  local numbers = {}
+local function check(pool, names, deleting)
+  local seen = {}
   for _, o in ipairs(pool:Children()) do
-    if names[o.Name] then numbers[rawlen(numbers) + 1] = o.No end
+    if names[o.Name] then
+      assert(deleting and not seen[o.Name] and names[o.Name] == o.No, 'Object conflict: ' .. o.Name)
+      seen[o.Name] = true
+    end
   end
-  for _, no in ipairs(numbers) do Cmd(keyword .. ' ' .. no .. ' /NoConfirmation') end
-  return rawlen(numbers)
+  if deleting then
+    for name in pairs(names) do assert(seen[name], 'Missing: ' .. name) end
+  end
 end
 
-local function remove()
-  cache = nil
+local function preflight(deleting, L, M, A)
   local macroNames, appNames = {}, {}
+  local nextMacro = M
   for i, t in ipairs(TILES) do
-    appNames[PREFIX .. 'tile ' .. i] = true
-    if t[3] ~= '' then macroNames[PREFIX .. t[1]] = true end
+    appNames[PREFIX .. 'tile ' .. i] = A + i - 1
+    if t[3] ~= '' then macroNames[PREFIX .. t[1]] = nextMacro nextMacro = nextMacro + 1 end
   end
-  local layout = byName(DataPool().Layouts, LAYOUT_NAME)
-  if layout then Cmd('Delete Layout ' .. layout.No .. ' /NoConfirmation') end
-  local macros = ours(DataPool().Macros, 'Delete Macro', macroNames)
-  local apps = ours(ShowData().Appearances, 'Delete Appearance', appNames)
-  return layout ~= nil, macros, apps
+  check(DataPool().Layouts, { [LAYOUT_NAME] = L }, deleting)
+  check(DataPool().Macros, macroNames, deleting)
+  check(ShowData().Appearances, appNames, deleting)
+  return nextMacro - 1, A + rawlen(TILES) - 1
+end
+
+local function remove(L, M, A)
+  assert(L and M and A, 'Removal needs a build record')
+  local lastM, lastA = preflight(true, L, M, A)
+  cache = nil
+  run('Delete Layout ' .. L .. ' /NoConfirmation')
+  for i = M, lastM do run('Delete Macro ' .. i .. ' /NoConfirmation') end
+  for i = A, lastA do run('Delete Appearance ' .. i .. ' /NoConfirmation') end
+  preflight(false, L, M, A)
+  send('@BUILT@', '@TOKEN@ removed ' .. L .. ' ' .. M .. ' ' .. A)
 end
 
 local function build(macroStart, appStart, layoutNo)
-  remove()
+  preflight(false, layoutNo, macroStart, appStart)
   local count, presses = rawlen(TILES), 0
   for _, t in ipairs(TILES) do
     if t[3] ~= '' then presses = presses + 1 end
@@ -378,9 +409,10 @@ local function build(macroStart, appStart, layoutNo)
     element.VisibilityIndicatorBar = 'Hidden'
     run('Assign Appearance ' .. appNo .. ' At Layout ' .. L .. '.' .. i)
   end
+  preflight(true, L, M, A)
   local summary = string.format('%d %d %d %d %d', L, M, M + presses - 1, A, A + count - 1)
   Printf('Disco Pilot: Layout %d, Macros %d-%d, Appearances %d-%d', L, M, M + presses - 1, A, A + count - 1)
-  send('@BUILT@', summary)
+  send('@BUILT@', '@TOKEN@ ' .. summary)
 end
 
 local function Main(display, argument)
@@ -399,9 +431,9 @@ local function Main(display, argument)
     elseif verb == 'build' then
       local m, a, l = rest:match('^(%d+) (%d+) (%d+)')
       build(tonumber(m) or @MACROSTART@, tonumber(a) or @APPSTART@, tonumber(l) or 0)
-    elseif verb == 'remove' then
-      local layout, macros, apps = remove()
-      Printf('Disco Pilot: removed %s, %d macros, %d appearances', layout and 'the layout' or 'no layout', macros, apps)
+    elseif verb == 'remove_@TOKEN@' then
+      local L, M, A = rest:match('^(%d+) (%d+) (%d+)$')
+      remove(tonumber(L), tonumber(M), tonumber(A))
     else
       ErrPrintf('Disco Pilot: unknown request %s', tostring(verb))
     end
@@ -421,9 +453,10 @@ function checkHost(host) {
 export function pluginSource({ host = '127.0.0.1', port = LIVE_PORT, config = {} } = {}) {
   const live = { ...DEFAULT_LIVE_CONFIG, ...config }
   const values = {
+    TOKEN: /^\w{1,40}$/.test(live.token) ? live.token : 'manual',
     HOST: checkHost(host),
     PORT: Number(port) || LIVE_PORT,
-    TILES: luaTiles(),
+    TILES: luaTiles(live.layered, live.available),
     COLORS: `{${COLOR_RGB.map((c) => `{${c.join(',')}}`).join(',')}}`,
     NAME: PLUGIN_NAME,
     PRESS: PRESS_ADDRESS,
@@ -452,33 +485,42 @@ export function buildCommand(config = {}) {
   return `Plugin ${PLUGIN_NAME} "build ${n(live.macroStart) || 1} ${n(live.appearanceStart) || 1} ${n(live.layout)}"`
 }
 
-export const removeCommand = () => `Plugin ${PLUGIN_NAME} "remove"`
+export function removeCommand(record) {
+  const numbers = [record?.layout, record?.macros?.[0], record?.appearances?.[0]]
+  if (!numbers.every((n) => Number.isSafeInteger(n) && n > 0)) throw Error('Missing layout build record.')
+  if (!/^\w{1,40}$/.test(record.token)) throw Error('Missing layout identifier.')
+  return `Plugin ${PLUGIN_NAME} "remove_${record.token} ${numbers.join(' ')}"`
+}
 
 /**
  * Lua that runs on the console once the plugin source has arrived in DP_SRC:
  * writes the two plugin files into the console's plugin folder and imports
- * them, replacing an older Disco Pilot plugin.
+ * them only when no previous plugin or files exist.
  */
 const INSTALLER_LUA = String.raw`
 local src = table.concat(DP_SRC) DP_SRC = nil
-local dir = GetPath(Enums.PathType.CustomPluginLibrary, true)
-local sep = GetPathSeparator()
-local function write(name, text)
-  local f = assert(io.open(dir .. sep .. name, 'w'))
-  f:write(text) f:close()
-end
-write('@NAME@.lua', src)
-write('@NAME@.xml', ([[@XML@]]):gsub(string.char(39), string.char(34)))
-local plugins, slot, used = DataPool().Plugins, nil, {}
-for _, p in ipairs(plugins:Children()) do
+assert(string.len(src) == @SIZE@)
+local dir = GetPath(Enums.PathType.CustomPluginLibrary, true) .. GetPathSeparator()
+local slot, used = 1, {}
+for _, p in ipairs(DataPool().Plugins:Children()) do
+  assert(p.Name ~= '@NAME@', 'Plugin already installed')
   used[p.No] = true
-  if p.Name == '@NAME@' then slot = p.No end
 end
-if slot then Cmd('Delete Plugin ' .. slot .. ' /NoConfirmation') end
-if not slot then slot = 1 while used[slot] do slot = slot + 1 end end
+while used[slot] do slot = slot + 1 end
+for _, ext in ipairs({'.lua','.xml'}) do
+  local f = io.open(dir .. '@NAME@' .. ext, 'r')
+  if f then f:close() error('File already exists') end
+end
+local function write(ext, text)
+  local f = assert(io.open(dir .. '@NAME@' .. ext, 'w'))
+  assert(f:write(text)) assert(f:close())
+end
 local q = string.char(34)
-local result = Cmd('Import Plugin Library ' .. q .. '@NAME@.xml' .. q .. ' At Plugin ' .. slot)
-if result == 'OK' then Printf('Disco Pilot: plugin installed at Plugin %d', slot) else ErrPrintf('Disco Pilot: plugin import failed: %s', tostring(result)) end
+write('.lua', src)
+write('.xml', ([[@XML@]]):gsub(string.char(39), q))
+assert(Cmd('Import Plugin Library ' .. q .. '@NAME@.xml' .. q .. ' At Plugin ' .. slot) == 'OK')
+assert(DataPool().Plugins[slot].Name == '@NAME@')
+Cmd('Plugin ' .. slot .. ' ' .. q .. '@BUILD@' .. q)
 `
 
 const flatten = (lua) => lua.trim().replace(/\s*\n\s*/g, ' ')
@@ -492,17 +534,20 @@ export function installCommands({ host, port = LIVE_PORT, config = {} } = {}) {
   const source = flatten(pluginSource({ host, port, config }))
   const xml = pluginXml().replace(/"/g, "'").replace(/\n/g, ' ')
   const installer = flatten(INSTALLER_LUA).replace(/@NAME@/g, PLUGIN_NAME).replace('@XML@', xml)
+    .replace('@SIZE@', String(new TextEncoder().encode(source).length))
+    .replace('@BUILD@', buildCommand(config).split('"')[1])
   const commands = ['Lua "DP_SRC={}"']
   for (let i = 0; i < source.length; i += SOURCE_PIECE) {
-    commands.push(`Lua "DP_SRC[rawlen(DP_SRC)+1]=[==[${source.slice(i, i + SOURCE_PIECE)}]==]"`)
+    commands.push(`Lua "DP_SRC[${1 + i / SOURCE_PIECE}]=[==[${source.slice(i, i + SOURCE_PIECE)}]==]"`)
   }
-  commands.push(`Lua "${installer}"`, buildCommand(config))
+  commands.push(`Lua "${installer}"`)
   return commands
 }
 
 /** `/dp/built` answer → the numbers the plugin chose. */
 export function parseBuilt(text) {
   const n = String(text ?? '').trim().split(/\s+/).map(Number)
-  if (n.length !== 5 || n.some((x) => !Number.isInteger(x))) return null
+  if (n.length !== 5 || n.some((x) => !Number.isSafeInteger(x) || x < 1)) return null
+  if (n[2] < n[1] || n[4] < n[3]) return null
   return { layout: n[0], macros: [n[1], n[2]], appearances: [n[3], n[4]] }
 }

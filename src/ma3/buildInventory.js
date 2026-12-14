@@ -1,0 +1,161 @@
+import { isOwnName, readProblems, speedMasterUntouched } from './clobber.js'
+
+const pools = { sequences: 'seq', speedMasters: 'speed', matricks: 'mat', presets: 'presets' }
+const kinds = Object.keys(pools)
+const validSlot = (kind, no) => kind === 'presets' ? /^[1-9]\d*\.[1-9]\d*$/.test(no) : Number.isSafeInteger(no) && no > 0
+const lookup = (dump, kind, no) => dump[pools[kind]]?.find((item) =>
+  (kind === 'presets' ? `${item.pool}.${item.no}` : item.no) === no)
+const counts = (kind) => kind === 'sequences' ? ['cues', 'mats', 'lines'] : kind === 'presets' ? ['d'] : []
+const same = (kind, record, actual) => actual && record && actual.name === record.name &&
+  counts(kind).every((key) => actual[key] === record[key] && Number.isSafeInteger(record[key]))
+
+export function matchesInventory(inventory, endpoint, dump) {
+  return Boolean(typeof inventory?.id === 'string' && inventory.id && endpoint && inventory.endpoint === endpoint && dump?.show?.trim?.() &&
+    inventory.show === dump.show && (inventory.retained == null || Array.isArray(inventory.retained)) && kinds.every((kind) => Array.isArray(inventory.targets?.[kind]) &&
+      new Set(inventory.targets[kind].map((r) => r?.no)).size === inventory.targets[kind].length &&
+      inventory.targets[kind].every((r) => r && validSlot(kind, r.no) && isOwnName(r.name, r.label))))
+}
+
+export function captureInventory(id, endpoint, dump, targets) {
+  const saved = { id, endpoint, show: dump.show, targets: {} }
+  for (const kind of kinds) saved.targets[kind] = (targets[kind] || []).map(({ no, label }) => {
+    const actual = lookup(dump, kind, no)
+    if (!isOwnName(actual?.name, label) || !same(kind, actual, actual)) throw Error(`Could not verify ${kind} ${no}. Check the console.`)
+    return { no, label, name: actual.name, ...Object.fromEntries(counts(kind).map((k) => [k, actual[k]])) }
+  })
+  if (!matchesInventory(saved, endpoint, dump)) throw Error('Could not identify the show or its build.')
+  return saved
+}
+
+export function inventoryProblems(inventory, endpoint, dump, targets) {
+  if (!matchesInventory(inventory, endpoint, dump)) return ['The saved build belongs to another destination or show, or is incomplete.']
+  if (typeof window !== 'undefined' && !locallyOwned(window.localStorage, inventory)) {
+    return ['Local ownership changed or is unavailable. Check this setup in Build before arming.']
+  }
+  const problems = readProblems(dump, targets)
+  if (dump.preview !== false) problems.push('Preview must be off.')
+  if (!problems.length && !covers({ sequences: [], speedMasters: [], presets: [], matricks: [], ...targets }, dump)) problems.push('Incomplete inventory read.')
+  if (problems.length) return problems
+  for (const kind of kinds) for (const item of targets[kind] || []) {
+    const record = inventory.targets[kind].find((r) => r.no === item.no && r.label === item.label)
+    if (!same(kind, record, lookup(dump, kind, item.no))) problems.push(`Build changed or missing at ${kind} ${item.no}.`)
+  }
+  return problems
+}
+
+// Flag labelled objects outside this build for explicit review.
+export function unowned(inventory, endpoint, dump, targets) {
+  const owned = matchesInventory(inventory, endpoint, dump)
+  const conflicts = []
+  for (const kind of kinds) for (const { no } of targets[kind] || []) {
+    const actual = lookup(dump, kind, no)
+    if (!actual || (kind === 'speedMasters' && speedMasterUntouched(actual))) continue
+    const record = owned && inventory.targets[kind].find((r) => r.no === no)
+    if (!same(kind, record, actual)) conflicts.push(`${kind} ${no} (${actual.name})`)
+  }
+  return conflicts
+}
+
+function covers(targets, dump) {
+  return ['sequences', 'matricks', 'presets'].every((kind) => targets[kind].every(({ no }) => {
+    const index = kind === 'presets' ? Number(no.split('.')[1]) : no
+    if (kind === 'presets' && !dump.presetPools.includes(Number(no.split('.')[0]))) return false
+    return index >= dump.seqRange[0] && index <= dump.seqRange[1]
+  })) && targets.speedMasters.every(({ no }) => lookup(dump, 'speedMasters', no))
+}
+
+export function inventoryRemoval(inventory, endpoint, dump) {
+  if (!matchesInventory(inventory, endpoint, dump) || dump.preview !== false ||
+      readProblems(dump, inventory.targets).length || !covers(inventory.targets, dump)) return []
+  const { sequences, matricks, presets, speedMasters } = removableInventory(inventory).targets
+  if (speedMasters.some(({ no }) => lookup(dump, 'speedMasters', no)?.refs !== 0)) return []
+  const present = (kind, rows) => rows.filter((r) => same(kind, r, lookup(dump, kind, r.no)))
+  // Never delete dependencies of a changed sequence or reset its masters.
+  if (unowned(inventory, endpoint, dump, inventory.targets).length) return []
+  const seq = present('sequences', sequences)
+  return [
+    ...seq.map(({ no }) => `Off Sequence ${no}`),
+    ...seq.map(({ no }) => `Delete Sequence ${no} /NoConfirmation`),
+    ...present('matricks', matricks).map(({ no }) => `Delete MAtricks ${no} /NoConfirmation`),
+    ...present('presets', presets).map(({ no }) => `Delete Preset ${no} /NoConfirmation`),
+    ...present('speedMasters', speedMasters).flatMap(({ no }) => [`Label Master 3.${no} "Speed${no}"`, `Master 3.${no} At BPM 60`]),
+  ]
+}
+
+export function removalComplete(inventory, endpoint, dump) {
+  if (!matchesInventory(inventory, endpoint, dump) || dump.preview !== false || readProblems(dump, inventory.targets).length) return false
+  const { targets } = removableInventory(inventory)
+  return kinds.every((kind) => targets[kind].every(({ no }) => {
+    const item = lookup(dump, kind, no)
+    if (kind === 'speedMasters') return item && speedMasterUntouched(item)
+    const index = kind === 'presets' ? Number(no.split('.')[1]) : no
+    if (kind === 'presets' && !dump.presetPools.includes(Number(no.split('.')[0]))) return false
+    return index >= dump.seqRange[0] && index <= dump.seqRange[1] && !item
+  }))
+}
+
+// Compare just the affected slots. Changes in unrelated pools do not invalidate a check.
+export function targetSnapshot(dump, targets) {
+  return JSON.stringify(kinds.map((kind) => (targets[kind] || []).map(({ no }) => {
+    const row = lookup(dump, kind, no)
+    return row && Object.keys(row).sort().map((key) => [key, row[key]])
+  })))
+}
+
+export function inventoryRange(targets, inventory) {
+  return Object.fromEntries(kinds.map((kind) => [kind, [...(targets[kind] || []),
+    ...(Array.isArray(inventory?.targets?.[kind]) ? inventory.targets[kind] : []).filter((row) => row && validSlot(kind, row.no))]]))
+}
+
+// A saved profile can outlive a rebuild in another setup. Reserve affected
+// slots before writing so even interrupted builds invalidate older claims.
+const ledgerKey = (endpoint, show) => 'dp-build:' + JSON.stringify([endpoint, show])
+const slotKeys = (targets) => kinds.flatMap((kind) => (targets[kind] || []).map(({ no }) => kind + ':' + no))
+function claims(storage, endpoint, show) {
+  const values = JSON.parse(storage.getItem(ledgerKey(endpoint, show)) || '{}')
+  if (!values || typeof values !== 'object' || Array.isArray(values)) throw Error('Invalid local build records.')
+  return values
+}
+
+export function reserveSlots(storage, id, endpoint, show, targets) {
+  const values = claims(storage, endpoint, show)
+  for (const key of slotKeys(targets)) values[key] = id
+  storage.setItem(ledgerKey(endpoint, show), JSON.stringify(values))
+}
+
+export function locallyOwned(storage, inventory) {
+  if (!inventory) return false
+  try {
+    const values = claims(storage, inventory.endpoint, inventory.show)
+    const keys = slotKeys(inventory.targets)
+    return keys.length > 0 && keys.every((key) => values[key] === inventory.id)
+  } catch { return false }
+}
+
+// A replacement confirmation allows writing. It does not prove that the older
+// object is disposable. Retain its dependencies too when a sequence is shared.
+export function retainedSlots(inventory, endpoint, dump, targets) {
+  const prior = matchesInventory(inventory, endpoint, dump) ? inventory : null
+  const retained = new Set()
+  for (const kind of kinds) for (const { no } of targets[kind] || []) {
+    const actual = lookup(dump, kind, no)
+    if (!actual || (kind === 'speedMasters' && speedMasterUntouched(actual))) continue
+    const key = kind + ':' + no
+    const record = prior?.targets[kind].find((r) => r.no === no)
+    if (!same(kind, record, actual) || prior?.retained?.includes(key)) retained.add(key)
+  }
+  if ([...retained].some((key) => key.startsWith('sequences:'))) {
+    for (const key of slotKeys(targets)) if (!key.startsWith('sequences:')) retained.add(key)
+  }
+  return [...retained]
+}
+
+export function removableInventory(inventory) {
+  if (!inventory?.retained?.length) return inventory
+  const retained = new Set(inventory.retained)
+  return {
+    ...inventory,
+    targets: Object.fromEntries(kinds.map((kind) =>
+      [kind, inventory.targets[kind].filter(({ no }) => !retained.has(kind + ':' + no))])),
+  }
+}

@@ -1,0 +1,106 @@
+import React, { useEffect, useRef, useState } from 'react'
+import { engine } from '../engine/show.js'
+import { cues, ratings, signatureEligible, suggestion } from '../engine/director.js'
+import { recordEvent } from './recorder.js'
+import styles from './Dashboard.module.css'
+
+const key = 'disco-pilot-director-v1'
+function read() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(key))
+    if (saved?.enabled) return {enabled:true,scores:ratings(saved.scores)}
+  } catch { /* Optional, independent of recovery storage. */ }
+  return {enabled:false,scores:ratings()}
+}
+
+export default function Director({enabled, mode}) {
+  const [prefs,setPrefs] = useState(read)
+  const [message,report] = useState('')
+  const [active,setActive] = useState(null)
+  const [now,tick] = useState(Date.now)
+  const [name,rename] = useState('Final reveal')
+  const [next,cooldown] = useState(0)
+  const [choice,choose] = useState('Bigger')
+  const [showSuggestion,compare] = useState(false)
+  const running = useRef(null)
+  const stage = engine.getState()
+  const best = suggestion(prefs.scores)
+
+  function end() {
+    const cue = running.current
+    if (!cue) return
+    running.current = null
+    const current = engine.getState()
+    if (cue.hold && current.hold) engine.setHold(false)
+    if (!cue.hold && current.performance === cue.applied) engine.setPerformance({trims:cue.before.trims,energy:cue.before.energy})
+    setActive(null)
+  }
+  useEffect(() => {
+    if (!active && next <= now) return
+    const id = setInterval(() => tick(Date.now()),250)
+    return () => clearInterval(id)
+  },[active,next,next > now])
+  useEffect(() => {
+    if (active && (now >= active.until || stage.blackout || mode !== active.mode ||
+        active.applied !== stage.performance || (active.hold && !stage.hold))) end()
+  },[now,active,stage.blackout,mode,stage.performance,stage.hold])
+
+  function start(label,signature=false) {
+    const t = Date.now()
+    const current = engine.getState()
+    if (!enabled || current.blackout || current.frozen || running.current ||
+        (signature && !signatureEligible(current,t,next))) return
+    const hold = label === 'Hold this feeling'
+    if (current.hold) return
+    if (hold) engine.setHold(true)
+    const applied = hold ? current.performance : engine.setPerformance({trims:cues[label], ...('energy' in cues[label] ? {energy:'balanced'} : {})})
+    running.current = {label:signature ? name : label, before:current.performance, applied, hold, until:t+16000, mode}
+    if (signature) cooldown(t+120000)
+    tick(t)
+    setActive(running.current)
+    recordEvent({type:'decision',reason:running.current.label+' · 16 seconds'})
+  }
+  function save(enabled,scores) {
+    setPrefs({enabled,scores})
+    try {
+      if (enabled) localStorage.setItem(key,JSON.stringify({enabled,scores}))
+      else localStorage.removeItem(key)
+      report('')
+    } catch { report('Local preference storage unavailable') }
+  }
+  function rate(delta) {
+    recordEvent({type:'feedback',reason:(delta > 0 ? 'Liked ' : 'Disliked ')+choice})
+    if (prefs.enabled) save(true,{...prefs.scores,[choice]:prefs.scores[choice]+delta})
+  }
+  return <>
+    {active && <button className={styles.btnSmall} onClick={end}>Undo {active.label} · {Math.ceil((active.until-now)/1000)}s</button>}
+    <details>
+      <summary>Director cues</summary>
+      <select aria-label="Director cue" value={choice} onChange={e => choose(e.target.value)}>
+        {Object.keys(cues).map(c => <option key={c}>{c}</option>)}
+      </select>
+      <button className={styles.btnSmall} disabled={!enabled || !!active || stage.hold || stage.blackout || stage.frozen} onClick={() => start(choice)}>Run 16s</button>
+      <p>Layered trims respect locks. Structural changes wait for a boundary.</p>
+      <label>Signature <input maxLength={36} value={name} onChange={e => rename(e.target.value)}/></label>
+      <button className={styles.btnSmall} disabled={!enabled || !!active || !name.trim() || !signatureEligible(stage,now,next)}
+        onClick={() => start(choice,true)}>Run selected cue at Peak</button>
+      <p>{next > now ? Math.ceil((next-now)/1000)+'s until eligible' : 'Manual only · 2 min cooldown'}</p>
+      <label><input type="checkbox" checked={prefs.enabled} onChange={e => save(e.target.checked,prefs.scores)}/>Learn from ratings locally</label>
+      <button className={styles.btnSmall} onClick={() => rate(1)}>Like</button>
+      <button className={styles.btnSmall} onClick={() => rate(-1)}>Dislike</button>
+      {prefs.enabled && <>
+        <p>{choice} · score {prefs.scores[choice]}</p>
+        {best && <><button className={styles.btnSmall} onClick={() => compare(!showSuggestion)}>Review {best} · score {prefs.scores[best]}</button>
+          {showSuggestion && <div>
+            {best === 'Hold this feeling' ? 'Keep composition while clock advances' :
+              Object.entries(cues[best]).map(([k,v]) => k+' '+stage.performance.trims[k]+' → '+v).join(' · ')}
+            <button className={styles.btnSmall} onClick={() => {choose(best);compare(false)}}>Select</button>
+            <button className={styles.btnSmall} onClick={() => compare(false)}>Dismiss</button>
+          </div>}</>}
+        <button className={styles.btnSmall} onClick={() => window.electronAPI?.fileSave({defaultName:'director.json',content:JSON.stringify(prefs),fileType:'json'})}>Export ratings</button>
+        <button className={styles.btnSmall} onClick={() => save(false,ratings())}>Reset ratings</button>
+      </>}
+      {message}
+    </details>
+  </>
+}

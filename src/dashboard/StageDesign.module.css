@@ -1,0 +1,50 @@
+.panel {
+  display: grid;
+  min-width: 0;
+  gap: .75rem;
+  padding: .8rem;
+  margin-block: .6rem;
+  color: var(--label, #f3f5fa);
+  background: #10131d;
+  border: 1px solid #ffffff20;
+  border-radius: 12px;
+  font-size: .85rem;
+  overflow-wrap: anywhere;
+}
+.panel > * { min-width: 0; }
+.panel p { margin: 0; line-height: 1.5; color: #b6bfd1; }
+.panel :focus-visible { outline: 2px solid #7ebdff; outline-offset: 2px; }
+.panel :is(button, select, input[type=number]) {
+  font: inherit;
+  color: inherit;
+  background: #222738;
+  border: 1px solid #ffffff28;
+  border-radius: 6px;
+  padding: .35rem;
+  max-width: 100%;
+  min-height: 32px;
+}
+.panel :is(label,summary,button) { cursor: pointer; }
+.panel input { accent-color: #7be6bb; }
+.row { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem .8rem; }
+.row label { min-width: 0; max-width: 100%; }
+.row label:has(:checked), .panel strong { color: #7be6bb; }
+.map {
+  padding: 18px;
+  position: relative;
+  height: 190px;
+  border: 1px solid #374158;
+  border-radius: 8px;
+  background: repeating-linear-gradient(90deg, transparent 0 calc(10% - 1px), #ffffff12 calc(10% - 1px) 10%),
+    repeating-linear-gradient(0deg, transparent 0 calc(20% - 1px), #ffffff12 calc(20% - 1px) 20%), #090c14;
+}
+.field { position: relative; height: 100%; touch-action: none; cursor: crosshair; }
+.map .pin { position: absolute; transform: translate(-50%, -50%); border-radius: 50%; min-width: 32px; font-size: .75rem; }
+.map .pin[aria-pressed=true] { color: #10131d; background: #7be6bb; z-index: 1; }
+.list { display: grid; max-height: 16rem; overflow: auto; margin-top: .6rem; }
+.list > div { display: grid; grid-template-columns: 2fr 2fr 1fr 2fr; gap: .6rem; padding: .45rem; border-top: 1px solid #ffffff18; }
+.swatch { display: inline-block; margin-right: .4rem; width: .95em; height: .95em; border-radius: 50%; }
+.panel details[open] > summary { margin-bottom: .65rem; }
+.panel details > .row { margin-bottom: .65rem; }
+.scene { display: block; width: 100%; max-height: 18rem; background: linear-gradient(#06080d, #121929); border-radius: 8px; }
+.compare { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: .75rem; }

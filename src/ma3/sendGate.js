@@ -1,9 +1,8 @@
 /**
- * Dashboard send gate. The dashboard drives the app's sequences and speed
- * masters (Go/On/Off, tempo) only once this session has a passed console check
- * for exactly those numbers, or has read the console and found the app's own
- * labels there. "Send anyway" is the operator's way out when the reader fails:
- * off by default, kept in memory only (never saved), logged when used.
+ * Target-level decisions. The live output controller additionally requires
+ * explicit arming on the verified socket, setup and show, even for custom
+ * commands. Legacy shows without an inventory can request an in-memory
+ * exception after a valid ping and a completely unanswered reader request.
  */
 
 import { isOwnName } from './clobber.js'
@@ -25,11 +24,12 @@ export function planTargets(plan) {
 }
 
 /**
- * The console a record belongs to: address and port. Not the connection: the
- * app reconnects by itself mid-show, and that must not shut the gate.
+ * A saved inventory belongs to one OSC destination. The live output controller
+ * additionally binds each verification to the current connection and show.
  */
 export function consoleKey(status = {}) {
-  return `${status.host}:${status.port}`
+  const prefix = String(status.prefix ?? '').trim().replace(/^\/+|\/+$/g, '')
+  return `${status.host}:${status.port}${prefix ? '/' + prefix : ''}`
 }
 
 /** Numbers only: a check counts for exactly these sequences and speed masters. */
@@ -59,6 +59,7 @@ export function touchesTargets(command, targets) {
 export function ownProblems(dump, targets) {
   if (!dump) return ['The console has not been read.']
   const problems = []
+  if (dump.preview) problems.push('Leave Preview before arming output.')
   const names = new Map((dump.seq || []).map((s) => [s.no, s.name]))
   for (const { no, label } of targets.sequences) {
     if (!isOwnName(names.get(no), label)) problems.push(`Sequence ${no} is not ${label}.`)
@@ -89,16 +90,15 @@ export function gateStatus({ targets, host, passed = null, verified = null, over
     ok: false,
     via: null,
     reason: `Not sending to ${what}: not checked on this console yet. `
-      + 'Press Check Console in Setup → Build, or Verify Console here if Build already ran. '
-      + 'If the console gives no answer, tick Send anyway.',
+      + 'Verify Console before arming. Send anyway is only available after a failed read on an identified legacy show.',
   }
 }
 
 /**
  * The dashboard header's console line, one source for its dot and words: "Sending to" with a green dot
- * only when the link is up, the console answers and the send gate is open. A shut gate holds back the
- * show's commands only (status lines, reads and the operator's own commands still go), so it never says
- * nothing is sent; the count is every command that really left.
+ * only when the link is up, the console answers and the send gate is open.
+ * Diagnostic reads are still possible while disarmed. The count includes
+ * every locally accepted command and cannot establish receipt.
  */
 export function consoleHeader({ ready, reachable, lastError, gateOk, host, port, sentCount = 0 }) {
   if (!ready) return { dot: 'error', text: 'Console not connected' }

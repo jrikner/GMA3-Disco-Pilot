@@ -1,6 +1,6 @@
 .dashboard {
   display: grid;
-  grid-template-rows: 44px minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-rows: 44px auto minmax(0, 1fr) minmax(0, 1fr);
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 10px;
   height: 100vh;
@@ -98,12 +98,12 @@
 .footnote { font-size: 11px; line-height: 1.45; color: var(--label-2); }
 .num { font-variant-numeric: tabular-nums; color: var(--label-2); font-size: 11px; }
 
-.genrePanel { grid-column: 1; grid-row: 2; }
-.audioPanel { grid-column: 2; grid-row: 2; }
-.profilePanel { grid-column: 3; grid-row: 2; }
-.controlsPanel { grid-column: 1; grid-row: 3; overflow-y: auto; }
-.genreSelectorPanel { grid-column: 2; grid-row: 3; overflow-y: auto; }
-.phasersPanel { grid-column: 3; grid-row: 3; }
+.genrePanel { grid-column: 1; grid-row: 3; }
+.audioPanel { grid-column: 2; grid-row: 3; }
+.profilePanel { grid-column: 3; grid-row: 3; }
+.controlsPanel { grid-column: 1; grid-row: 4; overflow-y: auto; }
+.genreSelectorPanel { grid-column: 2; grid-row: 4; overflow-y: auto; }
+.phasersPanel { grid-column: 3; grid-row: 4; }
 
 /* Genre */
 .genreName {
@@ -393,3 +393,45 @@
 }
 
 .segmented button.on { background: rgba(255, 255, 255, 0.18); }
+
+.dashboard .panel { overflow-y:auto }
+.dashboard .panel > * { flex-shrink:0 }
+.dashboard .appTitle { max-width:18vw; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex-shrink:1 }
+.dashboard .topBarRight { flex-shrink:0; white-space:nowrap }
+.dashboard .panicRow { position:sticky; bottom:0; background:var(--surface); padding:4px 0 }
+.dashboard[data-compact=true] { gap:5px; grid-template-columns: minmax(0,1fr) minmax(0,1.25fr) minmax(0,.9fr) }
+.dashboard[data-compact=true] .panel { padding:10px }
+.dashboard[data-compact=true] .panelTitle { margin-bottom:5px }
+.dashboard[data-compact=true] .genreCandidateRow { display:none }
+.overrideBtn[aria-pressed=true] { background:#275678; color:white }
+@media (prefers-reduced-motion: reduce) {
+  .dashboard *, .dashboard *::before, .dashboard *::after { animation:none !important; transition:none !important }
+}
+
+.performanceBar {
+  grid-column:1 / -1; grid-row:2; display:flex; align-items:center;
+  gap:18px; padding:9px 14px; background:#182331; border-radius:12px;
+  border:1px solid #33475b;
+}
+.profileSwitch { display:inline-flex; gap:4px; background:#090e17; padding:4px; border-radius:10px }
+.profileSwitch button, .handover {
+  min-height:34px; padding:4px 16px; border:none; border-radius:7px;
+  font-size:14px; font-weight:600; color:#b8c5d4; background:transparent
+}
+.profileSwitch button[aria-pressed=true] { color:#e4f6ff; background:#265478 }
+.performanceNote { flex:1; font-size:13px; overflow-wrap:anywhere; color:#c6d6e7 }
+.performanceNote strong { color:white }
+.performanceNote small { display:block; font-size:12px; color:#adbbca; margin-top:3px }
+.performanceBar[data-manual=true] { background:#312719; border-color:#79542b }
+.performanceBar[data-manual=true] strong { color:#ffcb79 }
+.handover { background:#ffd290; color:#261703; min-height:40px }
+.performanceBar[data-manual=true] .handover { background:#b4e5ff; color:#162c3a }
+.profileSwitch button:hover,.handover:hover { filter:brightness(1.15) }
+@media (max-width:1100px) {
+  .performanceBar { gap:10px; padding:6px 10px }
+  .profileSwitch button { padding:3px 11px }
+  .performanceNote { font-size:12px }
+  .performanceNote small { font-size:11px }
+  .topBar { gap:6px }
+  .topBarRight { gap:4px }
+}

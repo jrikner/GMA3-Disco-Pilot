@@ -17,6 +17,11 @@ export function createAssembler(token) {
     add([gotToken, index, count, payload] = []) {
       if (gotToken !== token) return { done: false }
       if (index === 0) return { done: false, error: String(payload || 'The console could not read the show.') }
+      if (!Number.isInteger(count) || count < 1 || count > 32768 || !Number.isInteger(index)
+        || index < 1 || index > count || (total !== null && total !== count)
+        || typeof payload !== 'string' || payload.length > 4096 || (pieces.has(index) && pieces.get(index) !== payload)) {
+        return { done: false, error: 'Inconsistent console reply. Read again.' }
+      }
       total = count
       pieces.set(index, String(payload ?? ''))
       if (pieces.size < total) return { done: false }
@@ -67,22 +72,33 @@ async function ask({ address, timeoutMs, replyHost, send, onMessage, onTimeout }
   const listening = await api.oscStartReceive({ port: IMPORT_PORT })
   if (!listening?.success) return { success: false, error: listening?.error || `Could not listen on port ${IMPORT_PORT}.` }
 
-  const token = `t${Date.now().toString(36)}`
-  let settle
+  const token = 't' + crypto.randomUUID().replaceAll('-', '')
+  let settle, timer, received = false
   const answer = new Promise((resolve) => { settle = resolve })
   const stopListening = api.onOscReceived((message) => {
+    if (oscClient.getStatus().connectionId !== status.connectionId) return
+    const sender = message.from?.replace(/^::ffff:/, '')
+    if (sender && /^\d+\.\d+\.\d+\.\d+$/.test(status.host) && sender !== status.host) return
     if (message.address !== address || message.args?.[0] !== token) return
+    received = true
     const result = onMessage(message.args)
     if (result) settle(result)
   })
-  const timer = setTimeout(() => settle({ success: false, error: onTimeout(host) }), timeoutMs)
 
-  const sent = await send(host, token)
-  if (!sent.success) settle({ success: false, error: sent.error || 'Could not send to the console.' })
-  const result = await answer
-  clearTimeout(timer)
-  stopListening?.()
-  return { ...result, replyHost: host }
+  try {
+    if (oscClient.getStatus().connectionId !== status.connectionId) return { success: false, error: 'Connection changed.' }
+    const sent = await send(host, token)
+    if (!sent.success) return { success: false, error: sent.error || 'Could not send to the console.' }
+    timer = setTimeout(() => settle({ success: false, timedOut: !received, error: onTimeout(host) }), timeoutMs)
+    const result = await answer
+    if (oscClient.getStatus().connectionId !== status.connectionId) return { success: false, error: 'Connection changed.' }
+    return { ...result, replyHost: host }
+  } catch (error) {
+    return { success: false, error: error.message }
+  } finally {
+    clearTimeout(timer)
+    stopListening?.()
+  }
 }
 
 /** A console that says nothing may be listening on another prefix: name the address in use. */
@@ -91,15 +107,21 @@ function noAnswer() {
 }
 
 /** Does grandMA3 itself answer? Resolves `{ success, version, preview }` within `timeoutMs`. */
-export function pingConsole({ timeoutMs = 2000, replyHost, action = 'test' } = {}) {
-  return ask({
+export async function pingConsole({ timeoutMs = 2000, replyHost, action = 'test' } = {}) {
+  const start = Date.now()
+  const id = oscClient.getStatus().connectionId
+  const result = await ask({
     address: PING_ADDRESS,
     timeoutMs,
     replyHost,
     send: (host, token) => oscClient.sendCmd(buildPingCommand({ host, token }), { action }),
-    onMessage: (args) => ({ success: true, version: String(args[1] ?? ''), preview: args[2] === 'true' }),
+    onMessage: (args) => ['true', 'false'].includes(args[2]) && typeof args[1] === 'string' && args[1].trim() && (args[3] == null || typeof args[3] === 'string')
+      ? { success: true, version: args[1], preview: args[2] === 'true', show: args[3]?.trim() || null }
+      : { success: false, error: 'The console did not confirm its Preview state.' },
     onTimeout: () => noAnswer(),
   })
+  if (result.success) oscClient.recordReply(id, result.version, Date.now() - start)
+  return result
 }
 
 /** Read the show. `seqFrom`–`seqTo`: a block to check besides 901–1200 (the one Build will write). */

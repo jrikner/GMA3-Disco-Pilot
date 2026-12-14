@@ -4,7 +4,7 @@ An Electron app that listens to the room, follows the tempo and genre of the mus
 
 ## How it works
 
-- Everything is sent to the console as **command-line text** on one OSC address (`/gma3/cmd`), e.g. `Goto Sequence 901 Cue 22 Fade 1`, `Master 3.1 At BPM 125`.
+- Everything is sent to the console as **command-line text** on one OSC address (`/cmd`), e.g. `Goto Sequence 901 Cue 22 Fade 1`, `Master 3.1 At BPM 125`.
 - The app owns a block of **7 sequences** (default 901–907). It never touches your executors, pages or other sequences.
 - The setup builds those sequences for you by sending a build script over OSC (you can read and edit every line first, or export it as a Lua plugin).
 - Every action is **remappable**: in the dashboard, *Console → Commands* lets you replace any command with your own (for example `Go+ Sequence 12`) or silence it with `-`. If you already have a programmed show, point the app at it instead of building anything.
@@ -21,7 +21,7 @@ Speed master 1 follows the beat; speed master 2 runs at a quarter of it for move
 
 ## Gig-day quick start
 
-1. **Console** — *Menu → In & Out → OSC*: add a line with *Receive* and *Receive Command* = Yes, port `8000`, prefix `gma3`, and enable *Enable Input*. Set *Send* = No on that line if its destination is this same machine (otherwise the console echoes its own playback messages back in). If the line has no prefix, clear the prefix in the app too. Make sure the laptop and console are on the same network.
+1. **Console** — *Menu → In & Out → OSC*: add a line with *Receive* and *Receive Command* = Yes, port `8000`, empty prefix, and enable *Enable Input*. Set *Send* = No on that line if its destination is this same machine (otherwise the console echoes its own playback messages back in). If the console requires a prefix, enter it under Advanced in the app. Make sure the laptop and console are on the same network.
 2. `npm install`, then `npm run dev`.
 3. **Get Started** (or **New Setup**) → enter the console IP → **Test Connection** (a line appears in the console's Command Line History / System Monitor).
 4. Enter your fixture groups (group number or name, and whether they are movers / colour / dimmer-only), colour preferences and tonight's genres.
@@ -382,7 +382,7 @@ src/ma3/commands.js            MA3 command-line strings
 src/ma3/showPlan.js            sequence layout + build script
 src/ma3/luaExport.js           build script as a Lua plugin
 src/engine/lightingEngine.js   what to send and when (pure, tested)
-src/osc/client.js              /gma3/cmd sender, script runner, log
+src/osc/client.js              /cmd sender, script runner, log
 src/audio/                     capture, tempo, drop and genre detection
 src/dashboard/                 live view, console panel, audio pipeline
 src/wizard/                    setup steps

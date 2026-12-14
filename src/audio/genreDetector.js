@@ -52,6 +52,7 @@ let audioRingCapacity = 0
 let audioRingWriteIndex = 0
 let audioRingLength = 0
 let analysisInterval = null
+let streamGeneration = 0
 let isAnalysisRunning = false
 let currentGenre = 'unknown'
 let candidateGenre = null
@@ -67,24 +68,18 @@ let failureCount = 0
 let windowsToSkip = 0
 const loadedWorkletContexts = new WeakSet()
 
+// CPU inference on the renderer can stall controls and effect timers for
+// tens of seconds. Re-enable it only behind a separate inference worker.
 async function ensureTfBackend() {
-  const preferredBackends = ['webgl', 'cpu']
-
-  for (const backend of preferredBackends) {
-    try {
-      await tf.setBackend(backend)
-      await tf.ready()
-      modelBackend = tf.getBackend() || backend
-      return modelBackend
-    } catch {
-      // Try the next backend.
-    }
+  try {
+    if (!await tf.setBackend('webgl')) return false
+    await tf.ready()
+    modelBackend = tf.getBackend()
+    return modelBackend === 'webgl'
+  } catch {
+    return false
   }
-
-  modelBackend = tf.getBackend() || 'cpu'
-  return modelBackend
 }
-
 
 function normalizeTensorName(name) {
   const value = String(name || '').trim()
@@ -280,6 +275,7 @@ function selectGenre(scoreMap) {
 }
 
 function resetStreamingState() {
+  streamGeneration++
   const minimumCapacity = Math.ceil(currentSampleRate * MODEL_WINDOW_SECONDS)
   if (!audioRingBuffer || audioRingCapacity !== minimumCapacity) {
     audioRingBuffer = new Float32Array(minimumCapacity)
@@ -485,7 +481,13 @@ async function loadDetector() {
         return
       }
 
-      await ensureTfBackend()
+      if (!await ensureTfBackend()) {
+        detectorStatus = {
+          mode: 'unavailable', reason: 'no_webgl',
+          detail: 'WebGL unavailable. Using tempo to keep the controls responsive.',
+        }
+        return
+      }
       runtime = await resolveRuntime()
       const assets = await loadModelAssets()
       graphModel = assets.model
@@ -729,6 +731,7 @@ async function runAnalysis() {
     return
   }
 
+  const generation = streamGeneration
   isAnalysisRunning = true
 
   try {
@@ -736,6 +739,7 @@ async function runAnalysis() {
       ? loopToLength(getRecentAudioSamples(audioRingLength), audioRingCapacity)
       : getRecentAudioSamples(audioRingCapacity)
     const logits = await predictWindow(windowSamples)
+    if (generation !== streamGeneration) return
     logitsTap?.(logits)
     const aggregatedScores = aggregateDiscogsScores(logits)
     const selection = selectGenre(aggregatedScores)
@@ -758,6 +762,7 @@ async function runAnalysis() {
     // Every window, not only on change, so the scores on screen stay current.
     if (currentGenre !== 'unknown') report(currentGenre, selection, false)
   } catch (error) {
+    if (generation !== streamGeneration) return
     // Retry with backoff: next window, then skip 1, 3, 7… windows, at most a minute apart.
     failureCount += 1
     windowsToSkip = Math.min(2 ** (failureCount - 1) - 1, MAX_RETRY_SKIP_WINDOWS)
@@ -768,7 +773,7 @@ async function runAnalysis() {
     }
     console.warn('[GenreDetector] MAEST inference failed, will retry:', error)
   } finally {
-    isAnalysisRunning = false
+    if (generation === streamGeneration) isAnalysisRunning = false
   }
 }
 

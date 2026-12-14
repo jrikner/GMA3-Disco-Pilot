@@ -21,7 +21,7 @@ const shown = JSON.parse(fs.readFileSync(new URL('./fixtures/show-dump.json', im
 // The fixture predates the MAtricks and speed master level reads: this show has no MAtricks in the
 // block, in a pool of 1000 (onPC 2.5.1.1), and its default masters sit at the default level.
 // The reader now also lists the presets in the block (none here) and the groups; the test rigs' groups are added.
-const dump = { ...shown, mat: [], matSize: 1000, speed: shown.speed.map((m) => ({ ...m, fader: 50 })), presets: [], presetPools: [1, 2, 4, 21], groups: [...shown.groups, ...['Movers', 'Pars', 'Wash', 'Spots'].map((name, i) => ({ no: 9001 + i, name }))] }
+const dump = { ...shown, preview: false, seqRange: [901, 1200], seq: shown.seqUsed.map((no) => ({ no, name: String(no) })), mat: [], matSize: 1000, speed: shown.speed.map((m) => ({ ...m, fader: 50 })), presets: [], presetPools: [1, 2, 4, 21], groups: [...shown.groups, ...['Movers', 'Pars', 'Wash', 'Spots'].map((name, i) => ({ no: 9001 + i, name }))] }
 const movers = { maGroupName: 'Movers', attributes: { pt: true, rgb: true } }
 const pars = { maGroupName: 'Pars', attributes: { rgb: true } }
 const commandsOf = (session) => parseScriptText(scriptToText(buildShowPlan(session).script))
@@ -111,7 +111,7 @@ test('clobber check against a real show dump', () => {
   const built = {
     ...dump,
     seqUsed: [...dump.seqUsed, 903, 904, 905, 906, 907, 908, 909, 910],
-    seq: SEQUENCE_SLOTS.map((s) => ({ no: 903 + s.offset, name: s.label })),
+    seq: [...dump.seq, ...SEQUENCE_SLOTS.map((s) => ({ no: 903 + s.offset, name: s.label }))],
     mat: [{ no: 903, name: 'DP MAtricks Phase spread' }, { no: 904, name: 'DP MAtricks Unison#2' }],
     speed: dump.speed.map((m) => (m.no === 4 ? { ...m, name: 'DP Beat', refs: 3 } : m.no === 5 ? { ...m, name: 'DP Move', refs: 6 } : m)),
   }
@@ -122,7 +122,7 @@ test('clobber check against a real show dump', () => {
   assert.ok(isOwnName('DP Hit#12', 'DP Hit'))
   for (const name of ['DP Hit #2', 'DP Hit#', 'DP Hit#2x', 'DP Hitter', 'X DP Hit', undefined]) assert.ok(!isOwnName(name, 'DP Hit'), name)
   // An edited script that labels a number with the operator's own name does not make it the app's.
-  const named = { ...dump, seq: [{ no: 901, name: 'Operator Looks' }] }
+  const named = { ...dump, seq: dump.seq.map((s) => s.no === 901 ? { ...s, name: 'Operator Looks' } : s) }
   const edited = [...commandsOf(free).slice(0, -1), 'Label Sequence 901 "Operator Looks"', 'Preview Off']
   assert.equal(isOwnName('Operator Looks', 'Operator Looks'), false)
   assert.equal(checkTargets(named, scriptTargets(edited)).status, 'failed')
@@ -242,7 +242,7 @@ test('a build or a removal reads the console again just before sending', async (
   assert.equal(io.sent.length, commands.length)
   // Removal: built, checked, then the operator stored their own 903. The removal list from the
   // old read is refused, and the read the list came from is the one asked for.
-  const built = { ...dump, seqUsed: [...dump.seqUsed, 903, 904, 905, 906, 907, 908, 909], seq: SEQUENCE_SLOTS.map((s) => ({ no: 903 + s.offset, name: s.label })) }
+  const built = { ...dump, seqUsed: [...dump.seqUsed, 903, 904, 905, 906, 907, 908, 909, 910], seq: [...dump.seq, ...SEQUENCE_SLOTS.map((s) => ({ no: 903 + s.offset, name: s.label }))] }
   const removal = removalCommands(plan, built)
   assert.ok(removal.includes('Delete Sequence 903 /NoConfirmation'))
   const theirs = { ...built, seq: built.seq.map((s) => (s.no === 903 ? { ...s, name: 'Song B' } : s)) }
@@ -274,7 +274,7 @@ test('layered: the fresh read refuses a MAtricks that appeared, and a removal wh
   // Removal of a built layered show: all Offs, then the sequence deletes, MAtricks last.
   const seq = SEQUENCE_SLOTS.map((s) => ({ no: 903 + s.offset, name: s.label }))
   const mat = MATRICKS_POOL.map((v, i) => ({ no: 903 + i, name: `DP MAtricks ${v.label}` }))
-  const built = { ...dump, seqUsed: [...dump.seqUsed, ...seq.map((s) => s.no)], seq, mat }
+  const built = { ...dump, seqUsed: [...dump.seqUsed, ...seq.map((s) => s.no)], seq: [...dump.seq, ...seq], mat }
   const removal = removalCommands(plan, built)
   const kinds = removal.map((c) => c.split(' ').slice(0, 2).join(' '))
   assert.deepEqual([...new Set(kinds)], ['Off Sequence', 'Delete Sequence', 'Delete MAtricks'])
@@ -475,6 +475,7 @@ test('the Lua plugin runs the same check and refuses on a clash', { skip: !hasLu
       function Cmd(c)
         sent = sent + 1
         if c == 'Preview On' and ${previewWorks} then env = 'Preview' elseif c == 'Preview Off' then env = 'Normal' end
+        return 'OK'
       end
       function Printf(s) print(s) end
       local main = dofile('${path.join(dir, 'plugin.lua')}')
@@ -544,7 +545,7 @@ test('readRange covers the stored presets of a no-phaser build above the default
 
 test('a preset past the reader\'s 400-preset walk is not called missing, and a cut walk frees no slot', () => {
   const pos = Array.from({ length: 400 }, (_, i) => ({ no: i + 1, name: `P${i + 1}` }))
-  const dump = { seqRange: [901, 1200], seqUsed: [], seq: [], pos, posCut: true, color: [], presets: [{ pool: 2, no: 950, name: 'Mine' }], presetPools: [2] }
+  const dump = { preview: false, seqRange: [901, 1200], seqUsed: [], seq: [], pos, posCut: true, color: [], presets: [{ pool: 2, no: 950, name: 'Mine' }], presetPools: [2] }
   const ref = checkTargets(dump, { sequences: [], speedMasters: [], presetRefs: ['2.450'] })
   assert.equal(ref.status, 'not-checked')
   assert.match(ref.problems[0], /Could not read preset 2\.450: the console has more presets/)

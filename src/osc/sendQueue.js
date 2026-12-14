@@ -1,8 +1,8 @@
 /**
- * One paced queue for every live command (engine, live layout, test presses), so
+ * One paced queue for every live command (engine, live layout, rehearsals), so
  * features firing on the same beat cannot burst the console's command line.
  * A newer command for the same thing (a sequence's state, its level, a speed
- * master) replaces an older queued one: a Goto/On/Off in its place, a level at the end. The hit never waits.
+ * master) replaces an older queued one: a Goto/On/Off in its place, a level at the end. Hit changes and the strobe release never wait.
  * Build and show import pace themselves (client.runScript) and do not use this.
  */
 
@@ -10,7 +10,7 @@
 // the console's command line falls behind.
 export const LIVE_MAX_PER_SECOND = 20
 
-const URGENT = new Set(['on:hit', 'off:hit'])
+const URGENT = new Set(['on:hit', 'off:hit', 'off:strobe'])
 // A movement restart is temp 0, Goto, Off, temp level: its temp 0 and its Off must not replace, or be
 // replaced by, the Goto and the level around them.
 // ponytail: two restarts queued within one drain can still put the newer Goto ahead of the older restart's rest.
@@ -41,8 +41,12 @@ export function createSendQueue({
   let queue = []
   let lastAt = -Infinity
   let waiting = false
+  const dispatchTimes = []
 
-  const out = (command, action) => { lastAt = now(); send(command, action) }
+  const out = (command, action, shutdown) => { lastAt = now()
+    dispatchTimes.push(lastAt)
+    if (dispatchTimes.length > 512) dispatchTimes.shift()
+    send(command, action, shutdown) }
   const schedule = () => {
     if (waiting || !queue.length) return
     waiting = true
@@ -55,11 +59,11 @@ export function createSendQueue({
     // A hit may have gone out since this was scheduled: keep the gap after it.
     if (now() < lastAt + gap) { schedule(); return }
     const next = queue.shift()
-    if (next) out(next.command, next.action)
+    if (next) out(next.command, next.action, next.shutdown)
     schedule()
   }
 
-  return (command, action) => {
+  function enqueue(command, action, shutdown = false) {
     const key = KEEP.has(action) ? null : supersedeKey(command)
     // An Off drops a queued master or temp raise of its sequence: raising either after the Off would start
     // the sequence again. A queued level 0 stays. The restart Off (KEEP) is followed by its own raise.
@@ -71,9 +75,22 @@ export function createSendQueue({
     // A Goto/On/Off takes the place of the one it replaces; a level goes last. So a layer's Goto stays
     // ahead of its master raise (raising a master first would start the sequence at cue 1).
     const at = key?.startsWith('seq:') && !URGENT.has(action) ? queue.findIndex((q) => q.key === key) : -1
-    if (at >= 0) { queue[at] = { command, action, key }; queue = queue.filter((q, i) => i === at || q.key !== key); return }
+    if (at >= 0) { queue[at] = { command, action, key, shutdown, queuedAt: now() }; queue = queue.filter((q, i) => i === at || q.key !== key); return }
     if (key) queue = queue.filter((q) => q.key !== key)
-    if (URGENT.has(action)) out(command, action)
-    else { queue.push({ command, action, key }); schedule() }
+    if (URGENT.has(action)) out(command, action, shutdown)
+    else { queue.push({ command, action, key, shutdown, queuedAt: now() }); schedule() }
   }
+  // An old drain callback may still run. It sees only the new queue.
+  enqueue.clear = () => {
+    const dropped = queue
+    queue = []
+    return dropped
+  }
+  enqueue.depth = () => queue.length
+  enqueue.metrics = () => {
+    const t = now()
+    return { depth:queue.length, oldestMs:queue.reduce((age,q) => Math.max(age,t-q.queuedAt),0),
+      perSecond:dispatchTimes.filter(at => t >= at && t-at < 1000).length }
+  }
+  return enqueue
 }

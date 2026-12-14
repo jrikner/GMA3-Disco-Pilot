@@ -1,0 +1,32 @@
+.panel { font-variant-numeric: tabular-nums; container-type: inline-size }
+.panel p { font-size: 13px; margin: 6px 0 10px; line-height: 1.4 }
+.panel .work p { margin-bottom: 0 }
+.panel p:last-child { margin-bottom: 0 }
+.heading, .panel header, .transport, .footer { display: flex; align-items: center; gap: 6px; justify-content: space-between }
+.heading strong { font-size: 18px; overflow-wrap: anywhere }
+.heading span, .footer span { color: #8edbc3; font-size: 13px; flex-shrink: 0 }
+.steps, .pair, .work, .buttons { display: grid; gap: 8px; grid-template-columns: repeat(2, minmax(0,1fr)) }
+.steps { grid-template-columns: repeat(3,minmax(0,1fr)); margin-bottom: 12px }
+.steps button { padding: 9px 13px; text-align: left; margin: 0; line-height: 1.6; color: #c0c6d0 }
+.steps strong { color: #fff; font-size: 14px }
+.steps button[aria-pressed=true] { box-shadow: inset 0 0 0 1px #77c1f3 }
+.steps span { display:block; font-size: 12px }
+.work { grid-template-columns: minmax(0,1fr) 260px; gap: 20px; align-items: start }
+.panel header { margin-bottom: 6px; font-size: 13px }
+.panel header span { color: #b4bdce; font-size: 12px }
+.panel header span strong { color: #9edaff; font-size: 14px }
+.pair svg { display: block }
+.transport { flex-wrap: wrap }
+.transport input[type=range] { width: auto; min-width: 70px; flex: 1; accent-color: #9edaff }
+.adjust { display: grid; gap: 12px }
+.buttons button, .transport select, .transport button { margin: 0 }
+.footer { flex-wrap: wrap; border-top: 1px solid #ffffff20; padding-top: 12px; margin-top: 14px }
+.footer span { flex: 1; text-align: right }
+.footer .save { background: #306991; font-weight: 600 }
+.footer .save:enabled:hover { background: #407fae }
+@container (max-width: 670px) {
+  .work { grid-template-columns: 1fr; gap: 4px }
+  .heading { flex-wrap: wrap }
+  .steps button { padding: 6px }
+  .footer span { flex-basis: 100%; text-align: left }
+}

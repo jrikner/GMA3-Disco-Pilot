@@ -7,7 +7,7 @@
  */
 
 import { create } from 'zustand'
-import { persist } from 'zustand/middleware'
+import { persist, createJSONStorage } from 'zustand/middleware'
 import { DEFAULT_SHOW_CONFIG } from '../ma3/showPlan.js'
 import { DEFAULT_OSC_PREFIX } from '../osc/client.js'
 
@@ -23,8 +23,31 @@ export const DEFAULT_SESSION = {
   builtLibrary: null,     // the library size it was built with ('full' | 'compact')
 }
 
-const useStore = create(persist((set) => ({
+// Compare the durable references before JSON serialization. Meter updates are transient.
+export function setupStorage(storage) {
+  let previous
+  return {
+    ...storage,
+    seed(state) { previous = state },
+    setItem(key, value) {
+      const state = value.state
+      if (previous && state.session === previous.session && state.audioDeviceId === previous.audioDeviceId
+          && state.inputGain === previous.inputGain && state.autoInputGain === previous.autoInputGain
+          && ['host', 'port', 'prefix'].every(k => state.osc[k] === previous.osc[k])) return
+      const result = storage.setItem(key, value)
+      previous = state
+      return result
+    },
+    removeItem(key) { previous = undefined; return storage.removeItem(key) },
+  }
+}
+
+const local = createJSONStorage(() => window.localStorage)
+const storage = local && setupStorage(local)
+const useStore = create(persist((set, get) => ({
   // ── Navigation ──────────────────────────────────────────────────────────────
+  djAddress: '',
+  setDjAddress: djAddress => set({ djAddress }),
   screen: 'home',  // 'home' | 'wizard' | 'dashboard'
   wizardStep: 0,
   setScreen: (screen) => set({ screen }),
@@ -42,7 +65,13 @@ const useStore = create(persist((set) => ({
     else delete actions[id]
     return { session: { ...s.session, actions } }
   }),
-  resetSession: () => set({ session: { ...DEFAULT_SESSION, show: { ...DEFAULT_SHOW_CONFIG } }, wizardStep: 0 }),
+  resetSession: () => get().replaceSession({}),
+  replaceSession: (session) => set({
+    session: { ...DEFAULT_SESSION, ...session, show: { ...DEFAULT_SHOW_CONFIG, ...session.show } },
+    wizardStep: 0, history: [], djAddress: "",
+    overrides: { lockedGenre: null, disabledPhasers: {}, manualBpm: null, blackout: false, holdFreeze: false },
+    live: { ...useStore.getInitialState().live },
+  }),
 
   // ── Console link ────────────────────────────────────────────────────────────
   osc: {
@@ -105,7 +134,9 @@ const useStore = create(persist((set) => ({
   clearHistory: () => set({ history: [] }),
 }), {
   name: 'disco-pilot',
-  version: 2,
+  storage,
+  onRehydrateStorage: () => state => storage?.seed(state),
+  version: 3,
   partialize: (s) => ({
     session: s.session,
     osc: { host: s.osc.host, port: s.osc.port, prefix: s.osc.prefix },
@@ -123,7 +154,13 @@ const useStore = create(persist((set) => ({
     },
     osc: { ...current.osc, ...(persisted?.osc || {}) },
   }),
-  migrate: (persisted) => persisted,
+  migrate: (persisted, version) => {
+    const osc = persisted?.osc
+    if (version < 3 && ['127.0.0.1', 'localhost'].includes(osc?.host) && osc.prefix === 'gma3') {
+      return { ...persisted, osc: { ...osc, prefix: '' } }
+    }
+    return persisted
+  },
 }))
 
 export default useStore
