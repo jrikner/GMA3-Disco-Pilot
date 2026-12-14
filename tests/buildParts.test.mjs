@@ -158,9 +158,11 @@ test('a console that stops answering stops the build with the part named, and Se
   assert.match(stopped.error, /^Part 1 of \d+ failed/)
   console_.state.alive = true
   const total = splitParts(commands).parts.length
-  const resumed = await sendInParts(commands, console_.io)
+  const resumed = await sendInParts(commands, { ...console_.io, resume: true })
   assert.equal(resumed.success, true, resumed.error)
   assert.equal(resumed.parts, total - 1)
+  // A Send that is not a resume rebuilds everything, whatever is already there.
+  assert.equal((await sendInParts(commands, console_.io)).parts, total)
 })
 
 test('a part whose read-back is incomplete stops the build', async () => {
@@ -170,4 +172,35 @@ test('a part whose read-back is incomplete stops the build', async () => {
   const result = await sendInParts(commandsOf(session), console_.io)
   assert.equal(result.success, false)
   assert.match(result.error, /Sequence 907 has \d+ of \d+ cues/)
+})
+
+test('a part cut short inside edit recipe mode leaves the mode before Preview Off, and says so', async () => {
+  const commands = commandsOf(session)
+  const console_ = fakeConsole()
+  const log = []
+  const run = console_.io.run
+  let cut = false
+  console_.io.run = async (list, offset) => {
+    log.push(...list)
+    // the first batch with a movement cue fails right after that store
+    const store = list.findIndex((c) => /^Store Sequence 906 /.test(c))
+    const at = store // inside the movement sequence's EditRecipe pair
+    if (!cut && at >= 0) {
+      cut = true
+      await run(list.slice(0, at + 1), offset)
+      return { success: false, sent: at + 1, error: 'stopped' }
+    }
+    return run(list, offset)
+  }
+  console_.io.sendOff = async () => { log.push('Preview Off (rescue)') }
+  const result = await sendInParts(commands, console_.io)
+  assert.equal(result.success, false)
+  assert.match(result.error, /edit recipe mode/)
+  const rescue = log.indexOf('Preview Off (rescue)')
+  assert.equal(log[rescue - 1], 'EditRecipe', 'the toggle goes out just before Preview Off')
+})
+
+test('a sequence bigger than the part limit is one part, and the plan warns', () => {
+  const big = splitParts(commandsOf(session), { max: 500 })
+  assert.ok(big.warnings.some((w) => /^Sequence \d+ alone is \d+ commands, more than the 500/.test(w)), big.warnings.join(' '))
 })

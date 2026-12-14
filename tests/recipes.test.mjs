@@ -142,3 +142,45 @@ test('library size: the engine picks only variants the show was built with', asy
   const allowed = COMPACT_MATRICKS.map((id) => plan.matricks[id] - plan.seqStart + 1)
   for (const v of cues) assert.ok(allowed.includes(v), `variant ${v}`)
 })
+
+test('every recipe sequence starts clean and every cue starts without MAtricks', () => {
+  const cmds = commandsOf(sessions[0])
+  cmds.forEach((c, i) => {
+    if (/^Store Sequence/.test(c)) {
+      const start = cmds.lastIndexOf('ClearSelection', i)
+      assert.equal(cmds[start + 1], 'Reset Selection MAtricks', c)
+    }
+  })
+  // before each opening EditRecipe: the groups knocked out and ClearActive (outside the mode)
+  let open = false
+  cmds.forEach((c, i) => {
+    if (c !== 'EditRecipe') return
+    if (!open) assert.equal(cmds[i - 1], 'ClearActive', `clean start before EditRecipe at ${i}`)
+    open = !open
+  })
+})
+
+test('an earlier build\'s presets (another palette, another slot) are the app\'s own to rebuild and remove', () => {
+  const plan = buildShowPlan(sessions[0])
+  const targets = scriptTargets(commandsOf(sessions[0]))
+  const colour = targets.presets.find((p) => p.no.startsWith('4.'))
+  const [pool, no] = colour.no.split('.').map(Number)
+  const older = { ...dump, presets: [{ pool, no, name: 'DP RGB 1/2/3 mix' }, { pool: 1, no: 999, name: 'DP Strobe' }] }
+  assert.equal(checkTargets(older, targets).status, 'passed')
+  const removal = removalCommands(plan, older)
+  assert.ok(removal.includes(`Delete Preset ${colour.no} /NoConfirmation`) && removal.includes('Delete Preset 1.999 /NoConfirmation'))
+  assert.equal(checkTargets({ ...dump, presets: [{ pool, no, name: 'DP Something else' }] }, targets).status, 'failed', 'any other name is foreign')
+})
+
+test('a compact build over a full one reads back as complete', async () => {
+  const { splitParts, verifyPart } = await import('../src/ma3/buildParts.js')
+  const compact = commandsOf({ ...sessions[0], show: { ...show, library: 'compact' } })
+  const { parts } = splitParts(compact, { max: 100000 })
+  const part = parts[0]
+  const seqs = [...new Set(compact.map((c) => c.match(/^Label Sequence (\d+) "([^"]*)"$/)).filter(Boolean).map((m) => `${m[1]}|${m[2]}`))]
+    .map((x) => ({ no: Number(x.split('|')[0]), name: x.split('|')[1], cues: 500 }))
+  const mat = compact.map((c) => c.match(/^Label MAtricks (\d+) "([^"]*)"$/)).filter(Boolean).map((m) => ({ no: Number(m[1]), name: m[2] }))
+  const presets = compact.map((c) => c.match(/^Label Preset (\d+)\.(\d+) "([^"]*)"$/)).filter(Boolean).map((m) => ({ pool: Number(m[1]), no: Number(m[2]), name: m[3] }))
+  const after = { ...dump, seq: [...(dump.seq || []), ...seqs], mat, presets }
+  assert.deepEqual(verifyPart(part, { ...dump, seq: [...(dump.seq || []), ...seqs], mat, presets }, after), [])
+})

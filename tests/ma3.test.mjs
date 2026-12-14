@@ -136,7 +136,7 @@ test('layered plan: one sequence per layer, effect cues per MAtricks variant, MA
   // an effect cue is recipe lines: the mover group, the form's own preset, the variant's MAtricks
   const wings = cmds.indexOf(`Store Sequence 904 Cue ${effectCue(MOVEMENT_POOL, 'pan', 'wings2')} /Overwrite`)
   const pan = plan.presets.find((p) => p.label === 'DP Pan sweep').ref
-  assert.deepEqual(cmds.slice(cmds.lastIndexOf('ClearSelection', wings) + 1, wings), ['Group "Movers"', `Preset ${pan}`, `MAtricks ${plan.matricks.wings2}`])
+  assert.deepEqual(cmds.slice(cmds.lastIndexOf('ClearSelection', wings) + 1, wings).filter((c) => c !== 'Reset Selection MAtricks'), ['Group "Movers"', `Preset ${pan}`, `MAtricks ${plan.matricks.wings2}`])
   assert.ok(!cmds.some((c) => c.startsWith('Call ')))
   assert.ok(cmds.indexOf(`Store Preset ${pan} /Universal /Overwrite`) < wings, 'the preset is stored before the cue that uses it')
   // movement on the move master, dimmer and strobe on the beat master; strobe and hit outrank the effects
@@ -183,7 +183,7 @@ test('positions per group: each mover group cycles through its own presets; none
   assert.equal(plan.positions, 3)
   const cue = (n) => {
     const at = cmds.indexOf(`Store Sequence 903 Cue ${n} /Overwrite`)
-    return cmds.slice(cmds.lastIndexOf('ClearSelection', at) + 1, at)
+    return cmds.slice(cmds.lastIndexOf('ClearSelection', at) + 1, at).filter((c) => c !== 'Reset Selection MAtricks')
   }
   // recipe lines: each group with its own position preset
   assert.deepEqual(cue(2), ['Group "Spots"', 'Preset 2.2', 'Group "Washes"', 'Preset 2.11'])

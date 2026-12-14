@@ -40,7 +40,7 @@
 import { GENRE_PROFILES } from '../profiles/genreProfiles.js'
 import { buildCueFriendlyPalette } from '../profiles/paletteAdapter.js'
 import { GENRES, groupRef, quote } from './commands.js'
-import { isOwnName } from './clobber.js'
+import { isOwnName, isOwnPresetName } from './clobber.js'
 import {
   BEAM_DEFAULTS, BEAM_FLAGS, BEAM_POOL, COLOUR_POOL, COMPACT_MATRICKS, DIMMER_POOL, MATRICKS_POOL, MOVEMENT_POOL, STROBE, effectCue,
 } from '../engine/looks.js'
@@ -515,9 +515,12 @@ export function buildShowPlan(session = {}) {
       if (sequences[key] == null || !cues.length) return
       comment('')
       comment(`${sequences[key]} ${title}`)
+      // A clean start before edit recipe mode (there, Off with a group would remove a recipe line instead).
+      fresh()
       cmd('EditRecipe')
       for (const { cue, lines, text } of cues) {
         cmd('ClearSelection')
+        cmd('Reset Selection MAtricks')
         for (const line of lines) {
           cmd(groupRef(line.group.maGroupName))
           cmd(`Preset ${line.preset}`)
@@ -747,10 +750,9 @@ export function removalCommands(plan, dump) {
   const matricks = MATRICKS_POOL.map((v, i) => start + i).filter((no) => variantLabels.some((label) => isOwnName(matNames.get(no), label)))
   const numbers = [...sequences].sort((a, b) => a - b)
   // The app's own presets: a slot in its pools and block whose name is a label this plan gives.
-  // ponytail: a preset label an older plan gave (another palette) is left; widen to any "DP " name in the block if that bites.
-  const presetLabels = (plan.presets || []).map((p) => p.label)
+  // Any name the app gives a preset, in any slot of the block (an earlier build's palette included).
   const presets = (dump?.presets || [])
-    .filter((p) => Object.values(PRESET_POOLS).includes(p.pool) && p.no >= start && presetLabels.some((label) => isOwnName(p.name, label)))
+    .filter((p) => Object.values(PRESET_POOLS).includes(p.pool) && p.no >= start && isOwnPresetName(p.name))
     .map((p) => `${p.pool}.${p.no}`)
   // A speed master Build claimed was default-named at its default level (the clobber check allows no other),
   // so it goes back to exactly that: "Speed n" at 60 BPM.

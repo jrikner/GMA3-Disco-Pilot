@@ -92,7 +92,7 @@ export function segmentComplete(segment, dump) {
   const want = expected(segment)
   if (want.no != null) {
     const seq = (dump.seq || []).find((s) => s.no === want.no)
-    return Boolean(seq) && isOwnName(seq.name, want.label) && seq.cues === want.cues
+    return Boolean(seq) && isOwnName(seq.name, want.label) && seq.cues >= want.cues
   }
   return want.objects.every((o) => isOwnName(objectName(dump, o.ref), o.label))
 }
@@ -163,7 +163,8 @@ export function verifyPart(part, before, after) {
       const seq = (after.seq || []).find((s) => s.no === want.no)
       if (!seq || !isOwnName(seq.name, want.label)) problems.push(`Sequence ${want.no} is not there as "${want.label}".`)
       // ponytail: a reader that cannot count cues passes on the name alone; the read is unproven on a console.
-      else if (seq.cues != null && seq.cues !== want.cues) problems.push(`Sequence ${want.no} has ${seq.cues} of ${want.cues} cues.`)
+      // More cues than written is a bigger earlier build (full, then compact): only fewer is missing.
+      else if (seq.cues != null && seq.cues < want.cues) problems.push(`Sequence ${want.no} has ${seq.cues} of ${want.cues} cues.`)
     } else {
       for (const o of want.objects) if (!isOwnName(objectName(after, o.ref), o.label)) problems.push(`${o.ref} is not there as "${o.label}".`)
     }
@@ -190,14 +191,16 @@ export function verifyPart(part, before, after) {
  * Returns `{ success, sent, error, preview?, parts, done }`: `preview` when the console
  * is in Preview before anything was sent (the operator leaves it, then sends again).
  */
-export async function sendInParts(commands, { readConsole, pause = async () => {}, max = BUILD_PART_MAX, pauseMs = BUILD_PART_PAUSE_MS, onPart = () => {}, ...io }) {
+export async function sendInParts(commands, { readConsole, pause = async () => {}, max = BUILD_PART_MAX, pauseMs = BUILD_PART_PAUSE_MS, onPart = () => {}, resume = false, ...io }) {
   const fail = (error, extra = {}) => ({ success: false, error, ...extra })
   let read = await readConsole(commands)
   if (!read?.success) return fail(`The console could not be read just before sending, so nothing was sent.${read?.error ? ` ${read.error}` : ''}`, { sent: 0 })
   if (read.dump.preview) {
     return fail('The console is in Preview, perhaps left there by a build that was cut short. Leave Preview first; nothing was sent.', { sent: 0, preview: true })
   }
-  const { parts } = resumeParts(commands, read.dump, { max })
+  // Only a build of these same commands that was cut short skips what is complete; any other Send rebuilds
+  // everything (a sequence with the right label and cue count may still hold an older palette).
+  const { parts } = resume ? resumeParts(commands, read.dump, { max }) : splitParts(commands, { max })
   let sent = 0
   for (const [i, part] of parts.entries()) {
     const name = parts.length > 1 ? `Part ${i + 1} of ${parts.length}` : 'The build'
@@ -206,10 +209,20 @@ export async function sendInParts(commands, { readConsole, pause = async () => {
       return fail(`${name} was not sent: the console changed since the check. ${check.problems.join(' ')}`, { sent, parts: parts.length, done: i })
     }
     onPart(i, parts.length, sent, part.commands.length)
-    const result = await runBuild(part.commands, io)
+    // EditRecipe is a toggle: a part cut short between the pair would leave edit recipe mode on.
+    let modeLeft = false
+    const sendOff = async (sentCount) => {
+      if (part.commands.slice(0, sentCount).filter((c) => c === 'EditRecipe').length % 2) {
+        modeLeft = true
+        await io.run(['EditRecipe'], sentCount)
+      }
+      await io.sendOff?.()
+    }
+    const result = await runBuild(part.commands, { ...io, sendOff })
     sent += result.sent ?? 0
     if (!result.success) {
-      return fail(`${name} failed: ${result.error} Parts before it are complete on the console; Send again resumes from the first incomplete sequence.`, { sent, parts: parts.length, done: i })
+      const mode = modeLeft ? ' It stopped in edit recipe mode, so EditRecipe was sent once more to leave it: check the console.' : ''
+      return fail(`${name} failed: ${result.error}${mode} Parts before it are complete on the console; Send again resumes from the first incomplete sequence.`, { sent, parts: parts.length, done: i })
     }
     await pause(pauseMs)
     const after = await readConsole(commands)

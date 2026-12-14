@@ -17,6 +17,8 @@ import styles from './Wizard.module.css'
 
 // The last clobber check this session: kept across steps, never persisted.
 let lastCheck = null
+// The build script that was cut short this session: sending exactly it again resumes it.
+let interrupted = null
 
 export default function BuildShow() {
   const { session, updateShow, updateSession, osc } = useStore()
@@ -84,11 +86,13 @@ export default function BuildShow() {
     const result = list[0] === 'Preview On'
       ? await sendInParts(list, {
         ...io,
+        resume: interrupted === list.join('\n'),
         pause: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
         onPart: (i, n, sentSoFar) => { base = sentSoFar; partLabel = n > 1 ? `part ${i + 1} of ${n}` : null },
       })
       : await sendChecked(list, { ...io, allowedRemoval: (dump) => removalCommands(plan, dump) })
     setInPreviewNow(Boolean(result.preview))
+    if (list[0] === 'Preview On' && !result.preview) interrupted = result.success ? null : list.join('\n')
     // What was checked has now changed: the next send needs a new check. Once anything went out the
     // dashboard reads the console again before it drives these numbers (a removal leaves them empty).
     lastCheck = null

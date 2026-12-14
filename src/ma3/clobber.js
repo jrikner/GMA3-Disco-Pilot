@@ -12,6 +12,8 @@
  *     block; anything else (ClearAll, Delete, Copy, a Macro…) is refused
  */
 
+import { BEAM_POOL, DIMMER_POOL, MOVEMENT_POOL, STROBE } from '../engine/looks.js'
+
 // The block the reader looks at when it is not told otherwise (reader.js).
 export const DEFAULT_CHECKED_RANGE = [901, 1200]
 
@@ -33,6 +35,16 @@ const APP_LABEL = /^DP /
 /** The app's label, or that label with the `#2` grandMA3 adds when another object already has the name. */
 export function isOwnName(name, label) {
   return APP_LABEL.test(label ?? '') && (name === label || (typeof name === 'string' && name.startsWith(`${label}#`) && /^\d+$/.test(name.slice(label.length + 1))))
+}
+
+/**
+ * Any name the layered build can give a preset, whatever slot it sits in, so a changed palette or a
+ * longer pool still rebuilds over, and removes, what an earlier build stored (as for MAtricks, 5e96e3f).
+ */
+const PRESET_LABELS = ['DP Full', ...[...DIMMER_POOL, STROBE, ...MOVEMENT_POOL, ...BEAM_POOL].map((e) => `DP ${e.label}`)]
+export function isOwnPresetName(name) {
+  const rgb = typeof name === 'string' && name.match(/^DP RGB \d+\/\d+\/\d+ mix/)?.[0]
+  return PRESET_LABELS.some((label) => isOwnName(name, label)) || (rgb ? isOwnName(name, rgb) : false)
 }
 
 const NAME = '"[^"]*"'
@@ -172,7 +184,9 @@ export function checkTargets(dump, targets) {
     else if (index < first || index > last) unknown.push(`Preset ${no} is outside the checked block ${first}–${last}.`)
     else {
       const there = dump.presets.find((p) => p.pool === pool && p.no === index)
-      if (there && !isOwnName(there.name, label)) failed.push(`Preset ${no} already holds "${there.name}".`)
+      if (there && !(isOwnName(there.name, label) || (label != null && isOwnPresetName(label) && isOwnPresetName(there.name)))) {
+        failed.push(`Preset ${no} already holds "${there.name}".`)
+      }
     }
   }
   // The operator's presets and groups a recipe refers to must be there, or the line cooks nothing.
@@ -274,7 +288,7 @@ export async function runBuild(commands, { run, inPreview, sendOff = async () =>
   const first = await run(commands.slice(0, 1), 0)
   if (!first.success) return first
   // A build cut short must not leave the console in Preview.
-  const rescue = async (sent, error) => { await sendOff(); return { success: false, sent, error } }
+  const rescue = async (sent, error) => { await sendOff(sent); return { success: false, sent, error } }
   if (await inPreview() !== true) {
     return rescue(1, 'The console did not confirm Preview, so nothing was stored. Check the console and send again.')
   }
