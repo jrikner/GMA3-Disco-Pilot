@@ -232,6 +232,24 @@ test('removal switches every sequence off before the first delete, MAtricks last
   assert.ok(REMOVAL_INTERVAL_MS >= 1000)
 })
 
+test('removal finds every variant in the block whatever its slot, and gives the speed masters back', () => {
+  const plan = buildShowPlan({ fixtureGroups: [movers, pars], show: { beatSpeedMaster: 12, moveSpeedMaster: 13 } })
+  const built = {
+    ...dump,
+    seq: [{ no: 904, name: 'DP Movement' }],
+    // a pool reordered since the build: Shuffle and Four wings sit in other slots now
+    mat: [{ no: 902, name: 'DP MAtricks Four wings' }, { no: 903, name: 'DP MAtricks Shuffle#2' }, { no: 904, name: 'Operator' }],
+    speed: [{ no: 12, name: 'DP Beat', refs: 0, fader: 64 }, { no: 13, name: 'DP Move#2', refs: 0, fader: 36 }, { no: 1, name: 'SongSpd', refs: 220, fader: 50 }],
+  }
+  assert.deepEqual(removalCommands(plan, built), [
+    'Off Sequence 904', 'Delete Sequence 904 /NoConfirmation',
+    'Delete MAtricks 902 /NoConfirmation', 'Delete MAtricks 903 /NoConfirmation',
+    'Label Master 3.12 "Speed12"', 'Master 3.12 At BPM 60', 'Label Master 3.13 "Speed13"', 'Master 3.13 At BPM 60',
+  ])
+  const operators = { ...built, speed: [{ no: 12, name: 'Speed12', refs: 0, fader: 50 }, { no: 13, name: 'Chase speed', refs: 3, fader: 50 }] }
+  assert.ok(!removalCommands(plan, operators).some((c) => c.includes('Master')), 'a master the app did not label is left alone')
+})
+
 test('the reader reports the MAtricks pool, and leaves it out when it cannot read it', () => {
   const lua = readerSource()
   assert.match(lua, /DataPool\(\)\.MAtricks/)
