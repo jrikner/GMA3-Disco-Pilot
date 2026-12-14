@@ -42,3 +42,17 @@ test('a free reply port resolves once it listens, and receives', async () => {
   sender.close()
   await new Promise((resolve) => result.server.close(resolve))
 })
+
+test('a second app on the same reply port is told the port is in use', async () => {
+  const free = await holdPort()
+  const port = free.address().port
+  await new Promise((resolve) => free.close(resolve))
+  // The first app opens the port the way the app does, through node-osc with reuseAddr.
+  const first = await openReceive(port, { createServer })
+  assert.equal(first.success, true)
+  const second = await openReceive(port, { createServer })
+  second.server?.close()
+  await new Promise((resolve) => first.server.close(resolve))
+  assert.equal(second.success, false)
+  assert.match(second.error, /in use/)
+})

@@ -11,6 +11,8 @@ import {
   consoleKey, createGatedSend, forgetChecks, gateStatus, getTrust, numbersKey, ownProblems, planTargets, recordPassed, setSendAnyway,
 } from '../src/ma3/sendGate.js'
 import { scriptTargets } from '../src/ma3/clobber.js'
+import { dashboardDecision } from '../src/ma3/sendGate.js'
+import { statusCommand, tileStates } from '../src/ma3/liveLayout.js'
 import { parseScriptText, scriptToText } from '../src/ma3/showPlan.js'
 
 // The old cue layout (`looks: 'cues'`); the layered layout is tested below.
@@ -141,4 +143,10 @@ test('a Build or removal sent shuts the gate until the console is read again; Se
   forgetChecks()
   assert.equal(gateStatus({ targets, host, ...getTrust() }).via, 'override')
   setSendAnyway(false)
+})
+
+test('the console layout\'s status lines pass the gate before any check', () => {
+  const states = tileStates({ genre: 'techno', bpm: 128, section: 'drop', running: true })
+  const line = statusCommand(states, [], { full: true, host: '192.168.1.20' })
+  assert.equal(dashboardDecision(line, { targets, host: HOST }).send, true)
 })
