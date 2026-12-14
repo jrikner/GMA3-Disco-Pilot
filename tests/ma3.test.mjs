@@ -4,7 +4,8 @@ import { gotoCue, groupRef, speedMasterBpm, fillTemplate, quote } from '../src/m
 import {
   buildShowPlan, lookCue, parseScriptText, scriptToText, hslToRgbPercent, nearestNamedColor, removalCommands,
 } from '../src/ma3/showPlan.js'
-import { generateLuaPlugin, generatePluginXml } from '../src/ma3/luaExport.js'
+import { BUILD_PLUGIN_FILE, generateLuaPlugin, generatePluginXml } from '../src/ma3/luaExport.js'
+import { PLUGIN_NAME, pluginXml } from '../src/ma3/liveLayout.js'
 
 const rig = {
   fixtureGroups: [
@@ -103,7 +104,11 @@ test('lua export is valid-looking MA3 Lua and XML', () => {
   assert.ok(lua.includes('Cmd(\'Group "Movers"\')'))
   assert.ok(lua.trim().endsWith('return main'))
   assert.ok(!lua.includes('gma.cmd'))
-  const xml = generatePluginXml({ luaFileName: 'DiscoPilot.lua' })
-  assert.ok(xml.includes('<ComponentLua FileName="DiscoPilot.lua"'))
+  const xml = generatePluginXml()
+  assert.ok(xml.includes(`<ComponentLua FileName="${BUILD_PLUGIN_FILE}.lua"`))
+  // The build export never shares file names with the live layout plugin.
+  assert.equal(BUILD_PLUGIN_FILE, 'DiscoPilotBuild')
+  assert.notEqual(BUILD_PLUGIN_FILE, PLUGIN_NAME)
+  assert.ok(!pluginXml().includes(`${BUILD_PLUGIN_FILE}.lua`))
   assert.ok(xml.startsWith('<?xml'))
 })
