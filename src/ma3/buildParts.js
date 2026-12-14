@@ -174,6 +174,11 @@ export function resumeParts(commands, dump, { passed = [], ...options } = {}) {
   return splitParts(commands, { ...options, skip: (s) => known.has(s.key) && segmentComplete(s, dump) })
 }
 
+/** The passed segment keys of a cut-short build, only for the same script on the same connection (`connectionKey`). */
+export function resumablePassed(record, script, host) {
+  return record && record.script === script && record.host === host ? record.passed : []
+}
+
 /**
  * Why the console after a part does not show what the part wrote, or that something
  * else in the read block changed meanwhile; [] when it is as expected.

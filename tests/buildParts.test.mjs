@@ -8,7 +8,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import { buildShowPlan, parseScriptText, scriptToText } from '../src/ma3/showPlan.js'
 import { checkTargets, scriptProblems, scriptTargets } from '../src/ma3/clobber.js'
-import { BUILD_PART_MAX, resumeParts, scriptSegments, sendInParts, splitParts } from '../src/ma3/buildParts.js'
+import { BUILD_PART_MAX, resumablePassed, resumeParts, scriptSegments, sendInParts, splitParts } from '../src/ma3/buildParts.js'
 
 const shown = JSON.parse(fs.readFileSync(new URL('./fixtures/show-dump.json', import.meta.url)))
 const empty = { ...shown, mat: [], matSize: 1000, speed: shown.speed.map((m) => ({ ...m, fader: 50 })), presets: [], presetPools: [1, 2, 4, 21], groups: [...shown.groups, ...['Movers', 'Pars', 'Wash', 'Spots'].map((name, i) => ({ no: 9001 + i, name }))] }
@@ -319,4 +319,12 @@ test('a retry after a cut skips nothing this attempt did not see pass, however c
   const retry = await sendInParts(commands, { ...console_.io, passed: stopped.passed })
   assert.equal(retry.success, true, retry.error)
   for (const s of changed) assert.ok(sent.join('\n').includes(s.lines.join('\n')), `${s.key} rebuilt`)
+})
+
+test('a cut-short build resumes its passed parts only on the same connection', () => {
+  const record = { script: 'Preview On\nPreview Off', host: 'a:8000#1', passed: ['seq:901'] }
+  assert.deepEqual(resumablePassed(record, record.script, 'a:8000#1'), ['seq:901'])
+  assert.deepEqual(resumablePassed(record, record.script, 'b:8000#2'), [])
+  assert.deepEqual(resumablePassed(record, 'Preview On\nX\nPreview Off', 'a:8000#1'), [])
+  assert.deepEqual(resumablePassed(null, record.script, 'a:8000#1'), [])
 })

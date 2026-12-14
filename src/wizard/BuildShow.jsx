@@ -7,7 +7,7 @@ import {
 import { BUILD_PLUGIN_FILE, generateLuaPlugin, generatePluginXml } from '../ma3/luaExport.js'
 import { importShow, pickReplyAddress, pingConsole } from '../ma3/importShow.js'
 import { buildGate, checkTargets, connectionKey, keepCheck, readRange, scriptTargets, sendChecked, targetsKey } from '../ma3/clobber.js'
-import { sendInParts, splitParts } from '../ma3/buildParts.js'
+import { resumablePassed, sendInParts, splitParts } from '../ma3/buildParts.js'
 import { consoleKey, forgetChecks, recordPassed } from '../ma3/sendGate.js'
 import {
   BUILT_ADDRESS, LIVE_PORT, PLUGIN_NAME, TILES, buildCommand, installCommands, liveConfig, parseBuilt,
@@ -18,8 +18,8 @@ import styles from './Wizard.module.css'
 // The last clobber check this session: kept across steps, never persisted.
 let lastCheck = null
 // The build script that was cut short this session, with the segments that passed their read-back:
-// sending exactly it again skips only those. Never persisted.
-let interrupted = null // { script, passed }
+// sending exactly it again on the same connection skips only those. Never persisted.
+let interrupted = null // { script, host, passed }
 
 export default function BuildShow() {
   const { session, updateShow, updateSession, osc } = useStore()
@@ -93,13 +93,13 @@ export default function BuildShow() {
     const result = list[0] === 'Preview On'
       ? await sendInParts(list, {
         ...io,
-        passed: interrupted?.script === list.join('\n') ? interrupted.passed : [],
+        passed: resumablePassed(interrupted, list.join('\n'), consoleId),
         pause: (ms) => new Promise((resolve) => setTimeout(resolve, fast ? 0 : ms)),
         onPart: (i, n, sentSoFar) => { base = sentSoFar; partLabel = n > 1 ? `part ${i + 1} of ${n}` : null },
       })
       : await sendChecked(list, { ...io, allowedRemoval: (dump) => removalCommands(plan, dump) })
     setInPreviewNow(Boolean(result.preview))
-    if (list[0] === 'Preview On' && !result.preview) interrupted = result.success ? null : { script: list.join('\n'), passed: result.passed ?? [] }
+    if (list[0] === 'Preview On' && !result.preview) interrupted = result.success ? null : { script: list.join('\n'), host: consoleId, passed: result.passed ?? [] }
     // What was checked has now changed: the next send needs a new check. Once anything went out the
     // dashboard reads the console again before it drives these numbers (a removal leaves them empty).
     lastCheck = null
