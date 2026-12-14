@@ -19,7 +19,7 @@
 import { getProfile } from '../profiles/genreProfiles.js'
 import { createSectionDetector } from '../audio/sectionDetector.js'
 import {
-  GENRES, fillTemplate, gotoCue, sequenceLevel, sequenceOff, sequenceOn, speedMasterBpm,
+  GENRES, fillTemplate, gotoCue, sequenceLevel, sequenceOff, sequenceOn, sequenceTemp, speedMasterBpm,
 } from '../ma3/commands.js'
 import { LOOK_VARIANTS, lookCue } from '../ma3/showPlan.js'
 import {
@@ -139,6 +139,7 @@ export function createLightingEngine({
     layerSection: undefined, // the section the layers were last shaped for
     layerSent: {}, // layer key → what was last sent for it
     masters: {}, // effect layer → the master level last sent (0 after a fade out, which also switches it off)
+    temps: {}, // layer → the temp fader level last sent (the movement size; 0 stops it)
     layers: null, // the last section state
     rates: { beat: 1, move: 1 },
     songAt: -Infinity,
@@ -242,13 +243,15 @@ export function createLightingEngine({
       for (const key of ['hit', 'strobe', 'beam', 'dimmer', 'movement', 'position', 'colour', 'base']) {
         setSequence(key, false, { force: true })
       }
-      // A master still fading up could start its sequence again after the Off (raising a master starts
-      // a sequence that is off): set the effect masters to 0 at once. ponytail: not tried on a console.
-      for (const key of ['movement', 'dimmer']) {
-        const number = sequenceNumber(key)
-        state.masters[key] = 0
-        emit(`level:${key}`, number == null ? '' : sequenceLevel(number, 0), { level: 0, fade: 0 })
-      }
+      // A master still fading up could start its sequence again after the Off: set it to 0 at once. Read back
+      // on onPC 2.5.1.1: Off then master 0 stopped a rising fade for good and the next Goto ran at 0 (master 0
+      // then Off left the master at 100). The movement's temp fader likewise.
+      const dimmer = sequenceNumber('dimmer')
+      state.masters.dimmer = 0
+      emit('level:dimmer', dimmer == null ? '' : sequenceLevel(dimmer, 0), { level: 0, fade: 0 })
+      const movement = sequenceNumber('movement')
+      state.temps.movement = 0
+      emit('size:movement', movement == null ? '' : sequenceTemp(movement, 0), { size: 0, fade: 0 })
       return
     }
     for (const key of ['hit', 'pulse', 'circle', 'pan', 'tilt', 'base']) {
@@ -369,7 +372,7 @@ export function createLightingEngine({
       if (section === 'drop') state.drops += 1
     }
     const genre = state.genre || fallbackGenre
-    const s = sectionState(state.identity, genre, section, state.buildPeak, (now() - since) / (4 * beatMs()), strong ? Infinity : state.drops)
+    const s = sectionState(state.identity, genre, section, state.buildPeak, (now() - since) / (4 * beatMs()), strong ? Infinity : state.drops, { unsure: strong })
     state.layers = s
 
     const layer = (key, on, action, command, values = {}) => {
@@ -403,13 +406,30 @@ export function createLightingEngine({
     const effectFade = seconds(entering && section === 'drop' ? FADE_BEATS.drop
       : entering && section === 'breakdown' ? FADE_BEATS.breakdown : FADE_BEATS.effect)
 
+    // Movement runs on its temp fader, whose level is its size (owner: temp 50 swings half as far). On onPC
+    // 2.5.1.1 a temp above 0 started the sequence and 0 stopped it, so the temp alone switches it on and off;
+    // a Goto drops the temp to 0, so a cue change is Goto, Off, temp (RestartMode "Current Cue", set by Build).
+    const temp = (size, fadeSeconds) => {
+      if (!force && state.temps.movement === size) return
+      state.temps.movement = size
+      emit('size:movement', seq.movement == null ? '' : sequenceTemp(seq.movement, size, fadeSeconds), { size, fade: fadeSeconds })
+    }
+    const movementOff = () => {
+      if (!force && state.layerSent.movement === 'off') return
+      state.layerSent.movement = 'off'
+      state.active.movement = false
+      // into a breakdown it fades out on the temp (at 0 it stops); elsewhere it goes off at once (Off sets the temp to 0)
+      if (entering && section === 'breakdown') { temp(0, seconds(FADE_BEATS.breakdown)); return }
+      state.temps.movement = 0
+      emit('off:movement', seq.movement == null ? '' : sequenceOff(seq.movement))
+    }
     const movement = Boolean(s.movement) && allowed('movement')
     const dimmer = Boolean(s.dimmer) && allowed('dimmer')
     const beam = Boolean(s.beam) && allowed('beam')
     const strobe = s.strobe && allowed('strobe')
     // Off first, so nothing new is overridden by what is about to go.
     if (!strobe) setSequence('strobe', false, { force })
-    if (!movement) off('movement')
+    if (!movement) movementOff()
     if (!dimmer) off('dimmer')
     if (!beam) layer('beam', false)
 
@@ -419,8 +439,20 @@ export function createLightingEngine({
     if (s.position != null) layer('position', true, `position:${s.position + 1}`, goto('position', s.position + 1, colourFade))
     if (movement) {
       state.shownMatricks.movement = state.matricks
-      layer('movement', true, `movement:${s.movement.form}:${state.matricks}`, goto('movement', effectCue(MOVEMENT_POOL, s.movement.form, state.matricks), effectFade))
-      master('movement', 100, effectFade)
+      const action = `movement:${s.movement.form}:${state.matricks}`
+      if (force || state.layerSent.movement !== action) {
+        state.layerSent.movement = action
+        state.active.movement = true
+        // A temp fade still running when the Goto came made the temp take the next cue instead (read back on
+        // onPC 2.5.1.1); the temp to 0 first kept the cue asked for.
+        if (state.temps.movement) emit('stop:movement', seq.movement == null ? '' : sequenceTemp(seq.movement, 0), { size: 0, fade: 0 })
+        emit(action, goto('movement', effectCue(MOVEMENT_POOL, s.movement.form, state.matricks)))
+        // An older engine faded this master to 0; the sequence runs now, so raising it starts nothing.
+        master('movement', 100, 0)
+        emit('restart:movement', seq.movement == null ? '' : sequenceOff(seq.movement))
+        state.temps.movement = 0
+      }
+      temp(s.movement.size, effectFade)
     }
     if (dimmer) {
       state.shownMatricks.dimmer = state.matricks
@@ -733,7 +765,10 @@ function listLayerActions(plan) {
     }
   }
   rows.push({ id: 'level:dimmer', label: 'Dimmer effect level ({level}, over {fade} s)', command: seq.dimmer == null ? '' : `FaderMaster Sequence ${seq.dimmer} At {level} Fade {fade}`, group: 'Dimmer effects' })
-  rows.push({ id: 'level:movement', label: 'Movement level ({level}, over {fade} s)', command: seq.movement == null ? '' : `FaderMaster Sequence ${seq.movement} At {level} Fade {fade}`, group: 'Movement' })
+  rows.push({ id: 'level:movement', label: 'Movement master ({level})', command: seq.movement == null ? '' : `FaderMaster Sequence ${seq.movement} At {level} Fade {fade}`, group: 'Movement' })
+  rows.push({ id: 'stop:movement', label: 'Movement temp fader to 0 before a new cue', command: seq.movement == null ? '' : `FaderTemp Sequence ${seq.movement} At 0`, group: 'Movement' })
+  rows.push({ id: 'restart:movement', label: 'Movement off before its temp fader takes the new cue', command: seq.movement == null ? '' : sequenceOff(seq.movement), group: 'Movement' })
+  rows.push({ id: 'size:movement', label: 'Movement size: temp fader ({size}, over {fade} s)', command: seq.movement == null ? '' : `FaderTemp Sequence ${seq.movement} At {size} Fade {fade}`, group: 'Movement' })
   BEAM_POOL.forEach((entry, i) => rows.push({ id: `beam:${entry.id}`, label: `Beam: ${entry.label}`, command: goto('beam', i + 1), group: 'Beam' }))
   const labels = { base: 'Base intensity', strobe: 'Strobe', hit: 'Drop flash' }
   for (const [key, label] of Object.entries(labels)) {

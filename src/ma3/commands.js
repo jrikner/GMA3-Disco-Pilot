@@ -10,6 +10,7 @@
  *   On Sequence 5 · Off Sequence 5      (On / Off keywords)
  *   Master 3.1 At BPM 42                (speed masters live in Master pool 3)
  *   FaderMaster Sequence 5 At 70 Fade 2 (a sequence's master level, faded: read back moving over 2 s on onPC 2.5.1.1)
+ *   FaderTemp Sequence 5 At 60 Fade 1   (a sequence's temp fader, faded: read back 100 → 78 → 50 over 2 s on onPC 2.5.1.1)
  */
 
 export const GENRES = ['techno', 'edm', 'hiphop', 'pop', 'eighties', 'latin', 'rock', 'corporate']
@@ -70,7 +71,22 @@ export function fillTemplate(template, values = {}) {
  * runs the cue at 0. `Off Sequence n Fade t` is accepted, but the playback read back off within 0.4 s.
  */
 export function sequenceLevel(sequence, level, fadeSeconds = null) {
-  const base = `FaderMaster Sequence ${sequence} At ${Math.round(Math.max(0, Math.min(100, Number(level))))}`
+  return faderCommand('FaderMaster', sequence, level, fadeSeconds)
+}
+
+function faderCommand(keyword, sequence, level, fadeSeconds) {
+  const base = `${keyword} Sequence ${sequence} At ${Math.round(Math.max(0, Math.min(100, Number(level))))}`
   if (fadeSeconds == null || !Number.isFinite(fadeSeconds)) return base
   return `${base} Fade ${trimNumber(Math.max(0, fadeSeconds))}`
+}
+
+/**
+ * A sequence's temp fader, 0–100, optionally faded (manual: keyword_fadertemp). Read back on onPC 2.5.1.1:
+ * above 0 it starts the sequence and 0 stops it; raising it plays the first cue, or with the sequence's
+ * RestartMode "Current Cue" the cue it was last on. A Goto or Go+ drops it to 0 and runs the cue as usual,
+ * so a cue change is `Goto`, `Off`, then the temp level. The size it gives a relative phaser has no read-back
+ * on onPC (no DMX output to read).
+ */
+export function sequenceTemp(sequence, level, fadeSeconds = null) {
+  return faderCommand('FaderTemp', sequence, level, fadeSeconds)
 }

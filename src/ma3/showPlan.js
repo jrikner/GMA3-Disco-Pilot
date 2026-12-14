@@ -557,7 +557,10 @@ export function buildShowPlan(session = {}) {
       text: `${entry.label} ${variant.label}`,
     })))
     recipeSequence('dimmer', `DP Dimmer FX — cue = effect×100 + MAtricks variant, on Speed ${beat}`, effectCuesOf(DIMMER_POOL, dimmerFx, groups))
-    recipeSequence('movement', `DP Movement — cue = form×100 + MAtricks variant, on Speed ${move}`, effectCuesOf(MOVEMENT_POOL, moveFx, movers))
+    // The engine runs movement on its temp fader (its size); raising the temp after Goto and Off then plays that cue
+    // again, not cue 1 (read back on onPC 2.5.1.1).
+    recipeSequence('movement', `DP Movement — cue = form×100 + MAtricks variant, on Speed ${move}`, effectCuesOf(MOVEMENT_POOL, moveFx, movers),
+      () => cmd(`Set Sequence ${sequences.movement} Property "RestartMode" "Current Cue"`))
     recipeSequence('strobe', 'DP Strobe — fast dimmer phaser above the effects', strobe ? [{ cue: 1, lines: groups.map((g) => ({ group: g, preset: strobe })) }] : [],
       () => cmd(`Set Sequence ${sequences.strobe} Property "Priority" "High"`))
     recipeSequence('beam', 'DP Beam — one cue per beam entry', beams.map((b, i) => ({ cue: i + 1, lines: b.groups.map((g) => ({ group: g, preset: b.preset })), text: b.entry.label })))

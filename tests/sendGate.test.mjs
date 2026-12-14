@@ -128,7 +128,7 @@ test('layered layout: no layer Goto, level, On/Off or tempo reaches the console 
     assert.ok(passed.sent.some((c) => shape.test(c)), `${shape} goes out with a check`)
   }
   const gate = createGatedSend({ send: () => {}, note: () => {}, getGate: () => ({ targets: t, host: HOST }) })
-  for (const command of ['Goto Sequence 904 Cue 12 Fade 1', 'FaderMaster Sequence 905 At 80', 'On Sequence 907', 'Off Sequence 908', 'Master 3.1 At BPM 128', 'Master 3.2 At BPM 32']) {
+  for (const command of ['Goto Sequence 904 Cue 12 Fade 1', 'FaderMaster Sequence 905 At 80', 'On Sequence 907', 'Off Sequence 908', 'Master 3.1 At BPM 128', 'Master 3.2 At BPM 32', 'FaderTemp Sequence 904 At 60 Fade 0.8']) {
     assert.equal(gate(command, 'x'), false, command)
   }
 })

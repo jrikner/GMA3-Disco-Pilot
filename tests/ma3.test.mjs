@@ -144,6 +144,8 @@ test('layered plan: one sequence per layer, effect cues per MAtricks variant, MA
   assert.ok(cmds.includes('Attribute "Pan" At SpeedMaster 2'))
   assert.ok(cmds.includes('Attribute "Dimmer" At SpeedMaster 1'))
   assert.ok(cmds.includes('Set Sequence 907 Property "Priority" "High"'))
+  // the engine raises the movement's temp fader after Goto and Off: it must replay that cue, not cue 1
+  assert.ok(cmds.includes('Set Sequence 904 Property "RestartMode" "Current Cue"'))
   assert.ok(cmds.includes('Set Sequence 908 Property "Priority" "High"'))
   for (let n = 901; n <= 908; n++) assert.ok(cmds.includes(`Set Sequence ${n} Property "OffWhenOverridden" "No"`), String(n))
   // the beam layer only selects groups that have zoom
