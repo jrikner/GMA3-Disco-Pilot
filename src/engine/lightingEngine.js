@@ -653,6 +653,9 @@ export function createLightingEngine({
               onEvent({ type: 'sectionChanged', section: 'breakdown', confidence: 0 })
               layered() ? applyLayers() : applySequences()
             }
+          } else if (!state.blackout) {
+            // still quiet: a manual drop's pulse and strobe bars run out here too (diffs only, no tempo while silent)
+            layered() ? applyLayers() : applySequences()
           }
         }
         return

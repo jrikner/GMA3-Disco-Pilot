@@ -1222,3 +1222,16 @@ test('quiet: a drop with the strobe running, then silence: strobe off and the da
   assert.equal(s.dropConfirmed, false)
   assert.equal(s.layers?.strobe ?? false, false)
 })
+
+test('quiet: a manual drop pressed in a quiet breakdown releases its strobe while the silence lasts', () => {
+  const { engine, sent, run } = quietRig()
+  run(4000, { isSilent: true })
+  engine.triggerDrop()
+  assert.equal(engine.getState().active.strobe, true, 'the operator\'s drop strobes')
+  sent.length = 0
+  run(15000, { isSilent: true })
+  const s = engine.getState()
+  assert.ok(sent.some((x) => x.action === 'off:strobe'), sent.map((x) => x.command).join(' · '))
+  assert.ok(!s.active.strobe)
+  assert.equal(s.inDrop, false)
+})
