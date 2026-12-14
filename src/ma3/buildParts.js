@@ -68,9 +68,11 @@ export function scriptSegments(commands) {
 function expected(segment) {
   const stores = new Set()
   let label = null
+  let mats = 0
   for (const c of segment.lines) {
     const m = c.match(STORE_SEQ)
     if (m) stores.add(m[2])
+    if (/^Assign MAtricks /.test(c)) mats += 1
     const l = c.match(/^Label Sequence \d+ "([^"]*)"$/)
     if (l) label = l[1]
   }
@@ -79,7 +81,7 @@ function expected(segment) {
     const name = segment.lines.map((c) => c.match(new RegExp(`^Label ${d.replace('.', '\\.')} "([^"]*)"$`))?.[1]).find(Boolean) ?? null
     return { ref: d, label: name }
   })
-  return { no, label, cues: stores.size, objects }
+  return { no, label, cues: stores.size, mats, objects }
 }
 
 const objectName = (dump, ref) => {
@@ -87,6 +89,8 @@ const objectName = (dump, ref) => {
   if (kind === 'MAtricks') return (dump.mat || []).find((m) => m.no === Number(number))?.name
   return (dump.presets || []).find((p) => `${p.pool}.${p.no}` === number)?.name
 }
+
+const presetOf = (dump, ref) => (dump.presets || []).find((p) => `Preset ${p.pool}.${p.no}` === ref)
 
 /**
  * Is this segment already on the console as the script would leave it? A sequence:
@@ -98,9 +102,10 @@ export function segmentComplete(segment, dump) {
   const want = expected(segment)
   if (want.no != null) {
     const seq = (dump.seq || []).find((s) => s.no === want.no)
-    return Boolean(seq) && isOwnName(seq.name, want.label) && seq.cues >= want.cues
+    // A recipe line gets its MAtricks after its cue is stored: a cut in between leaves the count right and a line short.
+    return Boolean(seq) && isOwnName(seq.name, want.label) && seq.cues >= want.cues && (seq.mats == null || seq.mats >= want.mats)
   }
-  return want.objects.every((o) => isOwnName(objectName(dump, o.ref), o.label))
+  return want.objects.every((o) => isOwnName(objectName(dump, o.ref), o.label) && presetOf(dump, o.ref)?.d !== 0)
 }
 
 /**
@@ -171,8 +176,13 @@ export function verifyPart(part, before, after) {
       // ponytail: a reader that cannot count cues passes on the name alone; the read is unproven on a console.
       // More cues than written is a bigger earlier build (full, then compact): only fewer is missing.
       else if (seq.cues != null && seq.cues < want.cues) problems.push(`Sequence ${want.no} has ${seq.cues} of ${want.cues} cues.`)
+      else if (seq.mats != null && seq.mats < want.mats) problems.push(`Sequence ${want.no} has a MAtricks on ${seq.mats} of ${want.mats} recipe lines.`)
     } else {
-      for (const o of want.objects) if (!isOwnName(objectName(after, o.ref), o.label)) problems.push(`${o.ref} is not there as "${o.label}".`)
+      for (const o of want.objects) {
+        if (!isOwnName(objectName(after, o.ref), o.label)) problems.push(`${o.ref} is not there as "${o.label}".`)
+        // A store a pop-up blocked or emptied still takes its label (seen on onPC 2.5.1.1).
+        else if (presetOf(after, o.ref)?.d === 0) problems.push(`${o.ref} is empty.`)
+      }
     }
   }
   const written = scriptTargets(part.commands)

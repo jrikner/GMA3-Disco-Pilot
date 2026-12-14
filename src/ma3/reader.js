@@ -4,9 +4,10 @@
  * presets, used sequences with their names and cue counts, MAtricks, the presets in the block of
  * pools 1, 2, 4 and 21 (where Build stores its own), speed masters), and per fixture type the
  * Frost1 channel sets (name, DMX from) so Build knows which one is open.
- * ponytail: the frost walk (ModeDirect.DMXChannels, LogicalChannel.Attribute, ChannelSet.DMXFrom) is not
- * yet read on a console; when it reads nothing, the type gets no frost.
- * ponytail: a cue counts when its No is above 0 (cue 0 and the off cue left out); not yet read on a console.
+ * Read on onPC 2.5.1.1: the frost walk lists each type's Frost1 sets with DMXFrom in 24-bit steps (open 0 on
+ * one type, open 8421504 on another); a cue counts when its No is above 0 (cue 0 and the off cue left out:
+ * a 5-cue sequence read 5); `mats` counts recipe lines holding a MAtricks; a preset's `d` is the count
+ * GetPresetData gives (0 for a preset a blocked store left empty).
  *
  * It travels as command-line text (`Lua "..."` over OSC, the app's only way
  * in), so the source must survive the MA3 command line. Verified on onPC
@@ -220,15 +221,22 @@ local function read()
     local s = DataPool().Sequences[i]
     if s then
       push(seqUsed, i)
-      local cues = nil
+      local cues, mats = nil, nil
       pcall(function()
-        local n = 0
+        local n, m = 0, 0
         for _, c in ipairs(s:Children()) do
-          if c:GetClass() == 'Cue' and (c.No or 0) > 0 then n = n + 1 end
+          if c:GetClass() == 'Cue' and (c.No or 0) > 0 then
+            n = n + 1
+            for _, part in ipairs(c:Children()) do
+              for _, r in ipairs(part:Children()) do
+                if r:Get('MAtricks') then m = m + 1 end
+              end
+            end
+          end
         end
-        cues = n
+        cues, mats = n, m
       end)
-      push(seq, { no = i, name = s.Name, cues = cues })
+      push(seq, { no = i, name = s.Name, cues = cues, mats = mats })
     end
   end
   local mat, matSize = nil, nil
@@ -247,7 +255,11 @@ local function read()
       local pp = DataPool().PresetPools[k]
       for i = seqLo, seqHi do
         local p = pp[i]
-        if p then push(presets, { pool = k, no = i, name = p.Name }) end
+        if p then
+          local d = nil
+          pcall(function() d = GetPresetData(p, false, false).count end)
+          push(presets, { pool = k, no = i, name = p.Name, d = d })
+        end
       end
       push(presetPools, k)
     end)

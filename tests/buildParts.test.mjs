@@ -212,6 +212,26 @@ test('edit recipe mode opens and closes inside each sequence\'s own segment', ()
   }
 })
 
+test('a sequence whose recipe lines are short of their MAtricks, or an empty preset, is not complete', async () => {
+  const { segmentComplete, verifyPart } = await import('../src/ma3/buildParts.js')
+  const commands = commandsOf(session)
+  const { parts } = splitParts(commands, { max: 100000 })
+  const done = after(empty, commands)
+  const effect = parts[0].segments.find((s) => s.lines.some((c) => c.startsWith('Assign MAtricks ')))
+  const no = Number(effect.key.slice(4))
+  assert.ok(segmentComplete(effect, done))
+  // Cut after the last cue's store, before its Assign lines (seen order on onPC 2.5.1.1: store, then Assign).
+  const short = { ...done, seq: done.seq.map((s) => (s.no === no ? { ...s, mats: s.mats - 1 } : s)) }
+  assert.equal(segmentComplete(effect, short), false)
+  assert.match(verifyPart(parts[0], empty, short).join(' '), new RegExp(`Sequence ${no} has a MAtricks on \\d+ of \\d+ recipe lines`))
+  // A preset that a blocked store left empty still has its label.
+  const preset = parts[0].segments.find((s) => s.key.startsWith('def:Preset'))
+  const [pool, pno] = preset.key.slice(11).split('.').map(Number)
+  const hollow = { ...done, presets: done.presets.map((p) => (p.pool === pool && p.no === pno ? { ...p, d: 0 } : p)) }
+  assert.equal(segmentComplete(preset, hollow), false)
+  assert.match(verifyPart(parts[0], empty, hollow).join(' '), /is empty/)
+})
+
 test('the clobber check refuses the recipe shapes the console ignored', () => {
   for (const line of ['Preset 2.1', 'MAtricks 901', 'Cook Sequence 903 /Overwrite', 'Store Preset 1.903 /Universal /Overwrite']) {
     assert.ok(scriptProblems(['Preview On', line, 'Preview Off']).length, line)
