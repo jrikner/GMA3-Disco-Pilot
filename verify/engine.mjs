@@ -1,5 +1,8 @@
-// Sampled check of the engine invariants in the brief: tempo commands at most once per bar and never while the input
-// is silent; the section is always exactly one of verse, build, drop, breakdown (or none before any music).
+// Sampled check of the engine invariants: tempo commands are never closer than 500 ms and never go out while the
+// input is silent; a tempo that only wobbles is sent at most once per 5 s (issue 89); the section is always exactly
+// one of verse, build, drop, breakdown (or none before any music).
+// The first wording, "at most once per bar", was wrong: a jump of 8 BPM or more is a new track and goes out at
+// once, and a section that changes an effect's rate changes the speed master's value without the tempo changing.
 //   node verify/engine.mjs
 import assert from 'node:assert/strict'
 import { createLightingEngine } from '../src/engine/lightingEngine.js'
@@ -42,11 +45,35 @@ for (let seed = 1; seed <= 20; seed++) {
   check(`seed ${seed}: the section is always one of the four`, () => {
     for (const s of sections) assert.ok(s === null || SECTIONS.includes(s), `section ${s}`)
   })
-  check(`seed ${seed}: beat tempo sent at most once per bar`, () => {
+  check(`seed ${seed}: beat tempo commands are at least 500 ms apart`, () => {
     for (let k = 1; k < tempos.length; k++) {
       const gap = tempos[k].t - tempos[k - 1].t
-      const bar = 4 * 60000 / tempos[k - 1].bpm
-      assert.ok(gap >= bar, `${tempos[k - 1].command} at ${tempos[k - 1].t} ms, then ${tempos[k].command} ${gap} ms later (a bar is ${Math.round(bar)} ms)`)
+      assert.ok(gap >= 500, `${tempos[k - 1].command} at ${tempos[k - 1].t} ms, then ${tempos[k].command} ${gap} ms later`)
+    }
+  })
+}
+
+// A tempo that only wobbles (no jump, no octave flip, no silence): at most one send per 5 s after the first.
+for (let seed = 1; seed <= 10; seed++) {
+  const r = rng(seed)
+  let now = 0
+  const sent = []
+  const engine = createLightingEngine({ send: (command) => sent.push({ command, t: now }), now: () => now, setTimer: () => null, clearTimer: () => {} })
+  engine.configure({ plan, fallbackGenre: 'edm' })
+  engine.start()
+  sent.length = 0
+  const base = 100 + r() * 40
+  for (let i = 0; i < 1200; i++) {
+    now = i * 100
+    engine.onFrame({ isSilent: false, bpm: base + (r() - 0.5) * 3, tempoConfidence: 0.5, rms: 0.2, low: 0.2, isOnset: i % 5 === 0, onsetStrength: 0.5, spectralFlux: 0.5 })
+  }
+  const tempos = sent.filter((x) => /^Master 3\.1 At BPM/.test(x.command))
+  check(`wobble ${seed}: a wobbling tempo is sent at most once per 5 s`, () => {
+    // the first seconds hold the start-up sends (first tempo, the section settling); after that only the hold applies
+    const later = tempos.filter((x) => x.t >= 10000)
+    for (let k = 1; k < later.length; k++) {
+      const gap = later[k].t - later[k - 1].t
+      assert.ok(gap >= 5000, `${later[k - 1].command} at ${later[k - 1].t} ms, then ${later[k].command} ${gap} ms later`)
     }
   })
 }

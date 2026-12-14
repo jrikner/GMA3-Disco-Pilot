@@ -1,0 +1,69 @@
+$ node verify/engine.mjs
+mutate engine-invariants
+files src/engine/lightingEngine.js
+planted 25 of 1455 possible edits (sampled, seed 1, at most 25).
+killed    0. The check failed on a planted defect.
+survived  25. The check passed with the defect in place.
+invalid   0. The edit left code that does not parse, so it was not run.
+score     0 of 25 caught of the defects that ran, 0%.
+
+survivors. Each is a defect the check did not notice.
+  src/engine/lightingEngine.js:75  condition: profile.movementSpeed <= 0.1 becomes true
+  src/engine/lightingEngine.js:75  compare: <= becomes <
+  src/engine/lightingEngine.js:98  word: 'edm' becomes 'bpm'
+  src/engine/lightingEngine.js:182  number: 1 becomes 0
+  src/engine/lightingEngine.js:223  condition: !held becomes true
+  src/engine/lightingEngine.js:237  word: 'beam' becomes 'edm'
+  src/engine/lightingEngine.js:360  arithmetic: / becomes *
+  src/engine/lightingEngine.js:375  word: 'drop' becomes 'edm'
+  src/engine/lightingEngine.js:378  word: 'movement' becomes '-'
+  src/engine/lightingEngine.js:381  word: 'strobe' becomes 'edm'
+  src/engine/lightingEngine.js:383  word: 'strobe' becomes '-'
+  src/engine/lightingEngine.js:385  word: 'dimmer' becomes 'look'
+  src/engine/lightingEngine.js:391  arithmetic: + becomes -
+  src/engine/lightingEngine.js:397  compare: == becomes !=
+  src/engine/lightingEngine.js:446  operand: delete || !state.running
+  src/engine/lightingEngine.js:449  arithmetic: * becomes /
+  src/engine/lightingEngine.js:524  word: 'manual' becomes 'edm'
+  src/engine/lightingEngine.js:568  condition: state.dropConfirmed becomes true
+  src/engine/lightingEngine.js:625  condition: hitTimer becomes false
+  src/engine/lightingEngine.js:699  word: 'dimmer' becomes 'edm'
+  src/engine/lightingEngine.js:708  word: 'Strobe' becomes 'edm'
+  src/engine/lightingEngine.js:710  word: 'Effects' becomes 'look'
+  src/engine/lightingEngine.js:714  word: 'Effects' becomes '-'
+  src/engine/lightingEngine.js:724  word: 'layers' becomes '-'
+  src/engine/lightingEngine.js:727  word: 'bpm' becomes 'edm'
+
+next. Read each survivor: is it a gap in the check, or an edit that changes nothing? For a gap, add a case that fails with that defect in, then run this again. --min <percent> makes a lower score exit 1.
+
+What this cannot show. A survivor is a defect the check did not notice, or an edit that changes nothing a person could see (an equivalent defect). Only a reader can tell which.
+A count is about the defects planted and says nothing about the ones that were not.
+Edits are single and come from a fixed list, so a defect that needs two is not measured.
+The automatic edits read JavaScript and TypeScript. --edits takes a list of edits for any other language.
+
+every defect
+  survived  src/engine/lightingEngine.js:75  condition: profile.movementSpeed <= 0.1 becomes true
+  survived  src/engine/lightingEngine.js:75  compare: <= becomes <
+  survived  src/engine/lightingEngine.js:98  word: 'edm' becomes 'bpm'
+  survived  src/engine/lightingEngine.js:182  number: 1 becomes 0
+  survived  src/engine/lightingEngine.js:223  condition: !held becomes true
+  survived  src/engine/lightingEngine.js:237  word: 'beam' becomes 'edm'
+  survived  src/engine/lightingEngine.js:360  arithmetic: / becomes *
+  survived  src/engine/lightingEngine.js:375  word: 'drop' becomes 'edm'
+  survived  src/engine/lightingEngine.js:378  word: 'movement' becomes '-'
+  survived  src/engine/lightingEngine.js:381  word: 'strobe' becomes 'edm'
+  survived  src/engine/lightingEngine.js:383  word: 'strobe' becomes '-'
+  survived  src/engine/lightingEngine.js:385  word: 'dimmer' becomes 'look'
+  survived  src/engine/lightingEngine.js:391  arithmetic: + becomes -
+  survived  src/engine/lightingEngine.js:397  compare: == becomes !=
+  survived  src/engine/lightingEngine.js:446  operand: delete || !state.running
+  survived  src/engine/lightingEngine.js:449  arithmetic: * becomes /
+  survived  src/engine/lightingEngine.js:524  word: 'manual' becomes 'edm'
+  survived  src/engine/lightingEngine.js:568  condition: state.dropConfirmed becomes true
+  survived  src/engine/lightingEngine.js:625  condition: hitTimer becomes false
+  survived  src/engine/lightingEngine.js:699  word: 'dimmer' becomes 'edm'
+  survived  src/engine/lightingEngine.js:708  word: 'Strobe' becomes 'edm'
+  survived  src/engine/lightingEngine.js:710  word: 'Effects' becomes 'look'
+  survived  src/engine/lightingEngine.js:714  word: 'Effects' becomes '-'
+  survived  src/engine/lightingEngine.js:724  word: 'layers' becomes '-'
+  survived  src/engine/lightingEngine.js:727  word: 'bpm' becomes 'edm'
