@@ -100,7 +100,7 @@ export default function Dashboard() {
         updateOsc({
           ready: Boolean(result?.success),
           reachable: ping ? ping.success : null,
-          lastError: result?.success ? (ping.success ? null : 'grandMA3 did not answer') : (result?.error || 'Not connected'),
+          lastError: result?.success ? (ping.success ? null : /reply port/i.test(ping.error || '') ? ping.error : 'grandMA3 did not answer') : (result?.error || 'Not connected'),
         })
       }
       if (!cancelled) engine.start()
@@ -307,9 +307,9 @@ export default function Dashboard() {
           {consoleStatus.ready
             ? `Sending to ${osc.host}:${osc.port} · ${consoleStatus.sentCount} sent`
             : 'Console not connected'}
-          {consoleStatus.ready && osc.reachable === false && (
+          {consoleStatus.ready && (osc.reachable === false || /reply port/i.test(osc.lastError || '')) && (
             <span style={{ color: 'var(--orange)', marginLeft: 6 }} role="status">
-              {/lost/i.test(osc.lastError || '') ? 'Console lost, reconnecting…' : 'grandMA3 not answering'}
+              {/reply port/i.test(osc.lastError || '') ? 'Reply port in use' : /lost/i.test(osc.lastError || '') ? 'Console lost, reconnecting…' : 'grandMA3 not answering'}
             </span>
           )}
         </button>

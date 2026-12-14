@@ -1,6 +1,7 @@
 const { app, BrowserWindow, ipcMain, session, systemPreferences } = require('electron')
 const path = require('path')
 const { Client, Server } = require('node-osc')
+const { openReceive } = require('./oscReceive.cjs')
 const http = require('http')
 const https = require('https')
 const fs = require('fs')
@@ -338,26 +339,31 @@ ipcMain.handle('osc:disconnect', () => {
 
 // ── OSC Receive (for MA3 feedback) ──────────────────────────────────────────
 
-ipcMain.handle('osc:startReceive', (_, { port }) => {
-  try {
-    // One listener serves the show import, the console check and the live
-    // layout; asking again for the port that is already open must not drop it.
-    if (oscServer && oscServerPort === port) return { success: true }
-    closeOscServer()
-    oscServerPort = port
-    oscServer = new Server(port, '0.0.0.0', () => {
-      console.log(`OSC server listening on port ${port}`)
-    })
-    oscServer.on('message', (msg, rinfo) => {
-      if (mainWindow && !mainWindow.isDestroyed()) {
-        // `from` lets the app drop live-layout presses that do not come from the console.
-        mainWindow.webContents.send('osc:received', { address: msg[0], args: msg.slice(1), from: rinfo?.address || '' })
-      }
-    })
-    return { success: true }
-  } catch (err) {
-    return { success: false, error: err.message }
-  }
+async function startReceive(port) {
+  // One listener serves the show import, the console check and the live
+  // layout; asking again for the port that is already open must not drop it.
+  if (oscServer && oscServerPort === port) return { success: true }
+  closeOscServer()
+  oscServerPort = null
+  const opened = await openReceive(port, { createServer: (p) => new Server(p, '0.0.0.0') })
+  if (!opened.success) return opened
+  oscServer = opened.server
+  oscServerPort = port
+  oscServer.on('message', (msg, rinfo) => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      // `from` lets the app drop live-layout presses that do not come from the console.
+      mainWindow.webContents.send('osc:received', { address: msg[0], args: msg.slice(1), from: rinfo?.address || '' })
+    }
+  })
+  return { success: true }
+}
+
+// One at a time: two parts of the app asking at once must not probe the port the other just opened.
+let receiveQueue = Promise.resolve()
+ipcMain.handle('osc:startReceive', (_, { port } = {}) => {
+  const next = receiveQueue.then(() => startReceive(port))
+  receiveQueue = next.catch(() => {})
+  return next.catch((err) => ({ success: false, error: err.message }))
 })
 
 // ── File Save (LUA plugin download) ─────────────────────────────────────────

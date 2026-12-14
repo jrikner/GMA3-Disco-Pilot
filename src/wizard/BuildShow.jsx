@@ -121,7 +121,8 @@ export default function BuildShow() {
     const api = window.electronAPI
     if (!api?.oscStartReceive) return
     setLayoutState({ busy: true })
-    await api.oscStartReceive({ port: LIVE_PORT })
+    const listening = await api.oscStartReceive({ port: LIVE_PORT })
+    if (!listening?.success) { setLayoutState({ error: listening?.error || `Could not listen on port ${LIVE_PORT}.` }); return }
     let settle
     const answer = new Promise((resolve) => { settle = resolve })
     const stopListening = api.onOscReceived(({ address, args }) => {

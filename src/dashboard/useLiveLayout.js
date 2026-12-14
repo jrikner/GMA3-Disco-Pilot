@@ -55,7 +55,12 @@ export default function useLiveLayout({ enabled, white, controls }) {
       void oscClient.sendCmd(command, { action: 'layout' })
     }
 
-    void api.oscStartReceive({ port: LIVE_PORT })
+    void api.oscStartReceive({ port: LIVE_PORT }).then((listening) => {
+      // Presses from the console cannot arrive: say so where the operator looks.
+      if (listening?.success) return
+      oscClient.note(listening?.error || `Could not listen on port ${LIVE_PORT}.`)
+      useStore.getState().updateOsc({ lastError: listening?.error })
+    })
     const stopListening = api.onOscReceived(({ address, args, from }) => {
       if (address !== PRESS_ADDRESS) return
       const status = oscClient.getStatus()
