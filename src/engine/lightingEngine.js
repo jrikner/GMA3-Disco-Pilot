@@ -391,6 +391,8 @@ export function createLightingEngine({
         lockedGenre: state.lockedGenre,
         variant: state.variant,
         bpm: effectiveBpm(),
+        // The tempo last sent to the console: the held value, steady while the detector wobbles.
+        bpmSent: state.lastBpmSent == null ? null : Math.round(state.lastBpmSent),
         moverMode: state.moverMode,
         active: { ...state.active },
         blackout: state.blackout,

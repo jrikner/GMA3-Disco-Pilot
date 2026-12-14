@@ -95,6 +95,14 @@ function tileText(text) {
 }
 
 /**
+ * What the layout shows: the engine state with the tempo last sent to the
+ * console, not the detector's median, so the tempo hold also holds the tile.
+ */
+export function layoutView(engineState = {}, extras = {}) {
+  return { ...engineState, ...extras, bpm: engineState.bpmSent ?? 0 }
+}
+
+/**
  * What every tile shows for the current state of the show.
  * @returns {string[]} one `colour.text` entry per tile, in TILES order
  */

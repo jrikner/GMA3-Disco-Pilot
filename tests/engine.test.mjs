@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { createLightingEngine, listActions, lookHoldBeats, movementBpm } from '../src/engine/lightingEngine.js'
 import { buildShowPlan } from '../src/ma3/showPlan.js'
 import { getProfile } from '../src/profiles/genreProfiles.js'
+import { TILES, layoutView, statusCommand, tileStates } from '../src/ma3/liveLayout.js'
 
 const plan = buildShowPlan({
   fixtureGroups: [
@@ -248,4 +249,26 @@ test('action list covers every command the engine sent in a busy run', () => {
   const known = new Set(listActions(plan).map((a) => a.id))
   for (const s of sent) assert.ok(known.has(s.action), `unlisted action ${s.action}`)
   assert.equal(movementBpm(128, getProfile('hiphop')), 8)
+})
+
+test('the layout BPM tile follows the tempo sent, so a wobbling detector does not flood the console', () => {
+  const { engine, sent, advance } = rig()
+  engine.start()
+  const bpmTile = TILES.findIndex((t) => t.id === 'bpm')
+  let shown = tileStates(layoutView(engine.getState()))
+  let tileUpdates = 0
+  // 60 s of detector output wobbling between 127 and 129.9, ten frames a second; the layout ticks once a second.
+  for (let i = 1; i <= 600; i += 1) {
+    advance(100)
+    engine.onFrame(frame({ bpm: 127 + ((i * 7919) % 30) / 10 }))
+    if (i % 10 === 0) {
+      const states = tileStates(layoutView(engine.getState()))
+      if (statusCommand(states, shown) && states[bpmTile] !== shown[bpmTile]) tileUpdates += 1
+      shown = states
+    }
+  }
+  const tempoCommands = sent.filter((s) => s.action === 'bpm').length - 1 // after the one at start
+  assert.ok(tempoCommands <= 5, `${tempoCommands} tempo commands`)
+  assert.ok(tileUpdates <= tempoCommands, `${tileUpdates} tile updates for ${tempoCommands} tempo commands`)
+  assert.match(shown[bpmTile], new RegExp(`${engine.getState().bpmSent} BPM`))
 })

@@ -9,7 +9,7 @@ import { engine } from '../engine/show.js'
 import * as oscClient from '../osc/client.js'
 import { pickReplyAddress } from '../ma3/importShow.js'
 import {
-  applyPress, statusCommand, tileStates, KEEPALIVE_MS, LIVE_PORT, PRESS_ADDRESS,
+  applyPress, layoutView, statusCommand, tileStates, KEEPALIVE_MS, LIVE_PORT, PRESS_ADDRESS,
 } from '../ma3/liveLayout.js'
 
 const TICK_MS = 1000 // at most one status command a second reaches the console
@@ -35,13 +35,12 @@ export default function useLiveLayout({ enabled, white, controls }) {
     const push = () => {
       if (!oscClient.isReady()) return
       const { live, overrides } = useStore.getState()
-      const states = tileStates({
-        ...engine.getState(),
+      const states = tileStates(layoutView(engine.getState(), {
         manualBpm: overrides.manualBpm,
         disabled: overrides.disabledPhasers,
         white: whiteRef.current,
         capturing: live.isCapturing,
-      })
+      }))
       const full = Date.now() - lastFull >= KEEPALIVE_MS
       const status = oscClient.getStatus()
       const command = statusCommand(states, sent, {
