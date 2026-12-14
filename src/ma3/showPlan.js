@@ -653,7 +653,8 @@ export function parseScriptText(text = '') {
  * Commands that take the Disco Pilot objects off the console again: only the
  * sequences and MAtricks the console names with the app's own label (or that
  * label with the `#2` grandMA3 adds when the name is taken) (`dump` from the
- * show reader), one number at a time. Either layout's labels count, so a show
+ * show reader), one number at a time, and the speed masters it labelled back to
+ * their default name and level. Either layout's labels count, so a show
  * built with the other layout can be cleared too.
  */
 export function removalCommands(plan, dump) {
@@ -664,19 +665,29 @@ export function removalCommands(plan, dump) {
   for (const slot of [...LAYER_SLOTS, ...CUE_SLOTS]) {
     if (isOwnName(seqNames.get(start + slot.offset), slot.label)) sequences.add(start + slot.offset)
   }
-  const matricks = MATRICKS_POOL.map((v, i) => start + i).filter((no, i) => isOwnName(matNames.get(no), matricksLabel(MATRICKS_POOL[i])))
+  // Any variant's label in any slot of the block: a pool reordered since the build still leaves nothing behind.
+  const variantLabels = MATRICKS_POOL.map(matricksLabel)
+  const matricks = MATRICKS_POOL.map((v, i) => start + i).filter((no) => variantLabels.some((label) => isOwnName(matNames.get(no), label)))
   const numbers = [...sequences].sort((a, b) => a - b)
+  // A speed master Build claimed was default-named at its default level (the clobber check allows no other),
+  // so it goes back to exactly that: "Speed n" at 60 BPM.
+  const speed = new Map((dump?.speed || []).map((m) => [m.no, m.name]))
+  const masters = [...new Set([plan.speedMasters?.beat, plan.speedMasters?.move])]
+    .filter((no) => Object.values(SPEED_MASTER_LABELS).some((label) => isOwnName(speed.get(no), label)))
   // Every sequence off before the first delete, MAtricks last, one command a second (REMOVAL_INTERVAL_MS).
   return [
     ...numbers.map((no) => `Off Sequence ${no}`),
     ...numbers.map((no) => `Delete Sequence ${no} /NoConfirmation`),
     ...matricks.map((no) => `Delete MAtricks ${no} /NoConfirmation`),
+    ...masters.flatMap((no) => [`Label Master 3.${no} "Speed${no}"`, `Master 3.${no} At BPM 60`]),
   ]
 }
 
 /**
- * Pause between removal commands. onPC 2.5.1.1 quit (orderly, no crash report) right after a
- * removal sent at the build's 80 ms; it quit the same way mid-build with no removal in flight,
- * so the pace is a precaution, not a proven cause. A delete may take the console a while.
+ * Pause between removal commands. On onPC 2.5.1.1, removals sent 80 ms apart were followed by an
+ * exit (no crash report) twice, the second time 0.2 s after the last of 19. At 1000 ms, every removal
+ * tried survived (17, 2, and about 40 single deletes). onPC also exited once with nothing sent for
+ * a minute, and once mid-build at the moment it autosaved, so the pace is the safeguard that has
+ * held, not a proven cause.
  */
 export const REMOVAL_INTERVAL_MS = 1000

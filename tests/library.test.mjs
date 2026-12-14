@@ -190,9 +190,9 @@ test('beam: each attribute only on groups whose fixture type has it, every entry
     assert.deepEqual([...new Set(set.Spots)].sort(), ['Frost1', 'Gobo1', 'Iris', 'Prism1', 'Zoom'], `${entry.id}: every attribute on the spot`)
   }
   assert.ok(chunks.prism.includes('Attribute "Prism1" At ChannelSet 2'))
-  // iris is a percent of its channel function: 0 open (DMX 0), 100 closed
-  assert.ok(chunks.mid.includes('Attribute "Iris" At 0'), 'the default iris is open')
-  assert.ok(chunks.pin.includes('Attribute "Iris" At 80'), 'the pinspot closes the iris most of the way')
+  // iris is a percent of the aperture: 100 open, 0 smallest (read back on onPC 2.5.1.1)
+  assert.ok(chunks.mid.includes('Attribute "Iris" At 100'), 'the default iris is open (100 = largest aperture)')
+  assert.ok(chunks.pin.includes('Attribute "Iris" At 10'), 'the pinspot closes the iris most of the way')
   assert.ok(chunks['zoom-pulse'].includes('Attribute "Zoom" At SpeedMaster 1') && chunks['zoom-pulse'].includes('Step 2'))
   assert.equal(buildShowPlan({ fixtureGroups: [pars, { maGroupName: 'Gobos', attributes: { gobo: true } }] }).sequences.beam, 906, 'a gobo group alone has a beam layer')
 })

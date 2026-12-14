@@ -105,7 +105,19 @@ local function read()
     typeBySf[sfIndex] = idx
     return idx
   end
-  local groups = {}
+  local function fidOf(sfIndex)
+    local key = false
+    pcall(function()
+      local h, guard = GetSubfixture(sfIndex), 0
+      while h and guard < 6 and not h.FID do
+        h = h:Parent()
+        guard = guard + 1
+      end
+      if h and h.FID then key = tostring(h.FID) end
+    end)
+    return key
+  end
+  local groups, groupsOfFid = {}, {}
   for _, g in ipairs(DataPool().Groups:Children()) do
     pcall(function()
       local sd = g.SelectionData
@@ -115,6 +127,11 @@ local function read()
       for i = 1, n do
         local ti = typeOf(sd[i].sf_index)
         if ti then counts[ti] = (counts[ti] or 0) + 1 end
+        local fid = fidOf(sd[i].sf_index)
+        if fid then
+          groupsOfFid[fid] = groupsOfFid[fid] or {}
+          push(groupsOfFid[fid], g.No)
+        end
       end
       for ti, c in pairs(counts) do push(list, { ti, c }) end
       push(groups, { no = g.No, name = g.Name, n = n, t = list })
@@ -151,10 +168,10 @@ local function read()
   end
   for i, p in ipairs(DataPool().PresetPools[2]:Children()) do
     if i > 400 then break end
-    local covered, mode = {}, ''
+    local covered, reached, mode = {}, {}, ''
     pcall(function() mode = p:Get('PresetMode', Enums.Roles.Display) end)
     pcall(function()
-      local typeSeen = {}
+      local typeSeen, fidSeen, groupSeen = {}, {}, {}
       for _, e in pairs(GetPresetData(p, false, false)) do
         if type(e) == 'table' and e.ui_channel_index then
           local ch = GetUIChannel(e.ui_channel_index)
@@ -163,10 +180,20 @@ local function read()
             typeSeen[ti] = true
             push(covered, ti)
           end
+          local fid = ch and fidOf(ch.sf_index)
+          if fid and not fidSeen[fid] then
+            fidSeen[fid] = true
+            for _, no in ipairs(groupsOfFid[fid] or {}) do
+              if not groupSeen[no] then
+                groupSeen[no] = true
+                push(reached, no)
+              end
+            end
+          end
         end
       end
     end)
-    push(pos, { no = p.No, name = p.Name, m = mode, ty = covered })
+    push(pos, { no = p.No, name = p.Name, m = mode, ty = covered, gr = reached })
   end
   local seqUsed, seq = {}, {}
   for i = seqLo, seqHi do

@@ -161,8 +161,10 @@ function recommendPosition(dump) {
 }
 
 /**
- * Position presets per mover group: only presets that hold values for the group's
- * fixture type (or universal ones), never an unsafe name; position words first.
+ * Position presets per mover group: only presets that hold values for the group's own
+ * fixtures (`gr`; an older reader: for its fixture type, `ty`) or universal ones, never an
+ * unsafe name; position words first. A selective preset stored for other fixtures of the same
+ * type does nothing to the group (onPC 2.5.1.1: such cues stored no values for it).
  * Empty when the reader did not say which types a preset covers (an older reader).
  */
 function recommendGroupPositions(dump, groups) {
@@ -175,7 +177,8 @@ function recommendGroupPositions(dump, groups) {
   const out = {}
   for (const g of groups.filter((row) => row.attributes.pt)) {
     const list = dump.pos
-      .filter((p) => (/universal/i.test(p.m || '') || (p.ty || []).includes(g.typeIndex)) && !UNSAFE_POSITION.test(String(p.name ?? '').toLowerCase()))
+      .filter((p) => (/universal/i.test(p.m || '') || (Array.isArray(p.gr) ? p.gr.includes(g.no) : (p.ty || []).includes(g.typeIndex)))
+        && !UNSAFE_POSITION.test(String(p.name ?? '').toLowerCase()))
       .sort((a, b) => rank(a) - rank(b) || a.no - b.no)
       .slice(0, MAX_LOOK_POSITIONS)
     if (list.length) out[g.no] = list.map((p) => ({ preset: `2.${p.no}`, name: p.name }))
@@ -261,8 +264,9 @@ export function buildPatch(rec, { groupNos, useColors, usePosition, useNumbers }
     next.positionPreset = [rec.position, ...(rec.position.more || [])].map((p) => p.preset).join(', ')
   }
   if (usePosition) {
-    const own = picked.filter((g) => rec.groupPositions?.[g.no])
-    next.groupPositions = Object.fromEntries(own.map((g) => [g.maGroupName, rec.groupPositions[g.no].map((p) => p.preset).join(', ')]))
+    // A mover group no preset reaches gets none, rather than the shared list that does not reach it either.
+    const own = Object.keys(rec.groupPositions || {}).length ? picked.filter((g) => g.attributes.pt) : []
+    next.groupPositions = Object.fromEntries(own.map((g) => [g.maGroupName, (rec.groupPositions[g.no] || []).map((p) => p.preset).join(', ')]))
   }
   if (useNumbers) {
     for (const key of ['seqStart', 'beatSpeedMaster', 'moveSpeedMaster']) {

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { gotoCue, groupRef, speedMasterBpm, fillTemplate, quote } from '../src/ma3/commands.js'
+import { gotoCue, groupRef, sequenceLevel, speedMasterBpm, fillTemplate, quote } from '../src/ma3/commands.js'
 import {
   buildShowPlan, lookCue, parseScriptText, scriptToText, hslToRgbPercent, nearestNamedColor, removalCommands,
 } from '../src/ma3/showPlan.js'
@@ -188,4 +188,20 @@ test('positions per group: each mover group cycles through its own presets; none
   const none = buildShowPlan({ fixtureGroups: groups })
   assert.equal(none.sequences.position, null)
   assert.ok(none.sequences.movement != null, 'movement still works without positions')
+})
+
+test('no pool object name ends in a digit (grandMA3 counts a taken one up instead of adding #2)', () => {
+  const movers = { fixtureGroups: [{ maGroupName: 'Movers', attributes: { pt: true, rgb: true, dimmer: true, zoom: true } }] }
+  for (const looks of ['layers', 'cues']) {
+    const cmds = parseScriptText(scriptToText(buildShowPlan({ ...movers, show: { looks } }).script))
+    const names = cmds.map((c) => c.match(/^Label (?:Sequence \d+|MAtricks \d+|Master 3\.\d+) "([^"]*)"$/)?.[1]).filter(Boolean)
+    assert.ok(names.length > 5)
+    for (const name of names) assert.doesNotMatch(name, /\d$/, name)
+  }
+})
+
+test('a sequence master moves with an optional fade', () => {
+  assert.equal(sequenceLevel(905, 70), 'FaderMaster Sequence 905 At 70')
+  assert.equal(sequenceLevel(905, 0, 2.25), 'FaderMaster Sequence 905 At 0 Fade 2.25')
+  assert.equal(sequenceLevel(905, 140, -1), 'FaderMaster Sequence 905 At 100 Fade 0')
 })

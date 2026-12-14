@@ -9,7 +9,7 @@
  *   Goto Sequence 6 Cue 4 Fade 2        (sequence first: with the cue first, Fade is ignored on onPC 2.5.1)
  *   On Sequence 5 · Off Sequence 5      (On / Off keywords)
  *   Master 3.1 At BPM 42                (speed masters live in Master pool 3)
- *   FaderMaster Sequence 5 At 70        (a sequence's master level)
+ *   FaderMaster Sequence 5 At 70 Fade 2 (a sequence's master level, faded: read back moving over 2 s on onPC 2.5.1.1)
  */
 
 export const GENRES = ['techno', 'edm', 'hiphop', 'pop', 'eighties', 'latin', 'rock', 'corporate']
@@ -62,7 +62,15 @@ export function fillTemplate(template, values = {}) {
   ))
 }
 
-/** A sequence's master level, 0–100 (manual: keyword_fadermaster). */
-export function sequenceLevel(sequence, level) {
-  return `FaderMaster Sequence ${sequence} At ${Math.round(Math.max(0, Math.min(100, Number(level))))}`
+/**
+ * A sequence's master level, 0–100, optionally faded (manual: keyword_fadermaster).
+ * Read back on onPC 2.5.1.1: `At 20 Fade 3` moved the master 100 → 90 → 63 → 34 → 20 over 3 s;
+ * at 0 the sequence turns itself off (Auto Stop), and raising the master of a sequence that is off
+ * starts it at cue 1 (Auto Start), so send the Goto with or before it. A Goto with the master at 0
+ * runs the cue at 0. `Off Sequence n Fade t` is accepted, but the playback read back off within 0.4 s.
+ */
+export function sequenceLevel(sequence, level, fadeSeconds = null) {
+  const base = `FaderMaster Sequence ${sequence} At ${Math.round(Math.max(0, Math.min(100, Number(level))))}`
+  if (fadeSeconds == null || !Number.isFinite(fadeSeconds)) return base
+  return `${base} Fade ${trimNumber(Math.max(0, fadeSeconds))}`
 }
