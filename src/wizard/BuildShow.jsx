@@ -347,7 +347,7 @@ export default function BuildShow() {
         <p style={{ marginBottom: 12 }}>
           Sending stores the cues in <strong>Preview</strong>, so your programmer and the stage are left as they are.
           Do it during setup, not during the show. Build first checks the console: it only writes to
-          sequences and speed masters that are free or already Disco Pilot&apos;s.
+          numbers that are free or already Disco Pilot&apos;s.
         </p>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
           <button
