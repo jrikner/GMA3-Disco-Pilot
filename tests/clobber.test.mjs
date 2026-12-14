@@ -145,7 +145,7 @@ test('the build stops after Preview On unless the console confirms Preview', asy
  * stop after that many commands, `leaveAt` takes the console out of Preview after
  * that many, `offLost` drops the build's own Preview Off, `silent` never answers.
  */
-function fakeConsole({ stopAt = Infinity, leaveAt = Infinity, offLost = false, silent = false } = {}) {
+function fakeConsole({ stopAt = Infinity, leaveAt = Infinity, offLost = false, silent = false, missAnswer = 0 } = {}) {
   const io = { sent: [], offs: 0, preview: false, asked: 0 }
   io.run = async (part) => {
     let n = 0
@@ -159,7 +159,7 @@ function fakeConsole({ stopAt = Infinity, leaveAt = Infinity, offLost = false, s
     }
     return { success: true, sent: n }
   }
-  io.inPreview = async () => { io.asked += 1; return silent && io.preview ? null : io.preview }
+  io.inPreview = async () => { io.asked += 1; return io.asked === missAnswer || (silent && io.preview) ? null : io.preview }
   io.sendOff = async () => { io.offs += 1; io.preview = false }
   return io
 }
@@ -253,6 +253,11 @@ test('a build stops when the console leaves Preview part way through', async () 
   const clean = fakeConsole()
   assert.equal((await runBuild(commands, clean)).success, true)
   assert.equal(clean.asked, 3 + Math.ceil((commands.length - 1) / PREVIEW_RECHECK_EVERY) - 1)
+  // One answer lost mid-build: asked again, and the build carries on.
+  const lostOne = fakeConsole({ missAnswer: 3 })
+  assert.equal((await runBuild(commands, lostOne)).success, true)
+  assert.equal(lostOne.sent.length, commands.length)
+  assert.equal(lostOne.offs, 0)
 })
 
 test('a check belongs to the connection it was made on', () => {

@@ -203,7 +203,8 @@ export async function runBuild(commands, { run, inPreview, sendOff = async () =>
   // If the operator leaves Preview mid-build, the rest would reach the live programmer: stop.
   let sent = 1
   while (sent < commands.length) {
-    if (sent > 1 && await inPreview() !== true) {
+    // One lost answer is not a reason to stop half way: ask once more before giving up.
+    if (sent > 1 && await inPreview() !== true && await inPreview() !== true) {
       return rescue(sent, `The console left Preview during the build, so it stopped after ${sent} of ${commands.length} commands and sent Preview Off. Check the console before sending again.`)
     }
     const part = await run(commands.slice(sent, sent + PREVIEW_RECHECK_EVERY), sent)
