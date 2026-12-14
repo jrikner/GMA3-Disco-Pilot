@@ -3,9 +3,12 @@
  *
  * Audio: the browser's fake microphone plays public/test-audio (125 BPM with
  * three drops). Console: window.electronAPI is replaced by a recorder, so every
- * OSC message the app would put on the wire is captured and checked.
+ * OSC message the app would put on the wire is captured and checked. The fake
+ * console answers the ping (with its Preview state), the show reader (an empty
+ * show) and tracks Preview On/Off. The 24-cue layout runs the whole build; the
+ * layered layout is checked only up to its first part going out.
  *
- *   npm run build && npm run test:e2e
+ *   npx vite build && E2E_CHROMIUM=<chrome-headless-shell> npm run test:e2e
  */
 import { chromium } from 'playwright'
 import { preview } from 'vite'
@@ -21,6 +24,7 @@ const listenSeconds = Number(process.env.E2E_LISTEN_SECONDS || 50)
 
 const server = await preview({ root, preview: { port: 4179, strictPort: true }, logLevel: 'error' })
 const browser = await chromium.launch({
+  headless: true,
   executablePath: process.env.E2E_CHROMIUM || undefined,
   args: [
     '--use-fake-ui-for-media-stream',
@@ -37,20 +41,45 @@ page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()) })
 
 await page.addInitScript(() => {
   window.__osc = []
+  let preview = false // the fake console's Preview state, from the Preview On/Off it was sent
+  // What the build stored and labelled, so the read after each part finds it (buildParts.js). Kept in
+  // sessionStorage: a real console still holds the show after the app restarts.
+  const saved = JSON.parse(sessionStorage.getItem('fake-console') || '{}')
+  const seq = new Map((saved.seq || []).map((x) => [x.no, { ...x, cueSet: new Set(x.cues) }]))
+  const mat = new Map(saved.mat || []), presets = new Map(saved.presets || []), masters = new Map(saved.masters || [])
+  const save = () => sessionStorage.setItem('fake-console', JSON.stringify({
+    seq: [...seq.values()].map((x) => ({ no: x.no, name: x.name, cues: [...x.cueSet] })), mat: [...mat], presets: [...presets], masters: [...masters],
+  }))
+  const remember = (cmd) => {
+    let m
+    if ((m = cmd.match(/^Store Sequence (\d+) Cue (\d+)/))) { const s = seq.get(+m[1]) || { no: +m[1], name: '', cueSet: new Set() }; s.cueSet.add(m[2]); seq.set(s.no, s) }
+    else if ((m = cmd.match(/^Label Sequence (\d+) "([^"]*)"$/))) { const s = seq.get(+m[1]) || { no: +m[1], cueSet: new Set() }; s.name = m[2]; seq.set(s.no, s) }
+    else if ((m = cmd.match(/^Label MAtricks (\d+) "([^"]*)"$/))) mat.set(+m[1], { no: +m[1], name: m[2] })
+    else if ((m = cmd.match(/^Label Preset (\d+)\.(\d+) "([^"]*)"$/))) presets.set(m[1] + '.' + m[2], { pool: +m[1], no: +m[2], name: m[3] })
+    else if ((m = cmd.match(/^Label Master 3\.(\d+) "([^"]*)"$/))) masters.set(+m[1], m[2])
+    else return
+    save()
+  }
   window.electronAPI = {
     oscConnect: async () => ({ success: true, reachable: true, localAddresses: ['10.0.0.5'] }),
     oscSend: async (msg) => {
-      // Stand in for the console: answer the "are you there" ping, record everything else.
-      const ping = String(msg.args?.[0]).match(/p\('\/dp\/ping'\)\.\.p\(',ss'\)\.\.p\('(\w+)'\)/)
-      // ...and the show reader, with an empty show, so the clobber check passes.
-      const read = String(msg.args?.[0]).match(/f\('[^']+',\d+,'(\w+)'/)
+      const cmd = String(msg.args?.[0])
+      // Stand in for the console: answer the "are you there" ping with the version and whether it is in Preview,
+      const ping = cmd.match(/p\('\/dp\/ping'\)\.\.p\(',sss'\)\.\.p\('(\w+)'\)/)
+      // ...and the show reader: an empty show (default speed masters at their default level) plus what was built.
+      const read = cmd.match(/f\('[^']+',\d+,'(\w+)'/)
+      remember(cmd)
       const emptyShow = JSON.stringify({
-        v: 1, show: 'e2e', types: [], groups: [], color: [], pos: [], seqUsed: [], seq: [],
-        speed: Array.from({ length: 16 }, (_, i) => ({ no: i + 1, name: `Speed${i + 1}`, refs: 0 })),
+        v: 1, show: 'e2e', preview, types: [], groups: [{ no: 1, name: 'Movers' }, { no: 2, name: 'Pars' }], color: [], pos: [],
+        seqUsed: [...seq.keys()], seq: [...seq.values()].map((x) => ({ no: x.no, name: x.name, cues: x.cueSet.size })),
+        mat: [...mat.values()], matSize: 1000, presets: [...presets.values()], presetPools: [1, 2, 3, 4, 21],
+        speed: Array.from({ length: 16 }, (_, i) => ({ no: i + 1, name: masters.get(i + 1) ?? `Speed${i + 1}`, refs: 0, fader: 50 })),
       })
-      if (ping) setTimeout(() => window.__oscReceived?.({ address: '/dp/ping', args: [ping[1], '2.5.1.1'] }), 20)
+      if (cmd === 'Preview On') preview = true
+      if (cmd === 'Preview Off') preview = false
+      if (ping) setTimeout(() => window.__oscReceived?.({ address: '/dp/ping', args: [ping[1], '2.5.1.1', String(preview)] }), 20)
       else if (read) setTimeout(() => window.__oscReceived?.({ address: '/dp/import', args: [read[1], 1, 1, emptyShow] }), 20)
-      else if (!/^Lua "DP_SRC/.test(String(msg.args?.[0]))) window.__osc.push({ ...msg, t: Date.now() })
+      else if (!/^Lua "DP_SRC/.test(cmd)) window.__osc.push({ ...msg, t: Date.now() })
       return { success: true }
     },
     oscStartReceive: async () => ({ success: true }),
@@ -97,12 +126,30 @@ try {
   await page.getByText('Build the show').first().waitFor()
   await shot('3-build')
 
-  // Build stays off until the console check passes for these numbers.
-  assert.equal(await page.getByRole('button', { name: /Send to Console/ }).isDisabled(), true, 'build needs a console check')
+  // The layered layout (the default) is offered, gated until a check passes, and starts its first part.
+  const send = page.getByRole('button', { name: /Send to Console|Sending/ })
+  const checked = page.getByText('Console checked: the numbers Build writes are free.')
+  assert.equal(await page.getByLabel(/In layers/).isChecked(), true, 'the layered build is the default')
+  assert.equal(await send.isDisabled(), true, 'build needs a console check')
   await page.getByRole('button', { name: 'Check Console' }).click()
-  await page.getByText('Console checked: the numbers Build writes are free.').waitFor({ timeout: 10000 })
-  const before = (await osc()).length
-  await page.getByRole('button', { name: /Send to Console/ }).click()
+  await checked.waitFor({ timeout: 10000 })
+  let before = (await osc()).length
+  await send.click()
+  await page.waitForFunction((from) => window.__osc.slice(from).filter((m) => /^Store Preset /.test(m.args[0])).length >= 3, before, { timeout: 30000 })
+  await page.getByRole('button', { name: 'Stop', exact: true }).click()
+  await page.getByText(/Stopped after \d+ of \d+/).waitFor({ timeout: 30000 })
+  const layered = (await osc()).slice(before).map((m) => m.cmd)
+  assert.equal(layered[0], 'Preview On')
+  assert.equal(layered.at(-1), 'Preview Off', 'a build cut short leaves Preview')
+  console.log(`layered build: first part started, ${layered.length} commands before Stop`)
+
+  // The 24-cue layout: other numbers, so the check is needed again; then the whole build.
+  await page.getByLabel(/24 fixed look cues/).check()
+  assert.equal(await send.isDisabled(), true, 'another layout needs a new check')
+  await page.getByRole('button', { name: 'Check Console' }).click()
+  await checked.waitFor({ timeout: 10000 })
+  before = (await osc()).length
+  await send.click()
   await page.getByText(/Sent \d+ commands/).waitFor({ timeout: 120000 })
   const build = (await osc()).slice(before).map((m) => m.cmd)
   assert.ok(build.includes('Group "Movers"'), 'selects named group')
@@ -127,7 +174,8 @@ try {
   console.log(`detected BPM on screen: ${bpmText}`)
   console.log(cmds.map((c, i) => `  +${((live[i].t - t0) / 1000).toFixed(1)}s ${c}`).join('\n'))
 
-  assert.match(cmds[0], /^Goto Sequence 901 Cue \d+ Fade/, 'first thing on stage is a look')
+  // The send queue puts Offs first (the hit's Off), then the look.
+  assert.match(cmds.find((c) => !c.startsWith('Off ')), /^Goto Sequence 901 Cue \d+ Fade/, 'first thing on stage is a look')
   assert.ok(cmds.includes('On Sequence 902'), 'base intensity on')
   const tempos = cmds.filter((c) => c.startsWith('Master 3.1 At BPM')).map((c) => Number(c.split(' ').pop()))
   assert.ok(tempos.length >= 2, 'tempo sent and updated')
