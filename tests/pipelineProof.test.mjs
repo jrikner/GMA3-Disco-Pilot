@@ -8,36 +8,7 @@ import assert from 'node:assert/strict'
 import { startOfflineBPMDetector, feedBPMDetector, stopBPMDetector } from '../src/audio/bpmDetector.js'
 import { createLightingEngine } from '../src/engine/lightingEngine.js'
 import { buildShowPlan } from '../src/ma3/showPlan.js'
-
-const SR = 44100, BPM = 128, BEAT = 60 / BPM, BAR = 4 * BEAT
-const rng = (seed) => () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32)
-// planted section starts, in seconds: 16 bars verse, 8 breakdown, 8 build, then 16 of drop
-const AT = { breakdown: 16 * BAR, build: 24 * BAR, drop: 32 * BAR }
-
-/**
- * EDM-style: verse (kick + bass + hat), breakdown (pad only), build (riser noise + snare roll
- * doubling to 16ths), drop (kick + bass back, louder, with a lead). withDrop false: the build ends into the pad again.
- */
-function track({ withDrop = true } = {}) {
-  const out = new Float32Array(Math.floor(48 * BAR * SR)), r = rng(9)
-  for (let i = 0; i < out.length; i++) {
-    const t = i / SR, b = t / BEAT, ph = (b % 1) * BEAT
-    let s = 0.05 * Math.sin(2 * Math.PI * 440 * t) + 0.04 * Math.sin(2 * Math.PI * 660 * t) // pad
-    if (t < AT.breakdown || (withDrop && t >= AT.drop)) {
-      const g = t < AT.breakdown ? 0.6 : 1 // the drop is the loudest part
-      if (t >= AT.drop) s += 0.06 * Math.sign(Math.sin(2 * Math.PI * 330 * t)) // lead
-      s += g * 0.8 * Math.exp(-ph * 18) * Math.sin(2 * Math.PI * (50 + 80 * Math.exp(-ph * 30)) * ph) // kick
-      s += g * 0.25 * Math.sin(2 * Math.PI * 55 * t) * (1 - Math.exp(-ph * 20)) // sidechained bass
-      if (b % 1 >= 0.5 && b % 1 < 0.55) s += 0.1 * (r() * 2 - 1) // offbeat hat
-    } else if (t >= AT.build && t < AT.drop) {
-      const p = (t - AT.build) / (AT.drop - AT.build), div = p < 0.5 ? 1 : p < 0.75 ? 2 : 4
-      s += 0.08 * p * (r() * 2 - 1) // riser
-      s += 0.12 * Math.exp(-(((b * div) % 1) * BEAT / div) * 40) * (r() * 2 - 1) // snare roll
-    }
-    out[i] = s
-  }
-  return out
-}
+import { AT, BAR, SR, rng, track } from './fixtures/proofTrack.mjs'
 
 /** The samples through the offline detector into an engine: what it reported and sent after start. */
 function play(samples) {

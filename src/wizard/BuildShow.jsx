@@ -79,8 +79,11 @@ export default function BuildShow() {
     setProgress({ sent: 0, total: list.length, done: false })
     let base = 0
     let partLabel = null
+    // ponytail: test hook for the end-to-end test's instant fake console: no pacing between commands or
+    // parts. The read-back before and between parts is unchanged.
+    const fast = Boolean(window.__dpFastBuild)
     const run = (part, offset) => oscClient.runScript(part, {
-      intervalMs,
+      intervalMs: fast ? 1 : intervalMs,
       onProgress: (sent) => setProgress({ sent: base + offset + sent, total: list.length, done: false, part: partLabel }),
       shouldStop: () => stopRef.current,
     })
@@ -92,7 +95,7 @@ export default function BuildShow() {
       ? await sendInParts(list, {
         ...io,
         resume: interrupted === list.join('\n'),
-        pause: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+        pause: (ms) => new Promise((resolve) => setTimeout(resolve, fast ? 0 : ms)),
         onPart: (i, n, sentSoFar) => { base = sentSoFar; partLabel = n > 1 ? `part ${i + 1} of ${n}` : null },
       })
       : await sendChecked(list, { ...io, allowedRemoval: (dump) => removalCommands(plan, dump) })
