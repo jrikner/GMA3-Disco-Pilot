@@ -416,7 +416,6 @@ export function buildShowPlan(session = {}) {
     }
     ownPresets = own
 
-    if (movers.length && !positionCount) warnings.push('No position preset set — movers will move around their home position.')
     if (!colorGroups.length) warnings.push('No group has RGB or a colour wheel — looks will not change colour.')
     if (config.colorMode === 'rgb' && colorGroups.some((g) => !g.attributes?.rgb)) {
       warnings.push('Colour-wheel groups are skipped in RGB mode. Use "my colour presets" to include them.')
@@ -492,6 +491,7 @@ export function buildShowPlan(session = {}) {
 
     const pools = Object.values(PRESET_POOLS).map((pool) => own.filter((p) => p.ref.startsWith(`${pool}.`)).map((p) => p.ref)).filter((l) => l.length)
     warnings.push(`It also writes ${own.length} presets of its own: ${pools.map((l) => (l.length > 1 ? `${l[0]}–${l.at(-1).split('.')[1]}` : l[0])).join(', ')}, under the same check.`)
+    if (movers.length && !positionCount) warnings.push('No position preset set — movers will move around their home position.')
 
     // ── MAtricks variants: the pool objects the effect recipe lines refer to ─
     if (matricksNos.length) {
