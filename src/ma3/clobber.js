@@ -26,9 +26,13 @@ export function speedMasterUntouched(master) {
   return master.refs === 0 && DEFAULT_SPEED_NAME.test(master.name) && typeof master.fader === 'number' && Math.abs(master.fader - DEFAULT_SPEED_LEVEL) < 0.01
 }
 
+// Every label Build gives starts with this (showPlan.js). A script edited to label a number with the
+// operator's own name must not make that object count as Disco Pilot's.
+const APP_LABEL = /^DP /
+
 /** The app's label, or that label with the `#2` grandMA3 adds when another object already has the name. */
 export function isOwnName(name, label) {
-  return Boolean(label) && (name === label || (typeof name === 'string' && name.startsWith(`${label}#`) && /^\d+$/.test(name.slice(label.length + 1))))
+  return APP_LABEL.test(label ?? '') && (name === label || (typeof name === 'string' && name.startsWith(`${label}#`) && /^\d+$/.test(name.slice(label.length + 1))))
 }
 
 const NAME = '"[^"]*"'

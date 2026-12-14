@@ -115,6 +115,11 @@ test('clobber check against a real show dump', () => {
   assert.equal(checkTargets(suffixed, scriptTargets(commandsOf(free))).status, 'passed')
   assert.ok(isOwnName('DP Hit#12', 'DP Hit'))
   for (const name of ['DP Hit #2', 'DP Hit#', 'DP Hit#2x', 'DP Hitter', 'X DP Hit', undefined]) assert.ok(!isOwnName(name, 'DP Hit'), name)
+  // An edited script that labels a number with the operator's own name does not make it the app's.
+  const named = { ...dump, seq: [{ no: 901, name: 'Operator Looks' }] }
+  const edited = [...commandsOf(free).slice(0, -1), 'Label Sequence 901 "Operator Looks"', 'Preview Off']
+  assert.equal(isOwnName('Operator Looks', 'Operator Looks'), false)
+  assert.equal(checkTargets(named, scriptTargets(edited)).status, 'failed')
   // Phasers that use a speed master do not count as its references (onPC 2.5.1.1): a moved level fails, an unread one is unknown.
   const moved = checkTargets({ ...dump, speed: dump.speed.map((m) => (m.no === 5 ? { ...m, fader: 13 } : m)) }, scriptTargets(commandsOf(free)))
   assert.equal(moved.status, 'failed')
