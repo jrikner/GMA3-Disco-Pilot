@@ -7,6 +7,7 @@ import {
 import { BUILD_PLUGIN_FILE, generateLuaPlugin, generatePluginXml } from '../ma3/luaExport.js'
 import { importShow, pickReplyAddress, pingConsole } from '../ma3/importShow.js'
 import { buildGate, checkTargets, connectionKey, scriptTargets, sendChecked, targetsKey } from '../ma3/clobber.js'
+import { recordPassed } from '../ma3/sendGate.js'
 import {
   BUILT_ADDRESS, LIVE_PORT, PLUGIN_NAME, TILES, buildCommand, installCommands, liveConfig, parseBuilt,
   pluginSource, pluginXml, removeCommand,
@@ -58,6 +59,8 @@ export default function BuildShow() {
     if (!result.success) { setCheckError(result.error); return }
     lastCheck = { host: consoleId, key: targetsKey(targets), result: checkTargets(result.dump, targets), dump: result.dump }
     setCheckState(lastCheck)
+    // The dashboard may drive these numbers for the rest of the session (sendGate.js).
+    if (lastCheck.result.status === 'passed') recordPassed(consoleId, targets)
   }
 
   const push = async (list) => {

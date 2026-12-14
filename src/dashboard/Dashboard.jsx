@@ -14,12 +14,14 @@ import { setContextWeights } from '../audio/genreDetector.js'
 import { silentDefaultAlternative } from '../audio/capture.js'
 import { getProfile, TONIGHT_CONTEXTS } from '../profiles/genreProfiles.js'
 import { buildShowPlan } from '../ma3/showPlan.js'
-import { engine, onShowEvent } from '../engine/show.js'
+import { currentGate, engine, onShowEvent, setGateTargets } from '../engine/show.js'
+import { connectionKey } from '../ma3/clobber.js'
+import { gateStatus, onTrustChange, ownProblems, planTargets, recordVerified, setSendAnyway } from '../ma3/sendGate.js'
 import * as oscClient from '../osc/client.js'
 import useAudioPipeline, { MIN_INPUT_GAIN, MAX_INPUT_GAIN } from './useAudioPipeline.js'
 import ConsolePanel from './ConsolePanel.jsx'
 import useLiveLayout from './useLiveLayout.js'
-import { pingConsole } from '../ma3/importShow.js'
+import { importShow, pingConsole } from '../ma3/importShow.js'
 import { createConsoleWatch, PING_TIMEOUT_MS } from '../osc/heartbeat.js'
 import styles from './Dashboard.module.css'
 
@@ -76,6 +78,7 @@ export default function Dashboard() {
   // ── Engine lifecycle ──────────────────────────────────────────────────────
 
   useEffect(() => {
+    setGateTargets(planTargets(plan))
     engine.configure({
       plan,
       actions: session.actions || {},
@@ -238,6 +241,38 @@ export default function Dashboard() {
     window.addEventListener('keydown', handler)
     return () => window.removeEventListener('keydown', handler)
   }, [])
+
+  // ── Send gate: the app's sequences and speed masters only after a check ──
+
+  const [, setTrustVersion] = useState(0)
+  const [verifying, setVerifying] = useState(false)
+  const [verifyError, setVerifyError] = useState('')
+  useEffect(() => onTrustChange(() => setTrustVersion((v) => v + 1)), [])
+  const gate = gateStatus(currentGate())
+  const gateWasOk = useRef(gate.ok)
+  useEffect(() => {
+    // Commands held back while the gate was shut: put the whole show on the console now.
+    if (gate.ok && !gateWasOk.current) engine.resync()
+    gateWasOk.current = gate.ok
+  }, [gate.ok])
+
+  const verifyConsole = async () => {
+    setVerifying(true)
+    setVerifyError('')
+    const targets = planTargets(plan)
+    const numbers = targets.sequences.map((t) => t.no)
+    const result = await importShow(numbers.length ? { seqFrom: Math.min(...numbers), seqTo: Math.max(...numbers) } : {})
+    setVerifying(false)
+    if (!result.success) { setVerifyError(result.error || 'The console could not be read.'); return }
+    const problems = ownProblems(result.dump, targets)
+    if (problems.length) { setVerifyError(`Disco Pilot's sequences are not on the console: ${problems.join(' ')} Build the show in Setup first.`); return }
+    recordVerified(connectionKey(oscClient.getStatus()), targets)
+  }
+
+  const toggleSendAnyway = (on) => {
+    setSendAnyway(on)
+    oscClient.note(on ? 'Send anyway switched on by the operator: no console check' : 'Send anyway switched off')
+  }
 
   // ── Derived ───────────────────────────────────────────────────────────────
 
@@ -472,6 +507,21 @@ export default function Dashboard() {
       {/* Live controls */}
       <section className={`${styles.panel} ${styles.controlsPanel}`}>
         <h2 className={styles.panelTitle}>Live Controls</h2>
+        {(!gate.ok || gate.via === 'override') && (
+          <div className={styles.footnote} style={{ color: 'var(--orange)', marginBottom: 10 }} role="alert">
+            {gate.ok ? 'Sending anyway: the console was not checked for these numbers.' : gate.reason}
+            <div style={{ display: 'flex', gap: 10, alignItems: 'center', marginTop: 6, flexWrap: 'wrap' }}>
+              <button className={styles.btnSmall} disabled={verifying || !consoleStatus.ready} onClick={verifyConsole}>
+                {verifying ? 'Reading console…' : 'Verify Console'}
+              </button>
+              <label>
+                <input type="checkbox" checked={gate.via === 'override'} onChange={(e) => toggleSendAnyway(e.target.checked)} />
+                {' '}Send anyway
+              </label>
+            </div>
+            {verifyError && <div style={{ color: 'var(--red)', marginTop: 6 }}>{verifyError}</div>}
+          </div>
+        )}
         <div className={styles.overrideGrid}>
           <button className={`${styles.overrideBtn} ${overrides.manualBpm ? styles.active : ''}`} onClick={tap}>
             <span>{overrides.manualBpm ? `Tapped ${overrides.manualBpm} BPM` : 'Tap Tempo'}</span><kbd>Space</kbd>

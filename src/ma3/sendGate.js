@@ -1,0 +1,138 @@
+/**
+ * Dashboard send gate. The dashboard drives the app's sequences and speed
+ * masters (Go/On/Off, tempo) only once this session has a passed console check
+ * for exactly those numbers, or has read the console and found the app's own
+ * labels there. "Send anyway" is the operator's way out when the reader fails:
+ * off by default, kept in memory only (never saved), logged when used.
+ */
+
+import { isOwnName } from './clobber.js'
+import { SEQUENCE_SLOTS, SPEED_MASTER_LABELS } from './showPlan.js'
+
+/** The numbers the dashboard drives for a plan, with the labels Build gives them. */
+export function planTargets(plan) {
+  const sequences = SEQUENCE_SLOTS
+    .filter((slot) => plan?.sequences?.[slot.key] != null)
+    .map((slot) => ({ no: plan.sequences[slot.key], label: slot.label }))
+  const speedMasters = Object.entries(SPEED_MASTER_LABELS)
+    .filter(([key]) => plan?.speedMasters?.[key] != null)
+    .map(([key, label]) => ({ no: plan.speedMasters[key], label }))
+  return { sequences, speedMasters }
+}
+
+/** Numbers only: a check counts for exactly these sequences and speed masters. */
+export function numbersKey(targets) {
+  const nos = (list) => list.map((t) => t.no).sort((a, b) => a - b).join(',')
+  return `seq:${nos(targets.sequences)}|speed:${nos(targets.speedMasters)}`
+}
+
+/** Does this command name one of the targets' sequences or speed masters? */
+export function touchesTargets(command, targets) {
+  const text = String(command)
+  const seqs = new Set(targets.sequences.map((t) => t.no))
+  const masters = new Set(targets.speedMasters.map((t) => t.no))
+  for (const m of text.matchAll(/\bSequence (\d+)/gi)) if (seqs.has(Number(m[1]))) return true
+  for (const m of text.matchAll(/\bMaster 3\.(\d+)/gi)) if (masters.has(Number(m[1]))) return true
+  return false
+}
+
+/**
+ * Why a fresh read does not show the app's own sequences and speed masters at
+ * these numbers, or [] when it does.
+ */
+export function ownProblems(dump, targets) {
+  if (!dump) return ['The console has not been read.']
+  const problems = []
+  const names = new Map((dump.seq || []).map((s) => [s.no, s.name]))
+  for (const { no, label } of targets.sequences) {
+    if (!isOwnName(names.get(no), label)) problems.push(`Sequence ${no} is not ${label}.`)
+  }
+  for (const { no, label } of targets.speedMasters) {
+    const master = (dump.speed || []).find((m) => m.no === no)
+    if (!master || !isOwnName(master.name, label)) problems.push(`Speed master ${no} is not ${label}.`)
+  }
+  return problems
+}
+
+/**
+ * May the dashboard drive these targets? `passed` and `verified` are
+ * `{ host, key }` records of this session; `host` is the live connection key.
+ * Returns `{ ok, via, reason }`, via 'checked' | 'verified' | 'override'.
+ */
+export function gateStatus({ targets, host, passed = null, verified = null, override = false }) {
+  const key = numbersKey(targets)
+  if (passed && passed.host === host && passed.key === key) return { ok: true, via: 'checked', reason: '' }
+  if (verified && verified.host === host && verified.key === key) return { ok: true, via: 'verified', reason: '' }
+  if (override) return { ok: true, via: 'override', reason: '' }
+  const seq = targets.sequences.map((t) => t.no)
+  const what = [
+    seq.length ? `sequences ${Math.min(...seq)}–${Math.max(...seq)}` : '',
+    targets.speedMasters.length ? `speed masters ${targets.speedMasters.map((t) => t.no).join(' and ')}` : '',
+  ].filter(Boolean).join(' or ')
+  return {
+    ok: false,
+    via: null,
+    reason: `Not sending to ${what}: this console has not been checked for them this session. `
+      + 'Check the console in Setup → Build, or press Verify Console if Build already ran. '
+      + 'If the console cannot be read, tick Send anyway.',
+  }
+}
+
+/** Should this one command go out? `{ send, via }`; commands that name none of the targets always go. */
+export function dashboardDecision(command, gate) {
+  if (!touchesTargets(command, gate.targets)) return { send: true, via: 'free' }
+  const status = gateStatus(gate)
+  return { send: status.ok, via: status.via }
+}
+
+/**
+ * The engine's sender, gated. `getGate()` gives the current gate input; `note`
+ * writes the app log. The first command let through by Send anyway is logged.
+ */
+export function createGatedSend({ send, note, getGate }) {
+  let overrideLogged = false
+  let blocked = 0
+  const gatedSend = (command, action) => {
+    const decision = dashboardDecision(command, getGate())
+    if (!decision.send) { blocked += 1; return false }
+    if (decision.via === 'override' && !overrideLogged) {
+      overrideLogged = true
+      note('Send anyway: sending to Disco Pilot sequences and speed masters without a console check')
+    }
+    send(command, action)
+    return true
+  }
+  gatedSend.blockedCount = () => blocked
+  gatedSend.resetOverrideLog = () => { overrideLogged = false }
+  return gatedSend
+}
+
+// ── This session's record (memory only, never saved) ─────────────────────────
+
+const trust = { passed: null, verified: null, override: false }
+const listeners = new Set()
+const changed = () => { for (const listener of listeners) listener() }
+
+export function getTrust() {
+  return { ...trust }
+}
+
+export function recordPassed(host, targets) {
+  trust.passed = { host, key: numbersKey(targets) }
+  changed()
+}
+
+export function recordVerified(host, targets) {
+  trust.verified = { host, key: numbersKey(targets) }
+  changed()
+}
+
+export function setSendAnyway(on) {
+  trust.override = Boolean(on)
+  changed()
+}
+
+export function onTrustChange(listener) {
+  listeners.add(listener)
+  return () => listeners.delete(listener)
+}

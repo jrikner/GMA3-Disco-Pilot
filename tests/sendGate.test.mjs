@@ -1,0 +1,80 @@
+/**
+ * The dashboard drives the app's sequences and speed masters only after a
+ * passed console check this session, a fresh read showing the app's own labels,
+ * or the operator's Send anyway.
+ */
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { createLightingEngine } from '../src/engine/lightingEngine.js'
+import { buildShowPlan } from '../src/ma3/showPlan.js'
+import { createGatedSend, gateStatus, numbersKey, ownProblems, planTargets } from '../src/ma3/sendGate.js'
+
+const plan = buildShowPlan({
+  fixtureGroups: [
+    { maGroupName: 'Movers', attributes: { pt: true, rgb: true } },
+    { maGroupName: 'Pars', attributes: { rgb: true } },
+  ],
+})
+const targets = planTargets(plan)
+const HOST = '192.168.1.50:8000#1'
+
+/** A started engine whose commands go through the gate; returns what reached the console and the log. */
+function showWith(trust) {
+  const sent = []
+  const log = []
+  const send = createGatedSend({
+    send: (command) => sent.push(command),
+    note: (text) => log.push(text),
+    getGate: () => ({ targets, host: HOST, ...trust }),
+  })
+  const engine = createLightingEngine({ send, now: () => 1_000_000, setTimer: () => null, clearTimer: () => {} })
+  engine.configure({ plan, fallbackGenre: 'pop' })
+  engine.start()
+  return { sent, log, send }
+}
+
+test('the dashboard drives the app\'s numbers only with a check, a verified read or Send anyway', () => {
+  assert.deepEqual(targets.sequences.map((t) => t.no), [901, 902, 903, 904, 905, 906, 907])
+  assert.deepEqual(targets.speedMasters.map((t) => t.no), [1, 2])
+
+  // No check: nothing that names the app's sequences or speed masters goes out.
+  const none = showWith({})
+  assert.deepEqual(none.sent, [])
+  assert.ok(none.send.blockedCount() > 0)
+  assert.match(gateStatus({ targets, host: HOST }).reason, /sequences 901–907 or speed masters 1 and 2[\s\S]*Send anyway/)
+
+  // A passed check for exactly these numbers on this connection: it sends.
+  const passed = showWith({ passed: { host: HOST, key: numbersKey(targets) } })
+  assert.ok(passed.sent.includes('On Sequence 902'))
+  assert.ok(passed.sent.includes('Master 3.1 At BPM 120'))
+  assert.deepEqual(passed.log, [])
+  // ... but not one for other numbers, or from another connection.
+  assert.deepEqual(showWith({ passed: { host: HOST, key: 'seq:910|speed:1,2' } }).sent, [])
+  assert.deepEqual(showWith({ passed: { host: '192.168.1.50:8000#2', key: numbersKey(targets) } }).sent, [])
+
+  // The app's own labelled sequences verified by a fresh read: it sends.
+  const verified = showWith({ verified: { host: HOST, key: numbersKey(targets) } })
+  assert.ok(verified.sent.includes('On Sequence 902'))
+
+  // Send anyway: it sends and says so in the log, once.
+  const anyway = showWith({ override: true })
+  assert.ok(anyway.sent.includes('On Sequence 902'))
+  assert.equal(anyway.log.length, 1)
+  assert.match(anyway.log[0], /Send anyway/)
+
+  // Commands that name none of the app's numbers (the operator's own) always go.
+  const free = createGatedSend({ send: () => {}, note: () => {}, getGate: () => ({ targets, host: HOST }) })
+  assert.equal(free('Go+ Sequence 12', 'look:pop:1'), true)
+  assert.equal(free('Master 3.5 At BPM 120', 'bpm'), true)
+  assert.equal(free('Goto Sequence 901 Cue 41', 'look:pop:1'), false)
+})
+
+test('a fresh read verifies only the app\'s own labels at every number', () => {
+  const seq = targets.sequences.map((t) => ({ no: t.no, name: t.label }))
+  const speed = [{ no: 1, name: 'DP Beat' }, { no: 2, name: 'DP Move#2' }]
+  assert.deepEqual(ownProblems({ seq, speed }, targets), [])
+  assert.match(ownProblems({ seq: seq.map((s) => (s.no === 903 ? { ...s, name: 'Song A' } : s)), speed }, targets).join(' '), /Sequence 903/)
+  assert.match(ownProblems({ seq, speed: [{ no: 1, name: 'Speed1' }, speed[1]] }, targets).join(' '), /Speed master 1/)
+  assert.match(ownProblems({ seq: seq.slice(1), speed }, targets).join(' '), /Sequence 901/)
+  assert.deepEqual(ownProblems(null, targets), ['The console has not been read.'])
+})
