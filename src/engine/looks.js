@@ -134,7 +134,9 @@ export const DIMMER_POOL = [
 export const BEAM_FLAGS = { Zoom: 'zoom', Iris: 'iris', Gobo1: 'gobo', Prism1: 'prism', Frost1: 'frost' }
 // ponytail: channel set 1 is taken as "open" on gobo and prism wheels (the usual GDTF order); read the
 // fixture type's channel sets if a rig shows otherwise.
-export const BEAM_DEFAULTS = { Zoom: 25, Iris: 100, Gobo1: { set: 1 }, Prism1: { set: 1 }, Frost1: 0 }
+// Iris is a percent of its channel function, which starts open at DMX 0 and ends closed (a GDTF spot
+// type read offline: set "open" at 0, "close" at the top), so 0 is open and 100 closed.
+export const BEAM_DEFAULTS = { Zoom: 25, Iris: 0, Gobo1: { set: 1 }, Prism1: { set: 1 }, Frost1: 0 }
 export const BEAM_POOL = [
   { id: 'tight', label: 'Tight beam', genres: ANY, energy: ['medium', 'wild'], needs: 'zoom', values: { Zoom: 10 } },
   { id: 'wide', label: 'Wide beam', genres: ANY, energy: ['calm', 'medium'], needs: 'zoom', values: { Zoom: 60 } },
@@ -143,7 +145,7 @@ export const BEAM_POOL = [
   { id: 'gobo', label: 'Gobo', genres: ANY, energy: ['calm', 'medium'], values: { Gobo1: { set: 2 }, Zoom: 20 } },
   { id: 'gobo-alt', label: 'Second gobo', genres: ['techno', 'edm', 'rock', 'hiphop', 'eighties'], energy: ['medium', 'wild'], values: { Gobo1: { set: 3 }, Zoom: 30 } },
   { id: 'prism', label: 'Prism', genres: ['edm', 'pop', 'eighties', 'latin', 'hiphop', 'rock'], energy: ['medium', 'wild'], values: { Prism1: { set: 2 }, Zoom: 15 } },
-  { id: 'pin', label: 'Iris pinspot', genres: ['techno', 'edm', 'rock', 'corporate'], energy: ['calm', 'medium', 'wild'], values: { Iris: 20, Zoom: 10 } },
+  { id: 'pin', label: 'Iris pinspot', genres: ['techno', 'edm', 'rock', 'corporate'], energy: ['calm', 'medium', 'wild'], values: { Iris: 80, Zoom: 10 } },
   { id: 'frost-wash', label: 'Frosted wash', genres: ANY, energy: ['calm', 'medium'], values: { Frost1: 100, Zoom: 60 } },
   { id: 'gobo-frost', label: 'Soft gobo texture', genres: ['hiphop', 'corporate', 'latin', 'pop', 'eighties'], energy: ['calm', 'medium'], values: { Gobo1: { set: 2 }, Frost1: 40, Zoom: 40 } },
   { id: 'prism-gobo', label: 'Prism through a gobo', genres: ['techno', 'edm', 'rock'], energy: ['wild'], values: { Prism1: { set: 2 }, Gobo1: { set: 3 }, Zoom: 25 } },
