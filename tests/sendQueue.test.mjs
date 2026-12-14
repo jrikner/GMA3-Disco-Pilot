@@ -61,3 +61,15 @@ test('a hit clears a queued command for its own sequence, and a quiet queue send
   c.run(0)
   assert.equal(sent.at(-1), 'On Sequence 902')
 })
+
+test("a layer's Goto stays ahead of its master raise when either is replaced in the queue", () => {
+  const c = clock()
+  const sent = []
+  const send = createSendQueue({ send: (command) => sent.push(command), now: c.now, setTimer: c.setTimer })
+  send('FaderMaster Sequence 904 At 0 Fade 2', 'off:movement') // a fade out still queued
+  send('Goto Sequence 904 Cue 101 Fade 0.8', 'movement:circle:spread')
+  send('FaderMaster Sequence 904 At 100 Fade 0.8', 'level:movement') // replaces the fade out
+  send('Goto Sequence 904 Cue 102 Fade 0.8', 'movement:circle:unison') // replaces the Goto, in its place
+  c.run(1000)
+  assert.deepEqual(sent, ['Goto Sequence 904 Cue 102 Fade 0.8', 'FaderMaster Sequence 904 At 100 Fade 0.8'])
+})

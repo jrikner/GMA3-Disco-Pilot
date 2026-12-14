@@ -132,10 +132,15 @@ test('movement: a genre with a small effect size gets small forms', () => {
 })
 
 test('movement: a 4-step form is stored with all four steps and its measure on both axes', () => {
-  const cmds = commandsOf({ fixtureGroups: REFERENCE_RIG })
-  const at = cmds.indexOf(`Store Sequence 904 Cue ${effectCue(MOVEMENT_POOL, 'figure8', 'wings4')} /Overwrite`)
+  const plan = buildShowPlan({ fixtureGroups: REFERENCE_RIG })
+  const cmds = plan.script.filter((l) => l.type === 'cmd').map((l) => l.text)
+  const cue = cmds.indexOf(`Store Sequence 904 Cue ${effectCue(MOVEMENT_POOL, 'figure8', 'wings4')} /Overwrite`)
+  const figure8 = plan.presets.find((p) => p.label === 'DP Figure of eight').ref
+  assert.ok(cmds.slice(cmds.lastIndexOf('ClearSelection', cue), cue).includes(`MAtricks ${901 + MATRICKS_POOL.findIndex((m) => m.id === 'wings4')}`))
+  assert.ok(cmds.slice(cmds.lastIndexOf('ClearSelection', cue), cue).includes(`Preset ${figure8}`))
+  // the form itself is the app's own phaser preset
+  const at = cmds.indexOf(`Store Preset ${figure8} /Universal /Overwrite`)
   const chunk = cmds.slice(cmds.lastIndexOf('ClearActive', at), at)
-  assert.ok(chunk.includes(`MAtricks ${901 + MATRICKS_POOL.findIndex((m) => m.id === 'wings4')}`))
   for (const line of ['Step 2', 'Step 3', 'Step 4', 'Attribute "Pan" At Measure 2', 'Attribute "Tilt" At Measure 2', 'Attribute "Tilt" At Relative 10']) assert.ok(chunk.includes(line), line)
   assert.equal(chunk.at(-1), 'Step 1')
 })
@@ -157,17 +162,20 @@ test('dimmer: at least 10 effects on the beat master at musical rates; the hit o
 })
 
 test('beam: each attribute only on groups whose fixture type has it, every entry sets them all', () => {
-  const spot = { maGroupName: 'Spots', attributes: { pt: true, zoom: true, gobo: true, prism: true, iris: true, frost: true } }
+  const spot = { maGroupName: 'Spots', attributes: { pt: true, zoom: true, gobo: true, prism: true, iris: true, frost: true, frostOpen: { set: 1, low: true } } }
   const wash = { maGroupName: 'Wash', attributes: { pt: true, rgb: true, zoom: true } }
   const gobos = { maGroupName: 'Gobos', attributes: { pt: true, gobo: true } }
   const plan = buildShowPlan({ fixtureGroups: [spot, wash, gobos, pars] })
   const cmds = plan.script.filter((l) => l.type === 'cmd').map((l) => l.text)
   assert.deepEqual(scriptProblems(['Preview On', ...cmds.slice(1, -1), 'Preview Off']), [])
-  const seq = plan.sequences.beam
+  // each beam entry is the app's own preset (global: per fixture type), referred to by the beam cue
   const chunks = {}
-  cmds.forEach((c, i) => {
-    const m = c.match(new RegExp(`^Store Sequence ${seq} Cue (\\d+) `))
-    if (m) chunks[BEAM_POOL[Number(m[1]) - 1].id] = cmds.slice(cmds.lastIndexOf('ClearActive', i), i)
+  BEAM_POOL.forEach((entry) => {
+    const ref = plan.presets.find((p) => p.label === `DP ${entry.label}`).ref
+    const i = cmds.indexOf(`Store Preset ${ref} /Global /Overwrite`)
+    chunks[entry.id] = cmds.slice(cmds.lastIndexOf('ClearActive', i), i)
+    const cue = cmds.indexOf(`Store Sequence ${plan.sequences.beam} Cue ${BEAM_POOL.indexOf(entry) + 1} /Overwrite`)
+    assert.ok(cmds.slice(cmds.lastIndexOf('ClearSelection', cue), cue).includes(`Preset ${ref}`), entry.id)
   })
   assert.equal(Object.keys(chunks).length, BEAM_POOL.length)
   /** attribute lines set while a group is selected */
@@ -190,9 +198,9 @@ test('beam: each attribute only on groups whose fixture type has it, every entry
     assert.deepEqual([...new Set(set.Spots)].sort(), ['Frost1', 'Gobo1', 'Iris', 'Prism1', 'Zoom'], `${entry.id}: every attribute on the spot`)
   }
   assert.ok(chunks.prism.includes('Attribute "Prism1" At ChannelSet 2'))
-  // iris is a percent of its channel function: 0 open (DMX 0), 100 closed
-  assert.ok(chunks.mid.includes('Attribute "Iris" At 0'), 'the default iris is open')
-  assert.ok(chunks.pin.includes('Attribute "Iris" At 80'), 'the pinspot closes the iris most of the way')
+  // iris is a percent of the aperture: 100 open, 0 smallest (read back on onPC 2.5.1.1)
+  assert.ok(chunks.mid.includes('Attribute "Iris" At 100'), 'the default iris is open (100 = largest aperture)')
+  assert.ok(chunks.pin.includes('Attribute "Iris" At 10'), 'the pinspot closes the iris most of the way')
   assert.ok(chunks['zoom-pulse'].includes('Attribute "Zoom" At SpeedMaster 1') && chunks['zoom-pulse'].includes('Step 2'))
   assert.equal(buildShowPlan({ fixtureGroups: [pars, { maGroupName: 'Gobos', attributes: { gobo: true } }] }).sequences.beam, 906, 'a gobo group alone has a beam layer')
 })

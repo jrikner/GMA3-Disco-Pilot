@@ -12,6 +12,8 @@
  *     block; anything else (ClearAll, Delete, Copy, a Macro…) is refused
  */
 
+import { BEAM_POOL, DIMMER_POOL, MOVEMENT_POOL, STROBE } from '../engine/looks.js'
+
 // The block the reader looks at when it is not told otherwise (reader.js).
 export const DEFAULT_CHECKED_RANGE = [901, 1200]
 
@@ -35,6 +37,16 @@ export function isOwnName(name, label) {
   return APP_LABEL.test(label ?? '') && (name === label || (typeof name === 'string' && name.startsWith(`${label}#`) && /^\d+$/.test(name.slice(label.length + 1))))
 }
 
+/**
+ * Any name the layered build can give a preset, whatever slot it sits in, so a changed palette or a
+ * longer pool still rebuilds over, and removes, what an earlier build stored (as for MAtricks, 5e96e3f).
+ */
+const PRESET_LABELS = ['DP Full', ...[...DIMMER_POOL, STROBE, ...MOVEMENT_POOL, ...BEAM_POOL].map((e) => `DP ${e.label}`)]
+export function isOwnPresetName(name) {
+  const rgb = typeof name === 'string' && name.match(/^DP RGB \d+\/\d+\/\d+ mix/)?.[0]
+  return PRESET_LABELS.some((label) => isOwnName(name, label)) || (rgb ? isOwnName(name, rgb) : false)
+}
+
 const NAME = '"[^"]*"'
 const NUMBER = '-?\\d+(?:\\.\\d+)?'
 // Every command shape buildShowPlan writes between Preview On and Preview Off.
@@ -55,6 +67,13 @@ const ALLOWED = [
   'Store MAtricks \\d+ /Overwrite',
   `Label MAtricks \\d+ ${NAME}`,
   'MAtricks \\d+',
+  // Presets and recipes, layered layout (manual: keyword_store with /Universal and /Global, keyword_label,
+  // edit-recipe-mode, keyword_editrecipe, keyword_cook). Unproven on a console.
+  'Store Preset \\d+\\.\\d+ /(?:Universal|Global) /Overwrite',
+  `Label Preset \\d+\\.\\d+ ${NAME}`,
+  'Preset \\d+\\.\\d+',
+  'EditRecipe',
+  'Cook Sequence \\d+ /Overwrite',
 ].map((shape) => new RegExp(`^${shape}$`))
 
 /** Why a command list may not be sent or exported, or [] when it may. */
@@ -78,6 +97,9 @@ export function scriptTargets(commands = []) {
   const sequences = new Map()
   const speedMasters = new Map()
   const matricks = new Map()
+  const presets = new Map()
+  const refs = new Set()
+  const groups = new Set()
   const add = (map, no, label = null) => { if (!map.has(no) || label) map.set(no, label ?? map.get(no) ?? null) }
   for (const command of commands) {
     const text = String(command).trim()
@@ -90,14 +112,31 @@ export function scriptTargets(commands = []) {
     for (const m of text.matchAll(/\bMAtricks (\d+)/gi)) add(matricks, Number(m[1]))
     const matLabel = text.match(/^Label MAtricks (\d+) "([^"]*)"$/i)
     if (matLabel) add(matricks, Number(matLabel[1]), matLabel[2])
+    const preStore = text.match(/^Store Preset (\d+\.\d+) /i)
+    if (preStore) add(presets, preStore[1])
+    const preLabel = text.match(/^Label Preset (\d+\.\d+) "([^"]*)"$/i)
+    if (preLabel) add(presets, preLabel[1], preLabel[2])
+    const preUse = text.match(/^(?:At )?Preset (\d+\.\d+)$/i)
+    if (preUse) refs.add(preUse[1])
+    const group = text.match(/^Group (.+)$/)
+    if (group) groups.add(group[1])
   }
   const list = (map) => [...map].sort((a, b) => a[0] - b[0]).map(([no, label]) => ({ no, label }))
-  return { sequences: list(sequences), speedMasters: list(speedMasters), matricks: list(matricks) }
+  const byRef = (a, b) => a[0].localeCompare(b[0], 'en', { numeric: true })
+  return {
+    sequences: list(sequences),
+    speedMasters: list(speedMasters),
+    matricks: list(matricks),
+    presets: [...presets].sort(byRef).map(([no, label]) => ({ no, label })),
+    // presets used but not stored here (the operator's), and the groups the script selects
+    presetRefs: [...refs].filter((ref) => !presets.has(ref)).sort(),
+    groups: [...groups].sort(),
+  }
 }
 
 export function targetsKey(targets) {
   const part = (list = []) => list.map((t) => `${t.no}=${t.label ?? ''}`).join(',')
-  return `seq:${part(targets.sequences)}|speed:${part(targets.speedMasters)}|mat:${part(targets.matricks)}`
+  return `seq:${part(targets.sequences)}|speed:${part(targets.speedMasters)}|mat:${part(targets.matricks)}|pre:${part(targets.presets)}`
 }
 
 /**
@@ -137,6 +176,33 @@ export function checkTargets(dump, targets) {
     else if (typeof master.fader !== 'number') unknown.push(`The level of speed master ${no} (${master.name}) was not read.`)
     else if (!speedMasterUntouched(master)) failed.push(`Speed master ${no} (${master.name}) has been moved (level ${master.fader}), so something may use it.`)
   }
+  // The app's own presets: an empty slot or the app's label, in pools the reader read (`presets`).
+  for (const { no, label } of targets.presets || []) {
+    const [pool, index] = no.split('.').map(Number)
+    if (!dump.presets) unknown.push(`Preset ${no} could not be read.`)
+    else if (!(dump.presetPools || []).includes(pool)) unknown.push(`Preset pool ${pool} was not read.`)
+    else if (index < first || index > last) unknown.push(`Preset ${no} is outside the checked block ${first}–${last}.`)
+    else {
+      const there = dump.presets.find((p) => p.pool === pool && p.no === index)
+      if (there && !(isOwnName(there.name, label) || (label != null && isOwnPresetName(label) && isOwnPresetName(there.name)))) {
+        failed.push(`Preset ${no} already holds "${there.name}".`)
+      }
+    }
+  }
+  // The operator's presets and groups a recipe refers to must be there, or the line cooks nothing.
+  const known = { 2: dump.pos, 4: dump.color }
+  for (const ref of targets.presetRefs || []) {
+    const [pool, index] = ref.split('.').map(Number)
+    if (!known[pool]) unknown.push(`Preset ${ref} is not one the reader lists.`)
+    else if (!known[pool].some((p) => p.no === index)) failed.push(`Preset ${ref} is used but does not exist on the console.`)
+  }
+  if (dump.groups) {
+    for (const ref of targets.groups || []) {
+      const name = ref.match(/^"(.*)"$/)?.[1]
+      const found = dump.groups.some((g) => (name != null ? g.name === name : String(g.no) === ref))
+      if (!found) failed.push(`Group ${ref} does not exist on the console.`)
+    }
+  }
   const status = failed.length ? 'failed' : unknown.length ? 'not-checked' : 'passed'
   return { status, problems: [...failed, ...unknown] }
 }
@@ -147,7 +213,8 @@ function describe(targets) {
   const speed = targets.speedMasters.map((t) => t.no).join(' and ')
   const mat = (targets.matricks || []).map((t) => t.no)
   const matText = mat.length ? `, MAtricks ${mat[0]}–${mat[mat.length - 1]}` : ''
-  return `${seqText}${matText}${speed ? ` and speed master${targets.speedMasters.length > 1 ? 's' : ''} ${speed}` : ''}`
+  const preText = targets.presets?.length ? `, ${targets.presets.length} presets` : ''
+  return `${seqText}${matText}${preText}${speed ? ` and speed master${targets.speedMasters.length > 1 ? 's' : ''} ${speed}` : ''}`
 }
 
 /**
@@ -230,7 +297,7 @@ export async function runBuild(commands, { run, inPreview, sendOff = async () =>
   const first = await run(commands.slice(0, 1), 0)
   if (!first.success) return first
   // A build cut short must not leave the console in Preview.
-  const rescue = async (sent, error) => { await sendOff(); return { success: false, sent, error } }
+  const rescue = async (sent, error) => { await sendOff(sent); return { success: false, sent, error } }
   if (await inPreview() !== true) {
     return rescue(1, 'The console did not confirm Preview, so nothing was stored. Check the console and send again.')
   }

@@ -48,6 +48,9 @@ _Avoid_: break (ambiguous with breakbeat), bridge.
 
 **Hit**: the short full-intensity flash fired on a drop.
 
+**Recipe**: how a layered cue is stored: lines that each name a group, a preset and (for effects) a MAtricks variant, cooked into the cue. The cue holds no values of its own.
+_Avoid_: template.
+
 ## Console
 
 **Console link**: this app's own connection to grandMA3: sending commands, reading the show back, and exporting Lua. Not the JR bridge, which is a separate tool outside this repo.

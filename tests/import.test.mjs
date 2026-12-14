@@ -163,8 +163,13 @@ test('positions: per group, only presets that reach the group, never aimed at th
   assert.ok(!rec.groupPositions[3], 'a group without pan and tilt gets no positions')
   assert.ok(!rec.groupPositions[8], 'no preset holds values for the beams: nothing is offered')
   const patch = buildPatch(rec, { groupNos: [1, 2, 8], useColors: false, usePosition: true, useNumbers: false })
-  assert.deepEqual(Object.keys(patch.show.groupPositions), ['SPOT -klar', 'WASH -klar'])
+  assert.deepEqual(Object.keys(patch.show.groupPositions), ['SPOT -klar', 'WASH -klar', 'BEAM -klar'])
   assert.ok(patch.show.groupPositions['SPOT -klar'].startsWith('2.1001'))
+  assert.equal(patch.show.groupPositions['BEAM -klar'], '', 'a mover group nothing reaches gets no positions, not the shared list')
+  // The reader says which groups a preset reaches: a preset of the right type stored for other fixtures does not count.
+  const reached = recommend({ ...typed, pos: typed.pos.map((p) => ({ ...p, gr: /Fan/.test(p.name) ? [1] : [] })) })
+  assert.ok(reached.groupPositions[1].length >= 1 && reached.groupPositions[1].every((p) => /Fan/.test(p.name)), reached.groupPositions[1].map((p) => p.name).join(', '))
+  assert.ok(!reached.groupPositions[2], 'the type matches, but no preset holds the group\'s fixtures')
   // the unsafe-name rule on its own, including a word at the start of a name
   const named = recommend({ ...dump, pos: ['Down', 'Up', 'Audience Down', 'Blind', 'Release', 'Remove pos', 'Front'].map((name, i) => ({ no: i + 1, name, ty: [1] })) })
   assert.deepEqual(named.groupPositions[1].map((p) => p.name), ['Down', 'Front'])

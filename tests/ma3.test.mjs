@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { gotoCue, groupRef, speedMasterBpm, fillTemplate, quote } from '../src/ma3/commands.js'
+import { gotoCue, groupRef, sequenceLevel, speedMasterBpm, fillTemplate, quote } from '../src/ma3/commands.js'
 import {
   buildShowPlan, lookCue, parseScriptText, scriptToText, hslToRgbPercent, nearestNamedColor, removalCommands,
 } from '../src/ma3/showPlan.js'
@@ -131,12 +131,14 @@ test('layered plan: one sequence per layer, effect cues per MAtricks variant, MA
     assert.ok(cmds.includes(`Label MAtricks ${901 + i} "DP MAtricks ${variant.label}"`))
   })
   assert.ok(cmds.includes('Set Selection MAtricks "XWings" 2'))
+  // the variant's phase spread is in its MAtricks object now
+  assert.ok(cmds.includes('Set Selection MAtricks "PhaseFromX" 0') && cmds.includes('Set Selection MAtricks "PhaseToX" 360'))
+  // an effect cue is recipe lines: the mover group, the form's own preset, the variant's MAtricks
   const wings = cmds.indexOf(`Store Sequence 904 Cue ${effectCue(MOVEMENT_POOL, 'pan', 'wings2')} /Overwrite`)
-  // `MAtricks n` applies the pool object; `Call MAtricks n` left the selection unchanged on onPC 2.5.1.1
+  const pan = plan.presets.find((p) => p.label === 'DP Pan sweep').ref
+  assert.deepEqual(cmds.slice(cmds.lastIndexOf('ClearSelection', wings) + 1, wings).filter((c) => c !== 'Reset Selection MAtricks'), ['Group "Movers"', `Preset ${pan}`, `MAtricks ${plan.matricks.wings2}`])
   assert.ok(!cmds.some((c) => c.startsWith('Call ')))
-  const call = cmds.lastIndexOf(`MAtricks ${plan.matricks.wings2}`, wings)
-  assert.ok(call > 0 && cmds.slice(call, wings).includes('Attribute "Pan" At Phase 0 Thru 360'))
-  assert.ok(!cmds.slice(call + 1, wings).some((c) => c.startsWith('Store ') || /^MAtricks \d/.test(c)), 'call belongs to this store')
+  assert.ok(cmds.indexOf(`Store Preset ${pan} /Universal /Overwrite`) < wings, 'the preset is stored before the cue that uses it')
   // movement on the move master, dimmer and strobe on the beat master; strobe and hit outrank the effects
   assert.ok(cmds.includes('Attribute "Pan" At SpeedMaster 2'))
   assert.ok(cmds.includes('Attribute "Dimmer" At SpeedMaster 1'))
@@ -144,7 +146,7 @@ test('layered plan: one sequence per layer, effect cues per MAtricks variant, MA
   assert.ok(cmds.includes('Set Sequence 908 Property "Priority" "High"'))
   for (let n = 901; n <= 908; n++) assert.ok(cmds.includes(`Set Sequence ${n} Property "OffWhenOverridden" "No"`), String(n))
   // the beam layer only selects groups that have zoom
-  const beam = cmds.slice(cmds.indexOf('Store Sequence 906 Cue 1 /Overwrite') - 3, cmds.indexOf('Store Sequence 906 Cue 1 /Overwrite'))
+  const beam = cmds.slice(cmds.lastIndexOf('ClearSelection', cmds.indexOf('Store Sequence 906 Cue 1 /Overwrite')), cmds.indexOf('Store Sequence 906 Cue 1 /Overwrite'))
   assert.ok(beam.includes('Group "Movers"') && !beam.includes('Group "Pars"'))
   assert.equal(cmds.at(-1), 'Preview Off')
   assert.ok(!cmds.some((c) => /ClearAll/.test(c)))
@@ -181,11 +183,28 @@ test('positions per group: each mover group cycles through its own presets; none
   assert.equal(plan.positions, 3)
   const cue = (n) => {
     const at = cmds.indexOf(`Store Sequence 903 Cue ${n} /Overwrite`)
-    return cmds.slice(cmds.lastIndexOf('ClearActive', at) + 1, at)
+    return cmds.slice(cmds.lastIndexOf('ClearSelection', at) + 1, at).filter((c) => c !== 'Reset Selection MAtricks')
   }
-  assert.deepEqual(cue(2), ['Group "Spots"', 'At Preset 2.2', 'ClearSelection', 'Group "Washes"', 'At Preset 2.11', 'ClearSelection'])
-  assert.deepEqual(cue(3), ['Group "Spots"', 'At Preset 2.3', 'ClearSelection', 'Group "Washes"', 'At Preset 2.11', 'ClearSelection'], 'a shorter list repeats; pars never take a position')
+  // recipe lines: each group with its own position preset
+  assert.deepEqual(cue(2), ['Group "Spots"', 'Preset 2.2', 'Group "Washes"', 'Preset 2.11'])
+  assert.deepEqual(cue(3), ['Group "Spots"', 'Preset 2.3', 'Group "Washes"', 'Preset 2.11'], 'a shorter list repeats; pars never take a position')
   const none = buildShowPlan({ fixtureGroups: groups })
   assert.equal(none.sequences.position, null)
   assert.ok(none.sequences.movement != null, 'movement still works without positions')
+})
+
+test('no pool object name ends in a digit (grandMA3 counts a taken one up instead of adding #2)', () => {
+  const movers = { fixtureGroups: [{ maGroupName: 'Movers', attributes: { pt: true, rgb: true, dimmer: true, zoom: true } }] }
+  for (const looks of ['layers', 'cues']) {
+    const cmds = parseScriptText(scriptToText(buildShowPlan({ ...movers, show: { looks } }).script))
+    const names = cmds.map((c) => c.match(/^Label (?:Sequence \d+|MAtricks \d+|Master 3\.\d+|Preset \d+\.\d+) "([^"]*)"$/)?.[1]).filter(Boolean)
+    assert.ok(names.length > 5)
+    for (const name of names) assert.doesNotMatch(name, /\d$/, name)
+  }
+})
+
+test('a sequence master moves with an optional fade', () => {
+  assert.equal(sequenceLevel(905, 70), 'FaderMaster Sequence 905 At 70')
+  assert.equal(sequenceLevel(905, 0, 2.25), 'FaderMaster Sequence 905 At 0 Fade 2.25')
+  assert.equal(sequenceLevel(905, 140, -1), 'FaderMaster Sequence 905 At 100 Fade 0')
 })

@@ -2,7 +2,7 @@
  * One paced queue for every live command (engine, live layout, test presses), so
  * features firing on the same beat cannot burst the console's command line.
  * A newer command for the same thing (a sequence's state, its level, a speed
- * master) replaces an older queued one. The hit never waits.
+ * master) replaces an older queued one: a Goto/On/Off in its place, a level at the end. The hit never waits.
  * Build and show import pace themselves (client.runScript) and do not use this.
  */
 
@@ -55,6 +55,10 @@ export function createSendQueue({
 
   return (command, action) => {
     const key = supersedeKey(command)
+    // A Goto/On/Off takes the place of the one it replaces; a level goes last. So a layer's Goto stays
+    // ahead of its master raise (raising a master first would start the sequence at cue 1).
+    const at = key?.startsWith('seq:') && !URGENT.has(action) ? queue.findIndex((q) => q.key === key) : -1
+    if (at >= 0) { queue[at] = { command, action, key }; queue = queue.filter((q, i) => i === at || q.key !== key); return }
     if (key) queue = queue.filter((q) => q.key !== key)
     if (URGENT.has(action)) out(command, action)
     else { queue.push({ command, action, key }); schedule() }
