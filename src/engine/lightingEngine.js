@@ -576,6 +576,7 @@ export function createLightingEngine({
 
   /** Switch the strobe off once its bars have run out, and change nothing else. */
   function strobeDue() {
+    if (!state.identity) return // a new plan dropped it (configure): the next applyLayers picks one and decides
     const { section, since, strong } = currentSection()
     const s = sectionState(state.identity, state.genre || fallbackGenre, section, state.buildPeak, (now() - since) / (4 * beatMs()), strong ? Infinity : state.drops, { unsure: strong })
     if (!s.strobe) setSequence('strobe', false)
