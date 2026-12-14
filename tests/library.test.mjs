@@ -5,7 +5,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
-import crypto from 'node:crypto'
 import {
   BEAM_POOL, COLOUR_POOL, DIMMER_POOL, MATRICKS_POOL, MOVEMENT_POOL, chooseSongIdentity, effectCue, moveSize, poolCue, sectionState,
 } from '../src/engine/looks.js'
@@ -39,14 +38,9 @@ test('old entries keep their ids and cue numbers', () => {
   for (const [key, cue] of Object.entries(baseline.dimmer)) assert.equal(effectCue(DIMMER_POOL, ...key.split('/')), cue, key)
 })
 
-test('the 24-cue layout still builds the same script, byte for byte', () => {
-  const sessions = [
-    { fixtureGroups: [movers, pars, wheel], show: { looks: 'cues' } },
-    { fixtureGroups: [movers, pars, wheel], show: { looks: 'cues', colorMode: 'presets', colorPresets: { red: '4.1', blue: '4.2', white: '4.9', cyan: '4.3' }, positionPreset: '2.1, 2.2 2.3' } },
-    { fixtureGroups: [pars], show: { looks: 'cues', buildPhasers: false } },
-  ]
-  const sha = sessions.map((s) => crypto.createHash('sha256').update(scriptToText(buildShowPlan(s).script)).digest('hex'))
-  assert.deepEqual(sha, baseline.cuesScriptSha256)
+test('saved layout flags cannot alter recipe generation', () => {
+  const setup={fixtureGroups:[movers,pars,wheel]}
+  assert.deepEqual(commandsOf({...setup,show:{looks:'cues'}}),commandsOf(setup))
 })
 
 test('every entry has a unique id, a label and valid genre and energy tags', () => {

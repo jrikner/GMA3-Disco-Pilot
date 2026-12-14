@@ -1,28 +1,32 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { createLightingEngine } from '../src/engine/lightingEngine.js'
 import { acceptsShortcut, connectionIdentity, createLiveOutput } from '../src/engine/liveOutput.js'
 import { consoleKey, numbersKey } from '../src/ma3/sendGate.js'
 import { createConsoleWatch } from '../src/osc/heartbeat.js'
 
-const plan = { sequences: { hit: 908, strobe: 907 } }
+const plan = { mode: 'layers', sequences: { base: 902, movement: 904, dimmer: 905, strobe: 907, hit: 908 } }
 const settle = () => new Promise(resolve => setImmediate(resolve))
 
-function rig({ storageError = false, actions = {}, deliver = () => ({ success: true }), marker = null, setDeliveryTimer } = {}) {
+function rig({
+  storage, storageError = false, actions = {}, deliver = () => ({ success: true }),
+  marker = null, setDeliveryTimer, gateSnapshot = gate => ({ ...gate }), showPlan = plan,
+} = {}) {
   const device = { host: 'desk', prefix: '/show', port: 1, connectionId: 1, ready: true }
-  const targets = { sequences: [{ no: 907 }, { no: 908 }], speedMasters: [] }
+  const targets = { sequences: Object.values(showPlan.sequences).filter(no => no != null).map(no => ({ no })), speedMasters: [] }
   const host = consoleKey(device)
   const gate = { host, targets, verified: { host, key: numbersKey(targets) } }
   const sent = [], events = [], timers = []
   let t = 0
   const output = createLiveOutput({
-    status: () => device, getGate: () => ({ ...gate }), note() {},
+    status: () => device, getGate: () => gateSnapshot(gate), note() {},
     send(command, action) { sent.push(command); return deliver(command, action) },
     onCommand(event) { events.push(event) },
     now: () => t, setDeliveryTimer,
     setTimer(fn, ms) { timers.push(() => { t += ms; fn() }) },
-    storage: { getItem: () => marker, setItem(_, value) { if (storageError) throw Error(); marker = value }, removeItem() { marker = null } },
+    storage: storage ?? { getItem: () => marker, setItem(_, value) { if (storageError) throw Error(); marker = value }, removeItem() { marker = null } },
   })
-  output.configure(plan, actions)
+  output.configure(showPlan, actions)
   const verify = () => {
     output.disarm()
     return output.verify(connectionIdentity(device), 'test show')
@@ -78,10 +82,10 @@ test('replacement sockets invalidate permission even at the same endpoint', () =
 })
 
 test('disarm or plan change releases dispatched effects on the original plan and discards queued changes', async () => {
-  const { output, sent, arm, drain, marker } = rig({ actions: { 'on:hit': 'Go+ Sequence 12', 'off:hit': 'Off Sequence 12' } })
+  const { output, sent, arm, drain, marker } = rig()
   arm()
   assert.ok(marker())
-  output.enqueue('Go+ Sequence 12', 'on:hit')
+  output.enqueue('On Sequence 908', 'on:hit')
   output.enqueue('On Sequence 907', 'on:strobe')
   drain()
   output.enqueue('stale')
@@ -91,7 +95,7 @@ test('disarm or plan change releases dispatched effects on the original plan and
   assert.equal(output.rehearse(), false)
   drain()
   await settle()
-  assert.deepEqual(sent, ['Go+ Sequence 12', 'On Sequence 907', 'Off Sequence 12', 'Off Sequence 907'])
+  assert.deepEqual(sent, ['On Sequence 908', 'On Sequence 907', 'Off Sequence 908', 'Off Sequence 907'])
   assert.deepEqual(output.getState().pending, [])
   assert.equal(marker(), null)
   assert.equal(output.arm(), false)
@@ -108,6 +112,7 @@ test('failed Off and unfinished session require manual recovery, never network r
   await settle()
   assert.deepEqual(output.getState().pending, ['hit'])
   assert.equal(output.getState().draining, false)
+  assert.equal(output.getState().problem, 'test failure')
   assert.ok(marker())
   const recovered = rig({ marker: marker() })
   assert.equal(recovered.verify(), false)
@@ -155,19 +160,21 @@ test('DISARM during a blackout completes the queued shutdown and cancels all oth
   output.enqueue('Off Sequence 907', 'off:strobe')
   output.enqueue('Off Sequence 902', 'off:base')
   output.enqueue('FaderTemp Sequence 904 At 0', 'size:movement')
+  output.enqueue('FaderMaster Sequence 905 At 0 Fade 0', 'level:dimmer')
   output.enqueue('unrelated')
   output.disarm()
   drain()
   await settle()
-  assert.deepEqual(sent, ['Off Sequence 908', 'Off Sequence 907', 'Off Sequence 902', 'FaderTemp Sequence 904 At 0'])
+  assert.deepEqual(sent, [
+    'Off Sequence 908', 'Off Sequence 907', 'Off Sequence 902',
+    'FaderTemp Sequence 904 At 0', 'FaderMaster Sequence 905 At 0 Fade 0',
+  ])
   assert.deepEqual(output.getState().pending, [])
 })
 
-test('the legacy read exception does not allow colliding masters', () => {
-  const { output, gate, verify } = rig()
+test('a verified gate does not allow colliding masters', () => {
+  const { output, verify } = rig()
   output.configure({ ...plan, speedMasters: { beat: 1, move: 1 } })
-  gate.verified = null
-  gate.override = true
   verify()
   assert.equal(output.arm(), false)
   assert.match(output.getState().problem, /separate speed masters/)
@@ -178,7 +185,7 @@ test('unsafe custom flash or strobe overrides prevent arming', () => {
     const { output, verify } = rig({ actions })
     verify()
     assert.equal(output.arm(), false)
-    assert.match(output.getState().problem, /Off command/)
+    assert.match(output.getState().problem, /custom commands/)
   }
 })
 
@@ -273,6 +280,9 @@ test('takeover cancels queued playback, drains temporary effects and leaves ordi
   drain()
   output.enqueue('On Sequence 908', 'on:hit')
   output.enqueue('new look')
+  await settle()
+  assert.equal(output.getState().mode, 'armed')
+  assert.equal(output.getState().verified, true)
   output.takeOver()
   output.takeOver()
   assert.equal(output.getState().mode, 'disarmed')
@@ -330,6 +340,8 @@ test('failed takeover cleanup remains latched through recovery with no automatic
   await settle()
   assert.ok(marker())
   assert.equal(output.getState().listening, true)
+  assert.equal(output.getState().interrupted, true)
+  assert.equal(output.getState().problem, 'Off failed. Check the console.')
   assert.deepEqual(output.getState().pending, ['hit'])
   assert.equal(output.resumePreview(), false)
   output.acknowledge()
@@ -337,6 +349,60 @@ test('failed takeover cleanup remains latched through recovery with no automatic
   assert.equal(output.rehearse(), false)
   assert.equal(output.resumePreview(), true)
   assert.deepEqual(sent, ['On Sequence 908', 'Off Sequence 908'])
+})
+
+test('a late send failure from before takeover leaves the newly armed session verified', async () => {
+  let finishOldSend
+  const oldSend = new Promise(resolve => { finishOldSend = resolve })
+  const r = rig({ deliver: command => command === 'On Sequence 902' ? oldSend : { success: true } })
+  r.arm()
+  r.output.enqueue('On Sequence 902', 'on:base')
+  r.drain()
+  assert.deepEqual(r.sent, ['On Sequence 902'])
+  r.output.takeOver()
+  assert.equal(r.output.resumePreview(), true)
+  r.arm()
+  const newMarker = r.marker()
+  r.output.enqueue('On Sequence 903', 'on:base')
+
+  finishOldSend({ success: false, error: 'previous session send failed' })
+  await settle()
+  r.drain()
+  await settle()
+
+  assert.deepEqual(r.sent, ['On Sequence 902', 'On Sequence 903'])
+  assert.equal(r.output.getState().mode, 'armed')
+  assert.equal(r.output.getState().verified, true)
+  assert.equal(r.output.getState().problem, '')
+  assert.equal(r.marker(), newMarker)
+})
+
+test('a target gate refusal preserves the active effect for manual recovery', async () => {
+  let revokeAfterSnapshot = false
+  const r = rig({
+    gateSnapshot(gate) {
+      const snapshot = { ...gate }
+      if (revokeAfterSnapshot) {
+        revokeAfterSnapshot = false
+        gate.verified = null
+      }
+      return snapshot
+    },
+  })
+  r.arm()
+  r.output.enqueue('On Sequence 908', 'on:hit')
+  await settle()
+  const marker = r.marker()
+  revokeAfterSnapshot = true
+  r.output.enqueue('Off Sequence 908', 'off:hit')
+  await settle()
+
+  assert.deepEqual(r.sent, ['On Sequence 908'])
+  assert.equal(r.output.getState().mode, 'disarmed')
+  assert.equal(r.output.getState().interrupted, true)
+  assert.equal(r.output.getState().problem, 'The gate refused an output command.')
+  assert.deepEqual(r.output.getState().pending, ['hit'])
+  assert.equal(r.marker(), marker)
 })
 
 test('Listen Only entered from rehearsal drops the old preview and never transmits', () => {
@@ -350,4 +416,279 @@ test('Listen Only entered from rehearsal drops the old preview and never transmi
   assert.equal(output.getState().listening, true)
   assert.deepEqual(events, [])
   assert.deepEqual(sent, [])
+})
+
+test('urgent strobe release cancels even a queued recipe start', async () => {
+  const actions = { 'on:strobe': 'On Sequence 907', 'off:strobe': 'Off Sequence 907' }
+  const r = rig()
+  r.arm()
+  r.output.enqueue('On Sequence 902', 'on:base')
+  r.output.enqueue(actions['on:strobe'], 'on:strobe')
+  r.output.enqueue(actions['off:strobe'], 'off:strobe')
+  r.drain()
+  await settle()
+  r.output.takeOver()
+  assert.deepEqual(r.sent, ['Off Sequence 907', 'On Sequence 902'])
+})
+
+test('takeover on a changed socket preserves recovery even with no effects pending', () => {
+  const r = rig()
+  r.arm()
+  r.device.connectionId++
+  r.output.takeOver()
+  assert.ok(r.marker())
+  assert.equal(r.output.getState().interrupted, true)
+  assert.equal(r.output.resumePreview(), false)
+  assert.deepEqual(r.sent, [])
+})
+
+test('reject a recognisably wrong release for a flash or strobe before ARM', () => {
+  for (const off of ['On Sequence 12', 'Off Sequence 13', ' GO+  sequence 12 ']) {
+    const r = rig({ actions: { 'on:hit': 'Go+ Sequence 12', 'off:hit': off } })
+    assert(r.verify())
+    assert.equal(r.output.arm(), false, off)
+    assert.match(r.output.getState().problem, /custom commands/)
+  }
+})
+
+test('a same-turn restore cannot become an authorised positive fader send during takeover', () => {
+  const r = rig()
+  r.arm()
+  r.output.clearQueue()
+  r.output.enqueue('Off Sequence 904', 'off:movement')
+  r.output.enqueue('FaderTemp Sequence 904 At 0', 'size:movement')
+  r.output.enqueue('FaderTemp Sequence 904 At 85', 'size:movement')
+  r.output.enqueue('FaderMaster Sequence 905 At 100', 'level:dimmer')
+  r.output.takeOver()
+  r.drain()
+  assert.deepEqual(r.sent, ['Off Sequence 904'])
+})
+
+test('takeover cannot replay custom blackout commands that start playback or change the shutdown target', async () => {
+  for (const [action, command] of [
+    ['off:movement', 'On Sequence 101'],
+    ['off:movement', 'Off Sequence 101'],
+    ['off:movement', 'Off Sequence 904; On Sequence 101'],
+    ['size:movement', 'FaderMaster Sequence 904 At 0'],
+    ['size:movement', 'FaderTemp Sequence 101 At 0'],
+    ['level:dimmer', 'FaderMaster Sequence 905 At 0 Fade 2'],
+  ]) {
+    const r = rig()
+    r.arm()
+    r.output.clearQueue()
+    r.output.enqueue(command, action)
+    r.output.enqueue('Off Sequence 902','off:base')
+    r.output.takeOver()
+    r.drain()
+    await settle()
+
+    assert.equal(r.sent.includes(command), false, command)
+    assert.ok(r.sent.includes('Off Sequence 902'), command)
+    assert.deepEqual(r.output.getState().pending, [])
+    assert.equal(r.marker(), null)
+  }
+})
+
+test('unsupported direct-cue plans cannot authorize recipe playback', async () => {
+  const {recipePlayback}=await import('../src/ma3/recipePlayback.js')
+  assert.equal(recipePlayback({mode:'cues',script:[]})('On Sequence 907','on:hit'),false)
+})
+
+test('a backwards clock cannot postpone a queued command until it appears fresh', () => {
+  const r = rig()
+  r.arm()
+  r.output.enqueue('On Sequence 908', 'on:hit')
+  r.output.enqueue('On Sequence 907', 'on:strobe')
+  r.advance(-10000)
+  r.drain()
+  assert.deepEqual(r.sent, ['On Sequence 908'])
+  assert.equal(r.output.getState().interrupted, true)
+})
+
+test('muting activation does not authorise a start command on forced blackout release', () => {
+  for (const off of ['On Sequence 908', 'FaderTemp Sequence 908 At 60']) {
+    const r = rig({ actions: { 'on:hit': '-', 'off:hit': off } })
+    assert(r.verify())
+    assert.equal(r.output.arm(), false, off)
+  }
+  const muted = rig({ actions: { 'on:hit': '-', 'off:hit': '-' } })
+  muted.verify()
+  assert.equal(muted.output.arm(), false)
+})
+
+test('reject mismatched, chained and opaque effect overrides before opening a live session', () => {
+  for (const [on, off] of [
+    ['On Sequence 908', 'FaderMaster Sequence 907 At 0'],
+    ['On Sequence 908', 'Off Sequence 908; On Sequence 907'],
+    ['FaderMaster Sequence 908 At 80', 'Off Sequence 99'],
+    ['FaderMaster Sequence 908 At 80', 'FaderTemp Sequence 908 At 0'],
+    ['On Sequence 908', 'FaderTemp Sequence 908 At 0'],
+    ['On Sequence 908', 'Off Sequence 908 Thru 910'],
+    ['On Sequence 908', 'Off Sequence 908\nOn Sequence 907'],
+    ['On Sequence 908; On Sequence 907', 'Off Sequence 908'],
+    ['On Sequence 908', 'Off Sequence 908.1'],
+    ['Go+ Macro 1', 'Go+ Macro 2'],
+    ['-', 'Off Sequence 908; On Sequence 907'],
+    ['FaderTemp Sequence 908 At 60', 'FaderTemp Sequence 908 At 0 Fade 9'],
+  ]) {
+    for (const effect of ['hit', 'strobe']) {
+      const r = rig({ actions: { ['on:' + effect]: on, ['off:' + effect]: off } })
+      assert(r.verify())
+      assert.equal(r.output.arm(), false, on + ' / ' + off)
+      assert.match(r.output.getState().problem, /custom commands/)
+      r.output.enqueue(on, 'on:' + effect)
+      r.output.takeOver()
+      r.drain()
+      assert.deepEqual(r.sent, [])
+      assert.equal(r.marker(), null)
+    }
+  }
+})
+
+test('even matched custom pairs cannot substitute for recipe targets', () => {
+  for (const target of [17,902,907,908]) {
+    const r=rig({actions:{'on:hit':`On Sequence ${target}`,'off:hit':`Off Sequence ${target}`}})
+    assert.ok(r.verify())
+    assert.equal(r.output.arm(),false)
+    assert.deepEqual(r.sent,[])
+  }
+})
+test('effect routes cannot share a recipe sequence', () => {
+  for (const target of [902,904,905,907]) {
+    const r=rig({showPlan:{...plan,sequences:{...plan.sequences,hit:target}}})
+    assert.ok(r.verify())
+    assert.equal(r.output.arm(),false)
+    assert.match(r.output.getState().problem,/separate sequence/)
+  }
+})
+
+test('live effect commands must still match the approved pair at dispatch', async () => {
+  const r = rig()
+  r.arm()
+  r.output.enqueue('On Sequence 908', 'on:hit')
+  r.output.enqueue('Off Sequence 908; On Sequence 907', 'off:hit')
+  r.drain()
+  await settle()
+  assert.deepEqual(r.sent, ['On Sequence 908', 'Off Sequence 908'])
+  assert.equal(r.output.getState().mode, 'disarmed')
+  assert.equal(r.marker(), null)
+})
+
+function profile(saved = null) {
+  return {
+    getItem: () => saved,
+    setItem(_, value) { saved = value },
+    removeItem() { saved = null },
+  }
+}
+
+test('a second controller cannot acknowledge a live owner or its draining release', async () => {
+  const storage = profile()
+  const a = rig({ storage })
+  a.arm()
+  const original = storage.getItem()
+  const b = rig({ storage })
+  const reject = () => {
+    b.output.acknowledge()
+    assert.equal(b.output.getState().interrupted, true)
+    assert.equal(storage.getItem(), original)
+    assert.equal(b.verify(), false)
+    assert.equal(b.output.arm(), false)
+    b.output.enqueue('On Sequence 908', 'on:hit')
+    assert.deepEqual(b.sent, [])
+  }
+  reject()
+  a.output.enqueue('On Sequence 908', 'on:hit')
+  a.output.takeOver()
+  reject()
+  await settle()
+  assert.deepEqual(a.sent, ['On Sequence 908', 'Off Sequence 908'])
+  assert.equal(storage.getItem(), null)
+  b.output.acknowledge()
+  b.arm()
+  assert.notEqual(storage.getItem(), original, 'same endpoint, show and timestamp still get a fresh owner')
+  b.output.disarm()
+})
+
+test('replaced ownership stops queued playback, urgent actions and takeover cleanup without touching replacement', () => {
+  for (const route of ['queued', 'urgent', 'takeover', 'heartbeat']) {
+    const storage = profile()
+    const r = rig({ storage })
+    r.arm()
+    r.output.enqueue('On Sequence 908', 'on:hit')
+    r.output.enqueue('On Sequence 902', 'on:base')
+    const replacement = JSON.stringify({ ...JSON.parse(storage.getItem()), owner: 'other' })
+    storage.setItem(null, replacement)
+    if (route === 'urgent') r.output.enqueue('Off Sequence 908', 'off:hit')
+    if (route === 'takeover') r.output.takeOver()
+    if (route === 'heartbeat') assert.equal(r.output.confirmReply(connectionIdentity(r.device), 'test show'), false)
+    r.drain()
+    assert.deepEqual(r.sent, ['On Sequence 908'], route)
+    assert.equal(r.output.getState().mode, 'disarmed', route)
+    assert.equal(r.output.getState().interrupted, true, route)
+    assert.deepEqual(r.output.getState().pending, ['hit'])
+    r.output.acknowledge()
+    assert.equal(storage.getItem(), replacement)
+  }
+})
+
+test('ownership is checked again for each release, even during one takeover', async () => {
+  const storage = profile()
+  const r = rig({ storage, deliver: (_, action) => {
+    if (action.startsWith('off:')) storage.removeItem()
+    return { success: true }
+  } })
+  r.arm()
+  r.output.enqueue('On Sequence 908', 'on:hit')
+  r.output.enqueue('On Sequence 907', 'on:strobe')
+  r.drain()
+  r.output.takeOver()
+  await settle()
+  assert.deepEqual(r.sent, ['On Sequence 908', 'On Sequence 907', 'Off Sequence 908'])
+  assert.equal(r.output.getState().interrupted, true)
+  assert.deepEqual(r.output.getState().pending, ['strobe'])
+  assert.equal(r.output.resumePreview(), false)
+  r.output.acknowledge()
+  assert.equal(r.output.resumePreview(), true)
+})
+
+test('a crashed owner leaves a record requiring explicit recovery in the restarted renderer', () => {
+  const original = profile()
+  rig({ storage: original }).arm()
+  // The persisted bytes survive a crash, the renderer and its memory do not.
+  const restarted = profile(original.getItem())
+  const r = rig({ storage: restarted })
+  assert.equal(r.output.getState().interrupted, true)
+  assert.equal(r.verify(), false)
+  assert.deepEqual(r.sent, [])
+  r.output.acknowledge()
+  assert.equal(restarted.getItem(), null)
+  assert.equal(r.output.arm(), false)
+  r.arm()
+  assert.notEqual(restarted.getItem(), original.getItem())
+  assert.deepEqual(r.sent, [])
+  r.output.disarm()
+})
+
+test('a late successful release cannot clear a newer pending release for the same hit', async () => {
+  const replies = []
+  const { output, arm, drain } = rig({
+    deliver: (_, action) => action === 'off:hit'
+      ? new Promise(resolve => replies.push(resolve)) : { success: true },
+  })
+  arm()
+  for (let i = 0; i < 2; i++) {
+    output.enqueue('On Sequence 908', 'on:hit')
+    drain()
+    output.enqueue('Off Sequence 908', 'off:hit')
+    drain()
+  }
+  assert.equal(replies.length, 2)
+  replies[0]({ success: true })
+  await settle()
+  assert.deepEqual(output.getState().pending, ['hit'])
+  replies[1]({ success: true })
+  await settle()
+  assert.deepEqual(output.getState().pending, [])
+  output.disarm()
 })

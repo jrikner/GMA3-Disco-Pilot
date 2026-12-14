@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { gotoCue, groupRef, sequenceLevel, speedMasterBpm, fillTemplate, quote } from '../src/ma3/commands.js'
 import {
-  buildShowPlan, lookCue, parseScriptText, scriptToText, hslToRgbPercent, nearestNamedColor, removalCommands,
+  buildShowPlan, parseScriptText, scriptToText, hslToRgbPercent, nearestNamedColor, removalCommands,
 } from '../src/ma3/showPlan.js'
 import { BUILD_PLUGIN_FILE, generateLuaPlugin, generatePluginXml } from '../src/ma3/luaExport.js'
 import { COLOUR_POOL, DIMMER_POOL, MATRICKS_POOL, MOVEMENT_POOL, effectCue } from '../src/engine/looks.js'
@@ -28,13 +28,6 @@ test('command builders use documented MA3 syntax', () => {
   assert.equal(fillTemplate('Master 3.4 At BPM {bpm} {x}', { bpm: 120 }), 'Master 3.4 At BPM 120 {x}')
 })
 
-test('look cues are genre*10 + variant', () => {
-  assert.equal(lookCue('techno', 0), 11)
-  assert.equal(lookCue('edm', 2), 23)
-  assert.equal(lookCue('corporate', 4), 82)
-  assert.equal(lookCue('nope', 0), null)
-})
-
 test('colour helpers', () => {
   assert.deepEqual(hslToRgbPercent({ h: 0, s: 100, l: 50 }), [100, 0, 0])
   assert.deepEqual(hslToRgbPercent({ h: 0, s: 0, l: 100 }), [100, 100, 100])
@@ -42,67 +35,23 @@ test('colour helpers', () => {
   assert.equal(nearestNamedColor({ h: 40, s: 10, l: 90 }).key, 'white')
 })
 
-const cues = (session) => ({ ...session, show: { looks: 'cues', ...session.show } })
-
-test('rgb plan: 24 look cues, RGB only on RGB groups, no blank groups', () => {
-  const plan = buildShowPlan(cues(rig))
-  const cmds = plan.script.filter((l) => l.type === 'cmd').map((l) => l.text)
-  const stores = cmds.filter((c) => c.startsWith('Store Sequence 901 Cue'))
-  assert.equal(stores.length, 24)
-  assert.ok(stores.every((c) => c.endsWith('/Overwrite')))
-  assert.ok(cmds.includes('Group "Movers"'))
-  assert.ok(cmds.includes('Group 4'))
-  assert.ok(!cmds.some((c) => c.includes('Group ""') || c.includes('Group "  "')))
-  assert.equal(plan.sequences.circle, 903)
-  // sequences must not switch each other off, and the flash outranks the pulse
-  for (let n = 901; n <= 907; n++) assert.ok(cmds.includes(`Set Sequence ${n} Property "OffWhenOverridden" "No"`), String(n))
-  assert.ok(cmds.includes('Set Sequence 907 Property "Priority" "High"'))
-  // one pulse per beat: measure set after both steps exist, before the speed master link
-  assert.ok(cmds.indexOf('Attribute "Dimmer" At Measure 1') > cmds.indexOf('Step 2'))
-  assert.equal(cmds.indexOf('Attribute "Dimmer" At SpeedMaster 1'), cmds.indexOf('Attribute "Dimmer" At Measure 1') + 1)
-  assert.ok(plan.warnings.some((w) => w.includes('writes over sequences 901–907')))
-  assert.ok(plan.warnings.some((w) => w.includes('Colour-wheel')))
-  // every line is a single-line command with balanced quotes
-  for (const c of cmds) {
-    assert.ok(!c.includes('\n'))
-    assert.equal((c.match(/"/g) || []).length % 2, 0, c)
+test('RGB, position and mapped colour cues use recipes with no direct-value fallback', () => {
+  for (const show of [{}, {colorMode:'presets',colorPresets:{blue:'4.2',red:'4.1'},positionPreset:'2.3, 2.4'}, {buildPhasers:false}]) {
+    const plan=buildShowPlan({...rig,show})
+    const cmds=parseScriptText(scriptToText(plan.script))
+    assert.ok(cmds.includes('EditRecipe'))
+    assert.ok(cmds.includes('Group "Movers"'))
+    assert.ok(!cmds.includes('Group ""'))
+    if (show.positionPreset) assert.ok(cmds.includes('At Preset 2.3') && cmds.includes('At Preset 4.2'))
+    if (show.buildPhasers===false) assert.equal(plan.sequences.movement,null)
+    let editing=false
+    for(const c of cmds) {
+      if(c==='EditRecipe')editing=!editing
+      if(c.startsWith('Store Sequence')) assert.ok(editing)
+      if(editing) assert.doesNotMatch(c,/^Attribute |^At \d/)
+    }
+    assert.equal(editing,false)
   }
-})
-
-test('preset plan covers colour-wheel groups and survives a text round trip', () => {
-  const plan = buildShowPlan({
-    ...rig,
-    show: { looks: 'cues', colorMode: 'presets', colorPresets: { red: '4.1', blue: '4.2', white: '4.9' }, seqStart: 500, positionPreset: '2.3' },
-  })
-  const cmds = plan.script.filter((l) => l.type === 'cmd').map((l) => l.text)
-  assert.ok(cmds.includes('At Preset 2.3'))
-  // one position: looks keep colour only
-  assert.equal(cmds.filter((c) => c === 'At Preset 2.3').length, 1)
-
-  const moving = buildShowPlan({ ...rig, show: { looks: 'cues', positionPreset: '2.3, 2.4 2.5' } })
-    .script.filter((l) => l.type === 'cmd').map((l) => l.text)
-  const looks = moving.filter((c) => /^At Preset 2\./.test(c)).slice(1) // first is Base
-  assert.equal(looks.length, 24)
-  assert.deepEqual(looks.slice(0, 4), ['At Preset 2.3', 'At Preset 2.4', 'At Preset 2.5', 'At Preset 2.3'])
-  assert.ok(cmds.some((c) => /^At Preset 4\.(1|2|9)$/.test(c)))
-  assert.ok(!cmds.some((c) => c.includes('ColorRGB')))
-  assert.equal(plan.sequences.looks, 500)
-  assert.deepEqual(parseScriptText(scriptToText(plan.script)), cmds)
-  assert.deepEqual(removalCommands(plan, null), []) // nothing the console names as ours
-})
-
-test('no movers / no phasers leaves those sequences out', () => {
-  const plan = buildShowPlan({
-    fixtureGroups: [{ maGroupName: 'Pars', attributes: { rgb: true } }],
-    show: { looks: 'cues', buildPhasers: false },
-  })
-  assert.equal(plan.sequences.circle, null)
-  assert.equal(plan.sequences.pulse, null)
-  assert.ok(!plan.script.some((l) => l.text.includes('Step 2')))
-  const layered = buildShowPlan({ fixtureGroups: [{ maGroupName: 'Pars', attributes: { rgb: true } }], show: { buildPhasers: false } })
-  for (const key of ['movement', 'dimmer', 'strobe', 'position', 'beam']) assert.equal(layered.sequences[key], null, key)
-  assert.deepEqual(layered.matricks, {})
-  assert.ok(!layered.script.some((l) => /Step 2|MAtricks \d/.test(l.text)))
 })
 
 test('layered plan: one sequence per layer, effect cues per MAtricks variant, MAtricks pool objects', () => {
@@ -157,10 +106,10 @@ test('layered plan: one sequence per layer, effect cues per MAtricks variant, MA
 })
 
 test('lua export is valid-looking MA3 Lua and XML', () => {
-  for (const session of [rig, cues(rig)]) {
+  for (const session of [rig, {...rig,show:{library:'compact'}}]) {
     const lua = generateLuaPlugin(parseScriptText(scriptToText(buildShowPlan(session).script)))
     assert.ok(lua.includes('Cmd(\'Group "Movers"\')'))
-    assert.equal(lua.includes('DataPool().MAtricks'), session === rig, 'MAtricks checked when the build writes them')
+    assert.equal(lua.includes('DataPool().MAtricks'), true, 'MAtricks checked when the build writes them')
   }
   const plan = buildShowPlan(rig)
   const lua = generateLuaPlugin(parseScriptText(scriptToText(plan.script)))

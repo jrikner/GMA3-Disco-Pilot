@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react'
-import { output, currentGate } from '../engine/show.js'
+import { output } from '../engine/show.js'
 import { getStatus, cmdAddress } from '../osc/client.js'
 import useStore from '../store/appState.js'
 
@@ -22,7 +22,7 @@ export default function Preflight({session, control}) {
     ['Show', current ? 'pass':'unknown', show || 'Verify the console'],
     ['Socket', socket.ready ? 'pass':'blocked',socket.ready ? socket.host+' · '+socket.port+' '+cmdAddress(socket.prefix) : 'Disconnected'],
     ['Reply',current ? 'pass':age == null ? 'unknown':'blocked',age == null ? 'No current verification' : age+' ms'],
-    ['Preview and targets',current && control.canArm ? currentGate().override ? 'warning':'pass':'unknown',currentGate().override ? 'Operator exception' : 'At verification'],
+    ['Preview and targets',current && control.canArm ? 'pass':'unknown','Recipe build and preset references'],
     ['Ownership',session.buildInventory ? 'warning':'unknown',session.buildInventory ? 'Local record only':'No local record'],
     ['Rig',session.fixtureGroups?.length ? 'warning':'unknown','Confirm capabilities in Design'],
     ['Audio',live.isCapturing ? live.isSilent || live.noSignal ? 'warning':'pass':'blocked',live.audioError || (live.isCapturing ? live.isSilent ? 'Silent':'Monitoring' : 'Unavailable')],

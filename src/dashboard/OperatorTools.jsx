@@ -7,8 +7,8 @@ import { createPortal } from 'react-dom'
 import { engine } from '../engine/show.js'
 import { mergePerformance, DEFAULT_PERFORMANCE } from '../engine/performance.js'
 import useStore from '../store/appState.js'
-import LookAudition from './LookAudition.jsx'
 import Calibration from './Calibration.jsx'
+import LookAudition from './LookAudition.jsx'
 import { describe, recordEvent, snapshot } from './recorder.js'
 import styles from './OperatorTools.module.css'
 
@@ -43,12 +43,13 @@ function Performance({ visible, session, showLocked, armed, compact, toggle }) {
     <label><input type="checkbox" checked={draft.noFlash} onChange={e => edit({ noFlash: e.target.checked })}/>No automatic flash</label>
     <label><input type="checkbox" checked={draft.noStrobe} onChange={e => edit({ noStrobe: e.target.checked })}/>No automatic strobe</label>
     <p>Logical exposure · White {Math.round(exposure.white)} ms · hits {Math.round(exposure.hit)} ms · strobe {Math.round(exposure.strobe)} ms · recovery {Math.ceil(stage.restraintStats.recoveryMs/1000)} s</p>
-    <p>Creative limits only. Manual actions and custom commands can still trigger effects.</p>
+    <p>Creative limits only. Manual actions can still trigger effects.</p>
     <button disabled={armed} onClick={async () => {
       const { compareRestraint } = await import('../engine/rehearsalTrace.js')
-      review(compareRestraint())
+      review({ draft, rows: compareRestraint(draft) })
     }}>Compare synthetic passage</button>
-    {comparison?.map(r => <p key={r.restraint}><strong>{r.restraint}</strong> · {r.automaticHits} automatic hits · {r.strobeStarts} strobes ({r.strobeMs} ms) · longest hold {r.longestHoldMs} ms · {r.layerChanges} layer changes · queue peak {r.peakQueueDepth} · oldest {r.oldestDispatchMs} ms · {r.unresolvedEffects} unresolved effects<br/>{r.reasons.join(' · ')}</p>)}
+    {comparison?.draft === draft && <p>Current design settings · automatic actions only</p>}
+    {comparison?.draft === draft && comparison.rows.map(r => <p key={r.restraint}><strong>{r.restraint}</strong> · {r.automaticHits} automatic {r.automaticHits === 1 ? 'hit' : 'hits'} · {r.strobeStarts} {r.strobeStarts === 1 ? 'strobe' : 'strobes'} ({r.strobeMs} ms) · longest hold {r.longestHoldMs} ms · {r.layerChanges} layer changes · queue peak {r.peakQueueDepth} · oldest {r.oldestDispatchMs} ms · {r.unresolvedEffects} unresolved effects<br/>{r.reasons.join(' · ')}</p>)}
     <DirectionEditor draft={draft} edit={edit}/>
     <details><summary>Stage map and colour</summary><StageDesign session={session} draft={draft} edit={edit} armed={armed}/></details>
     <details><summary>Phrase and night limits</summary>
@@ -169,29 +170,39 @@ export default function OperatorTools({ showLocked, lockShow, session, plan, cal
   const [tab, select] = useState(null)
   const ref = useRef()
   const trigger = useRef()
+  const returnToHandover = useRef(false)
+  const wasOpen = useRef(false)
+  const black = useStore(s => s.overrides.blackout)
   useEffect(() => {
     if (tab && !ref.current.open) ref.current.showModal()
     if (tab) ref.current.scrollTop = 0
+    if (!tab && wasOpen.current) {
+      const target = returnToHandover.current && document.querySelector('[data-handover]:enabled')
+      ;(target || trigger.current)?.focus()
+      returnToHandover.current = false
+    }
+    wasOpen.current = Boolean(tab)
   }, [tab])
-  useEffect(() => { if (control.held) select(null) }, [control.held])
+  useEffect(() => { if (control.held && !control.armed) select(null) }, [control.held, control.armed])
   return <>
-    <button ref={trigger} className={styles.trigger} onClick={() => select('Design')}>Tools</button>
+    <button ref={trigger} className={styles.trigger} onClick={() => select(control.example ? 'Calibrate' : 'Design')}>{control.example ? 'Calibrate' : 'Tools'}</button>
     {tab && createPortal(<dialog className={styles.tools} aria-modal="true" aria-label="Operator tools" ref={ref} onCancel={() => select(null)}>
       <nav>
-        <strong className={styles.mode}>{control.listening ? 'Listen Only' : control.state.mode} · {control.state.show || 'No verified show'}</strong>{['Design','Calibrate','Audition','System','Timeline','DJ Link'].map(t => <button key={t} aria-pressed={tab === t} onClick={() => select(t)}>{t}</button>)}
+        <strong className={styles.mode} style={control.armed ? {background:'#ffce62',color:'#151515',padding:'5px'} : undefined}>{control.listening ? 'Listen Only' : control.armed ? 'Output armed' : control.state.mode} · {control.state.show || 'No verified show'}</strong>{!control.example && ['Design','Calibrate','Audition','System','Timeline','DJ Link'].map(t => <button key={t} aria-pressed={tab === t} onClick={() => select(t)}>{t}</button>)}
         <span style={{ flex: 1 }}/>
-        {!control.listening && <button onClick={() => { control.takeOver(); select(null) }}>Take Over</button>}
+        {!control.listening && <button onClick={() => { returnToHandover.current = true; control.takeOver(); select(null) }}>Take Over</button>}
         {control.armed && <button onClick={() => control.disarm()}>DISARM</button>}
-        <button style={{ color: 'var(--red)' }} onClick={() => { blackout(); select(null) }}>Blackout</button>
+        <button style={{ color: 'var(--red)' }} onClick={() => { blackout(); select(null) }}>{control.listening ? (black ? 'End preview blackout' : 'Preview blackout') : 'Blackout'}</button>
+        {control.listening && <strong>Use the desk for blackout</strong>}
         <button onClick={() => { ref.current.close(); select(null); trigger.current.focus() }}>Close</button>
       </nav>
-      <div hidden={tab !== 'Design'}><Performance visible={tab === 'Design'} showLocked={showLocked} session={session} armed={control.armed} compact={compact} toggle={toggle}/></div>
+      {!control.example && <div hidden={tab !== 'Design'}><Performance visible={tab === 'Design'} showLocked={showLocked} session={session} armed={control.armed} compact={compact} toggle={toggle}/></div>}
       <Calibration visible={tab === 'Calibrate'} session={session} plan={plan} saved={calibration} control={control} showLocked={showLocked}/>
       {tab === 'System' && <Preflight session={session} control={control}/> }
       {tab === 'System' && <button aria-pressed={showLocked} onClick={() => lockShow(!showLocked)}>{showLocked ? 'Unlock setup' : 'Lock setup'}</button>}
       {tab === 'Timeline' && <Timeline/>}
       {tab === 'DJ Link' && <Link/>}
-      {tab === 'Audition' && <LookAudition session={session}/>}
+      {tab === 'Audition' && <LookAudition session={session} armed={control.armed}/>}
     </dialog>, document.body)}
   </>
 }

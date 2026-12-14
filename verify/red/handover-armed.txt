@@ -1,0 +1,135 @@
+# made by 100x verify mutate
+# command: node --test tests/liveOutput.test.mjs tests/sendQueue.test.mjs
+# defect: src/engine/liveOutput.js:228 operand: delete entry &&
+# exit: 1
+# digest: 37317fe4e35ab3c7
+FAIL  handover-armed. a planted defect made the check fail at src/engine/liveOutput.js:228: operand: delete entry && (exit 1)
+✔ rehearsal keeps only 100 simulated commands and never sends queued actions on ARM (9.508125ms)
+✔ verified targets still need ARM, and an exception still needs a matching socket (0.166708ms)
+✔ replacement sockets invalidate permission even at the same endpoint (0.91525ms)
+✖ disarm or plan change releases dispatched effects on the original plan and discards queued changes (4.774458ms)
+✖ failed Off and unfinished session require manual recovery, never network replay (1.575542ms)
+✔ a stalled transport leaves recovery available after the Off deadline (0.832375ms)
+✔ blackout drops backlog before shutdown, preserving urgent Off (0.463917ms)
+✔ DISARM during a blackout completes the queued shutdown and cancels all other work (0.585375ms)
+✔ a verified gate does not allow colliding masters (0.219583ms)
+✔ unsafe custom flash or strobe overrides prevent arming (0.142708ms)
+✔ hotkeys ignore held keys, IME, modifiers, editing and focused button activation (0.132459ms)
+✔ a late reply cannot revive a restarted watch (0.286375ms)
+✔ after sleep the queue cannot outrun a delayed heartbeat or revive on a late reply (0.153084ms)
+✔ fresh matching replies extend verification and a clock reversal invalidates it (0.100542ms)
+✔ recovery identifies original show without saving commands, and old markers still block ARM (0.202667ms)
+✔ late matching heartbeat cannot extend expired permission or redirect cleanup (0.126167ms)
+✔ an unwritable recovery record blocks ARM but leaves rehearsal usable (0.086792ms)
+✖ takeover cancels queued playback, drains temporary effects and leaves ordinary looks alone (3.375ms)
+✔ takeover blocks stale permission even after plan replacement, disarm or manual acknowledgement (0.415416ms)
+✖ failed takeover cleanup remains latched through recovery with no automatic retry (0.665792ms)
+✖ a late send failure from before takeover leaves the newly armed session verified (0.494167ms)
+✖ a target gate refusal preserves the active effect for manual recovery (0.382833ms)
+✔ Listen Only entered from rehearsal drops the old preview and never transmits (0.170459ms)
+✖ urgent strobe release cancels even a queued recipe start (1.332709ms)
+✔ takeover on a changed socket preserves recovery even with no effects pending (0.26025ms)
+✔ reject a recognisably wrong release for a flash or strobe before ARM (0.173125ms)
+✔ a same-turn restore cannot become an authorised positive fader send during takeover (0.151ms)
+✔ takeover cannot replay custom blackout commands that start playback or change the shutdown target (4.901ms)
+✔ unsupported direct-cue plans cannot authorize recipe playback (1.114875ms)
+✔ a backwards clock cannot postpone a queued command until it appears fresh (0.118833ms)
+✔ muting activation does not authorise a start command on forced blackout release (0.076042ms)
+✔ reject mismatched, chained and opaque effect overrides before opening a live session (0.324959ms)
+✔ even matched custom pairs cannot substitute for recipe targets (0.074542ms)
+✔ effect routes cannot share a recipe sequence (0.08ms)
+✖ live effect commands must still match the approved pair at dispatch (0.872917ms)
+✖ a second controller cannot acknowledge a live owner or its draining release (0.551041ms)
+✔ replaced ownership stops queued playback, urgent actions and takeover cleanup without touching replacement (0.4135ms)
+✖ ownership is checked again for each release, even during one takeover (0.4755ms)
+✔ a crashed owner leaves a record requiring explicit recovery in the restarted renderer (0.21725ms)
+✖ a late successful release cannot clear a newer pending release for the same hit (0.709083ms)
+ℹ Error: Test "rehearsal keeps only 100 simulated commands and never sends queued actions on ARM" at tests/liveOutput.test.mjs:41:1 generated asynchronous activity after the test ended. This activity created the error "TypeError: Cannot set properties of undefined (setting 'sending')" and would have caused the test to fail, but instead triggered an unhandledRejection event.
+ℹ Error: Test "replacement sockets invalidate permission even at the same endpoint" at tests/liveOutput.test.mjs:69:1 generated asynchronous activity after the test ended. This activity created the error "TypeError: Cannot set properties of undefined (setting 'sending')" and would have caused the test to fail, but instead triggered an unhandledRejection event.
+ℹ Error: Test "late matching heartbeat cannot extend expired permission or redirect cleanup" at tests/liveOutput.test.mjs:255:1 generated asynchronous activity after the test ended. This activity created the error "TypeError: Cannot set properties of undefined (setting 'sending')" and would have caused the test to fail, but instead triggered an unhandledRejection event.
+ℹ Error: Test "a late send failure from before takeover leaves the newly armed session verified" at tests/liveOutput.test.mjs:354:1 generated asynchronous activity after the test ended. This activity created the error "TypeError: Cannot set properties of undefined (setting 'sending')" and would have caused the test to fail, but instead triggered an unhandledRejection event.
+ℹ Error: Test "a backwards clock cannot postpone a queued command until it appears fresh" at tests/liveOutput.test.mjs:497:1 generated asynchronous activity after the test ended. This activity created the error "TypeError: Cannot set properties of undefined (setting 'sending')" and would have caused the test to fail, but instead triggered an unhandledRejection event.
+ℹ Error: Test "replaced ownership stops queued playback, urgent actions and takeover cleanup without touching replacement" at tests/liveOutput.test.mjs:613:1 generated asynchronous activity after the test ended. This activity created the error "TypeError: Cannot set properties of undefined (setting 'sending')" and would have caused the test to fail, but instead triggered an unhandledRejection event.
+ℹ Error: Test "replaced ownership stops queued playback, urgent actions and takeover cleanup without touching replacement" at tests/liveOutput.test.mjs:613:1 generated asynchronous activity after the test ended. This activity created the error "TypeError: Cannot set properties of undefined (setting 'sending')" and would have caused the test to fail, but instead triggered an unhandledRejection event.
+ℹ Error: Test "replaced ownership stops queued playback, urgent actions and takeover cleanup without touching replacement" at tests/liveOutput.test.mjs:613:1 generated asynchronous activity after the test ended. This activity created the error "TypeError: Cannot set properties of undefined (setting 'sending')" and would have caused the test to fail, but instead triggered an unhandledRejection event.
+ℹ Error: Test "replaced ownership stops queued playback, urgent actions and takeover cleanup without touching replacement" at tests/liveOutput.test.mjs:613:1 generated asynchronous activity after the test ended. This activity created the error "TypeError: Cannot set properties of undefined (setting 'sending')" and would have caused the test to fail, but instead triggered an unhandledRejection event.
+✔ 50 commands in one tick go out paced, superseded ones dropped, the hit first (2.337833ms)
+✔ a hit clears a queued command for its own sequence, and a quiet queue sends on the next tick (0.141791ms)
+✔ a layer's Goto stays ahead of its master raise when either is replaced in the queue (0.10225ms)
+✔ an Off drops a queued master or temp raise of its sequence and keeps a queued level 0 (0.168917ms)
+✔ the movement restart's own Off cancels neither the master raise before it nor the temp raise after it (0.116583ms)
+✔ a movement restart (temp 0, Goto, Off, temp level) keeps its order; a newer temp level replaces the older (0.0835ms)
+✔ a second movement restart before dispatch retains one ordered transition with its master (0.094666ms)
+ℹ tests 47
+ℹ suites 0
+ℹ pass 36
+ℹ fail 11
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 156.431708
+
+✖ failing tests:
+
+test at tests/liveOutput.test.mjs:84:1
+✖ disarm or plan change releases dispatched effects on the original plan and discards queued changes (4.774458ms)
+  TypeError: Cannot set properties of undefined (setting 'sending')
+      at file://<project>/src/engine/liveOutput.js:229:27
+
+test at tests/liveOutput.test.mjs:104:1
+✖ failed Off and unfinished session require manual recovery, never network replay (1.575542ms)
+  TypeError: Cannot set properties of undefined (setting 'sending')
+      at file://<project>/src/engine/liveOutput.js:229:27
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+
+test at tests/liveOutput.test.mjs:275:1
+✖ takeover cancels queued playback, drains temporary effects and leaves ordinary looks alone (3.375ms)
+  TypeError: Cannot set properties of undefined (setting 'sending')
+      at file://<project>/src/engine/liveOutput.js:229:27
+
+test at tests/liveOutput.test.mjs:335:1
+✖ failed takeover cleanup remains latched through recovery with no automatic retry (0.665792ms)
+  TypeError: Cannot set properties of undefined (setting 'sending')
+      at file://<project>/src/engine/liveOutput.js:229:27
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+
+test at tests/liveOutput.test.mjs:354:1
+✖ a late send failure from before takeover leaves the newly armed session verified (0.494167ms)
+  TypeError: Cannot set properties of undefined (setting 'sending')
+      at file://<project>/src/engine/liveOutput.js:229:27
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+
+test at tests/liveOutput.test.mjs:380:1
+✖ a target gate refusal preserves the active effect for manual recovery (0.382833ms)
+  TypeError: Cannot set properties of undefined (setting 'sending')
+      at file://<project>/src/engine/liveOutput.js:229:27
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+
+test at tests/liveOutput.test.mjs:421:1
+✖ urgent strobe release cancels even a queued recipe start (1.332709ms)
+  TypeError: Cannot set properties of undefined (setting 'sending')
+      at file://<project>/src/engine/liveOutput.js:229:27
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+
+test at tests/liveOutput.test.mjs:565:1
+✖ live effect commands must still match the approved pair at dispatch (0.872917ms)
+  TypeError: Cannot set properties of undefined (setting 'sending')
+      at file://<project>/src/engine/liveOutput.js:229:27
+
+test at tests/liveOutput.test.mjs:585:1
+✖ a second controller cannot acknowledge a live owner or its draining release (0.551041ms)
+  TypeError: Cannot set properties of undefined (setting 'sending')
+      at file://<project>/src/engine/liveOutput.js:229:27
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+
+test at tests/liveOutput.test.mjs:635:1
+✖ ownership is checked again for each release, even during one takeover (0.4755ms)
+  TypeError: Cannot set properties of undefined (setting 'sending')
+      at file://<project>/src/engine/liveOutput.js:229:27
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+
+test at tests/liveOutput.test.mjs:673:1
+✖ a late successful release cannot clear a newer pending release for the same hit (0.709083ms)
+  TypeError: Cannot set properties of undefined (setting 'sending')
+      at file://<project>/src/engine/liveOutput.js:229:27
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)

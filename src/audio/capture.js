@@ -54,28 +54,11 @@ export async function startCapture(deviceId = null) {
     return { audioContext, sourceNode }
   }
 
-  const strictConstraints = {
-    echoCancellation: false,
-    noiseSuppression: false,
-    autoGainControl: false,
-  }
-  if (deviceId) strictConstraints.deviceId = { exact: deviceId }
-
-  // Some drivers reject strict sample-rate/device constraints. Retry with a
-  // relaxed constraint set so we still get a usable input stream.
-  const relaxedConstraints = {
-    echoCancellation: false,
-    noiseSuppression: false,
-    autoGainControl: false,
-  }
-  if (deviceId) relaxedConstraints.deviceId = { exact: deviceId }
-
-  let stream
-  try {
-    stream = await navigator.mediaDevices.getUserMedia({ audio: strictConstraints })
-  } catch {
-    stream = await navigator.mediaDevices.getUserMedia({ audio: relaxedConstraints })
-  }
+  // Keep the chosen input. Repeating an identical denied request cannot
+  // relax constraints and risks another OS permission prompt.
+  const audio = { echoCancellation: false, noiseSuppression: false, autoGainControl: false }
+  if (deviceId) audio.deviceId = { exact: deviceId }
+  const stream = await navigator.mediaDevices.getUserMedia({ audio })
 
   micStream = stream
   audioContext = new AudioContext()
@@ -143,4 +126,14 @@ export function setInputGain(value, { immediate = false } = {}) {
 
 export function getInputGain() {
   return currentInputGain
+}
+
+export function captureFailure(error) {
+  if (error?.name === 'NotSupportedError') {
+    return { retry:false, message:'Audio capture unavailable. Check your input or open the Mac app, then press Start Listening.' }
+  }
+  if (['SecurityError','NotAllowedError'].includes(error?.name)) {
+    return { retry:false, message:'Microphone access denied. Allow access in System Settings, then press Start Listening.' }
+  }
+  return { retry:true, message:error?.message || 'Unable to start audio capture.' }
 }

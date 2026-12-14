@@ -1,8 +1,10 @@
+import { recipeProblem } from '../ma3/recipePolicy.js'
+import { groupProblem } from '../ma3/programGuard.js'
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import useStore from '../store/appState.js'
 import * as oscClient from '../osc/client.js'
 import {
-  buildShowPlan, NAMED_COLORS, parseScriptText, REMOVAL_INTERVAL_MS, scriptToText,
+  buildRecipePlan, NAMED_COLORS, REMOVAL_INTERVAL_MS, scriptToText,
 } from '../ma3/showPlan.js'
 import { BUILD_PLUGIN_FILE, generateLuaPlugin, generatePluginXml } from '../ma3/luaExport.js'
 import { importShow, pickReplyAddress, pingConsole } from '../ma3/importShow.js'
@@ -27,10 +29,12 @@ export default function BuildShow({ busy, setBusy }) {
   const lastCheck = useRef(null)
   const { session, updateShow, updateSession, osc } = useStore()
   const show = session.show
-  const plan = useMemo(() => buildShowPlan(session), [session])
+  const plan = useMemo(() => buildRecipePlan(session), [session])
   const generated = useMemo(() => scriptToText(plan.script), [plan])
-  const [text, setText] = useState(generated)
-  const [edited, setEdited] = useState(false)
+  const problem = useMemo(() => recipeProblem(plan), [plan])
+  // Both send and export consume the same validated plan. The preview is display only.
+  const commands = useMemo(() => problem ? [] :
+    plan.script.filter(line => line.type === 'cmd').map(line => line.text), [plan, problem])
   const [progress, setProgress] = useState(null) // { sent, total, done, error, part, parts }
   const [inPreviewNow, setInPreviewNow] = useState(false) // the console said it is in Preview before a build
   const stopRef = useRef(false)
@@ -40,16 +44,16 @@ export default function BuildShow({ busy, setBusy }) {
   const [checkError, setCheckError] = useState('')
   const [exportError, setExportError] = useState('')
 
-  useEffect(() => {
-    if (!edited) setText(generated)
-  }, [generated, edited])
-
-  const commands = useMemo(() => parseScriptText(text), [text])
-  // Other numbers or an edited script: the check no longer counts, even if they are changed back.
+  const stage = session.performance?.stage
+  const setStageProgram = stageProgram => {
+    clearCheck()
+    updateSession({ show: { ...show, stageProgram }, builtAt: null, builtLibrary: null })
+  }
+  // Changing targets invalidates the check, even if the original settings are restored.
   useEffect(() => {
     const kept = keepCheck(lastCheck.current, commands)
     if (kept !== lastCheck.current) { lastCheck.current = kept; setCheckState(kept) }
-  }, [text]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [commands])
   const split = useMemo(() => splitParts(commands), [commands])
   const warnings = [...plan.warnings, ...split.warnings]
   const expanded = split.parts.reduce((sum, p) => sum + p.commands.length, 0)
@@ -59,7 +63,8 @@ export default function BuildShow({ busy, setBusy }) {
   const running = progress && !progress.done
   // The check belongs to the live connection, not to what the host field says now.
   const consoleId = connectionKey(oscClient.getStatus())
-  const gate = useMemo(() => buildGate({ commands, check, host: consoleId }), [commands, check, consoleId])
+  const gate = useMemo(() => problem ? { ok: false, reason: problem } :
+    buildGate({ commands, check, host: consoleId }), [commands, check, consoleId, problem])
   const ready = oscClient.matchesDestination(osc)
   const endpoint = consoleKey(oscClient.getStatus())
   const inventory = useMemo(() => {
@@ -103,6 +108,8 @@ export default function BuildShow({ busy, setBusy }) {
     if (!current() || !result.dump?.show?.trim?.() || (expectedShow && expectedShow !== result.dump.show)) {
       return { success: false, error: 'Console or show changed, or show name unavailable. Check again.' }
     }
+    const problem = groupProblem(plan, session, result.dump)
+    if (problem) return { success: false, error: problem }
     return result
   }
 
@@ -192,6 +199,7 @@ export default function BuildShow({ busy, setBusy }) {
     if (list[0] === 'Preview On' && !result.preview) interrupted = result.success ? null : { script: list.join('\n'), host: resumeKey, passed: result.passed ?? [] }
     if (result.success && building) {
       const buildInventory = captureInventory(buildId, endpoint, result.dump, targets)
+      buildInventory.protectedScript = generated
       buildInventory.retained = retained
       if (!reserved) reserveSlots(window.localStorage, buildId, endpoint, expected, targets)
       updateSession({ builtAt: Date.now(), builtLibrary: show.library === 'compact' ? 'compact' : 'full', buildInventory })
@@ -227,6 +235,7 @@ export default function BuildShow({ busy, setBusy }) {
   }
 
   const exportPlugin = async () => {
+    if (problem || !commands.length) return
     let lua
     try { lua = generateLuaPlugin(commands) } catch (error) { setExportError(error.message); return }
     setExportError('')
@@ -275,7 +284,7 @@ export default function BuildShow({ busy, setBusy }) {
       timer = setTimeout(() => settle(null), 6000)
       const built = await answer
       if (!built || !current()) throw Error('No layout confirmation. Existing plugin files and objects are protected. Check the console history for conflicts.')
-      updateSession({ layoutInventory: remove ? null : { ...built, token, endpoint, show: ping.show, layered: config.layered, available: config.available } })
+      updateSession({ layoutInventory: remove ? null : { ...built, token, endpoint, show: ping.show, available: config.available } })
       updateShow({ liveLayout: !remove })
       setLayoutState(remove ? null : { built })
     } finally { clearTimeout(timer); listener?.() }
@@ -287,7 +296,7 @@ export default function BuildShow({ busy, setBusy }) {
   }
 
   const layoutConfig = liveConfig(show, plan)
-  const pressTiles = layoutTiles(layoutConfig.layered, layoutConfig.available).filter((tile) => tile.action).length
+  const pressTiles = layoutTiles(layoutConfig.available).filter((tile) => tile.action).length
 
   const field = { flex: 1, minWidth: 140 }
 
@@ -302,29 +311,35 @@ export default function BuildShow({ busy, setBusy }) {
       <fieldset disabled={busy} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
       <h2 className={styles.stepTitle}>Build the show</h2>
       <p className={styles.stepDesc}>
-        Disco Pilot stores its looks on your console in sequences {plan.seqStart}–{last}
-        {matricksNos.length ? `, MAtricks ${Math.min(...matricksNos)}–${Math.max(...matricksNos)}` : ''}
-        {plan.presets.length ? ` and ${plan.presets.length} presets in your preset pools` : ''}.
-        {` It also sets speed masters ${Object.values(plan.speedMasters || {}).join(' and ')}, and the console layout below adds a plugin and macros when you build it. It does not touch your executors, pages or anything else in your show.`}
+        Every cue uses recipes. Each line references a fixture group and a preset.
+        Disco Pilot automatically combines the layers during playback.
       </p>
+      <p className={styles.stepDesc}>
+        This build writes sequences {plan.seqStart}–{last}
+        {matricksNos.length ? `, MAtricks ${Math.min(...matricksNos)}–${Math.max(...matricksNos)}` : ''}
+        {plan.presets.length ? ` and ${plan.presets.length} generated presets` : ''}.
+        {` It sets speed masters ${Object.values(plan.speedMasters || {}).join(' and ')}.`}
+      </p>
+      {targets.presetRefs.length > 0 && <p className={styles.stepDesc}>
+        Recipes also reference your existing presets {targets.presetRefs.join(', ')}.
+      </p>}
 
       <div className={styles.card}>
-        <div className={styles.label}>How should colours be set?</div>
+        <div className={styles.label}>Colour presets</div>
         <div style={{ display: 'grid', gap: 6 }}>
           <label className={styles.checkboxLabel}>
             <input type="radio" checked={show.colorMode === 'rgb'} onChange={() => updateShow({ colorMode: 'rgb' })} />
-            Mix RGB directly (LED fixtures)
+            Generate RGB presets for LED fixtures
           </label>
           <label className={styles.checkboxLabel}>
             <input type="radio" checked={show.colorMode === 'presets'} onChange={() => updateShow({ colorMode: 'presets' })} />
             Use my colour presets (any fixture, including colour wheels)
           </label>
         </div>
-        {show.colorMode === 'presets' && (
+        {(show.colorMode === 'presets' || show.stageProgram) && (
           <>
             <p className={styles.hint} style={{ margin: '12px 0 8px' }}>
-              Enter the preset for each colour you have (pool.number, for example 4.3). Leave the rest
-              empty: the nearest colour you filled in is used.
+              Enter a preset number such as 4.3 for each available colour. For gaps, Disco Pilot uses the nearest mapped colour.
             </p>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))', gap: 8 }}>
               {NAMED_COLORS.map((color) => (
@@ -348,28 +363,32 @@ export default function BuildShow({ busy, setBusy }) {
           <input type="checkbox" checked={show.buildPhasers} onChange={(e) => updateShow({ buildPhasers: e.target.checked })} />
           Add movement and a dimmer pulse that follow the beat
         </label>
-        <div className={styles.label} style={{ marginTop: 14 }}>How should looks be built?</div>
-        <label className={styles.checkboxLabel}>
-          <input type="radio" checked={show.looks !== 'cues'} onChange={() => updateShow({ looks: 'layers' })} />
-          In layers: colour, position, movement, dimmer effect and beam combine live, one palette per song
-        </label>
-        <label className={styles.checkboxLabel}>
-          <input type="radio" checked={show.looks === 'cues'} onChange={() => updateShow({ looks: 'cues' })} />
-          As 24 fixed look cues (the earlier build)
-        </label>
-        {show.looks !== 'cues' && (
-          <>
-            <div className={styles.label} style={{ marginTop: 14 }}>Library size</div>
+        {(stage || show.stageProgram) && (
+          <section className={styles.notice}>
             <label className={styles.checkboxLabel}>
-              <input type="radio" checked={show.library !== 'compact'} onChange={() => updateShow({ library: 'full' })} />
-              Full: every effect in all 9 ways of spreading it over the fixtures
+              <input type="checkbox" checked={Boolean(show.stageProgram)} disabled={!stage && !show.stageProgram}
+                onChange={event => setStageProgram(event.target.checked ? stage : null)} />
+              Build from the saved stage map
             </label>
-            <label className={styles.checkboxLabel}>
-              <input type="radio" checked={show.library === 'compact'} onChange={() => updateShow({ library: 'compact' })} />
-              Compact keeps phase spread, unison, reverse spread and two wings. It omits half spread, two blocks, two groups, shuffle and four wings.
-            </label>
-          </>
+            <p>Use the first picture and its palette. Keep artist key, audience and effects groups on the desk.
+              Check for fixtures shared between groups before sending.</p>
+            {show.stageProgram && <>
+              <strong>Included groups · {plan.groups.join(', ') || 'None'}</strong>
+              <p>Later map edits stay in rehearsal until you update this copy and rebuild.</p>
+              {stage && JSON.stringify(stage) !== JSON.stringify(show.stageProgram) &&
+                <button className={styles.btnSecondary} onClick={() => setStageProgram(stage)}>Use latest saved map</button>}
+            </>}
+          </section>
         )}
+        <div className={styles.label} style={{ marginTop: 14 }}>Library size</div>
+        <label className={styles.checkboxLabel}>
+          <input type="radio" checked={show.library !== 'compact'} onChange={() => updateShow({ library: 'full' })} />
+          Full includes all 9 ways to spread each effect over the fixtures.
+        </label>
+        <label className={styles.checkboxLabel}>
+          <input type="radio" checked={show.library === 'compact'} onChange={() => updateShow({ library: 'compact' })} />
+          Compact keeps phase spread, unison, reverse spread and two wings. It omits half spread, two blocks, two groups, shuffle and four wings.
+        </label>
       </div>
 
       <details className={styles.advanced}>
@@ -406,19 +425,13 @@ export default function BuildShow({ busy, setBusy }) {
             </div>
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12, margin: '14px 0 6px' }}>
-            <span className={styles.label} style={{ margin: 0 }}>Build script: {commands.length} commands</span>
-            <div style={{ flex: 1 }} />
-            {edited && (
-              <button className={styles.addBtn} onClick={() => { setEdited(false); setText(generated) }}>
-                Discard My Edits
-              </button>
-            )}
-          </div>
+          <p className={styles.label} style={{ margin: '14px 0 6px' }}>
+            Recipe script · {commands.length} commands · read only
+          </p>
           <textarea
             className={styles.script}
-            value={text}
-            onChange={(e) => { setText(e.target.value); setEdited(true) }}
+            value={generated}
+            readOnly
             spellCheck={false}
             aria-label="Build script"
           />
@@ -440,12 +453,12 @@ export default function BuildShow({ busy, setBusy }) {
           </div>
           {exportError && <p className={styles.hint} style={{ color: 'var(--red)' }} role="alert">{exportError}</p>}
           <p className={styles.hint}>
-            Already have your own looks? Skip sending: in the dashboard, open <strong>Console → Commands</strong>
-            {' '}and enter the command for each genre and effect.
+            Adjust the settings above to regenerate the script. Sending and Lua export use the same recipes.
           </p>
         </div>
       </details>
 
+      {problem && <p role="alert" className={`${styles.notice} ${styles.bad}`}>{problem}</p>}
       {commands.length > 0 && <p className={styles.hint}>
         {expanded.toLocaleString()} commands across {split.parts.length} parts · largest part {Math.max(0, ...split.parts.map((p) => p.commands.length))} commands ·
         {' '}about {Math.floor(seconds / 60)} min {seconds % 60} s plus console replies.
@@ -471,9 +484,8 @@ export default function BuildShow({ busy, setBusy }) {
 
       <div className={styles.card}>
         <p style={{ marginBottom: 12 }}>
-          Sending stores the cues in <strong>Preview</strong>, so your programmer and the stage are left as they are.
-          Do it during setup, not during the show. Build first checks the console: it only writes to
-          numbers that are free or already Disco Pilot&apos;s.
+          Build during setup. Disco Pilot stores presets and recipes in <strong>Preview</strong>.
+          Check Console verifies the fixture groups, preset references and destination slots before sending.
         </p>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
           <button
@@ -496,7 +508,7 @@ export default function BuildShow({ busy, setBusy }) {
             <span style={{ color: 'var(--orange)' }}>Connect to the console in step 1 first.</span>
           )}
         </div>
-        {ready && (
+        {ready && !problem && (
           <div className={`${styles.notice} ${gate.ok ? styles.ok : styles.warn}`} style={{ marginTop: 12 }} role="status">
             {gate.ok ? (conflicts.length ? 'Review unverified replacements before sending.' : removal.length ? 'Console checked. Build will replace matching objects.' : 'Console checked: the numbers Build writes are free.') : gate.reason}
           </div>

@@ -85,6 +85,10 @@ export function scriptProblems(commands = []) {
   if (lines.filter((c) => c === 'EditRecipe').length % 2) problems.push('Pair each EditRecipe with a closing EditRecipe.')
   const masters = new Set()
   for (const line of lines) {
+    const objectLabel = line.match(/^Label (?:Sequence|Master|MAtricks|Preset) [0-9.]+ "([^"]*)"$/i)
+    if (objectLabel && !APP_LABEL.test(objectLabel[1])) {
+      problems.push('Keep the DP prefix on stored objects so the build can be verified.')
+    }
     const match = line.match(/^Label Master 3\.(\d+) /)
     if (!match) continue
     const no = Number(match[1])
@@ -93,6 +97,12 @@ export function scriptProblems(commands = []) {
   }
   const unknown = lines.slice(1, -1).filter((c) => !ALLOWED.some((shape) => shape.test(c)))
   if (unknown.length) problems.push(`Not a command Build writes: ${unknown.join(' · ')}`)
+  const { sequences, speedMasters, matricks, presets } = scriptTargets(lines)
+  for (const [kind, slots] of [['Sequence', sequences], ['Speed master', speedMasters], ['MAtricks', matricks], ['Preset', presets]]) {
+    for (const { no, label } of slots) {
+      if (!label) problems.push(`${kind} ${no} is missing its DP label.`)
+    }
+  }
   return problems
 }
 
@@ -116,13 +126,15 @@ export function scriptTargets(commands = []) {
   const add = (map, no, label = null) => { if (!map.has(no) || label) map.set(no, label ?? map.get(no) ?? null) }
   for (const command of commands) {
     const text = String(command).trim()
-    for (const m of text.matchAll(/\bSequence (\d+)/gi)) add(sequences, Number(m[1]))
-    for (const m of text.matchAll(/\bSpeedMaster (\d+)|\bMaster 3\.(\d+)/gi)) add(speedMasters, Number(m[1] ?? m[2]))
+    // Quoted group and cue names can contain words that look like pool references.
+    const syntax = text.replace(/"[^"]*"/g, '""')
+    for (const m of syntax.matchAll(/\bSequence (\d+)/gi)) add(sequences, Number(m[1]))
+    for (const m of syntax.matchAll(/\bSpeedMaster (\d+)|\bMaster 3\.(\d+)/gi)) add(speedMasters, Number(m[1] ?? m[2]))
     const seqLabel = text.match(/^Label Sequence (\d+) "([^"]*)"$/i)
     if (seqLabel) add(sequences, Number(seqLabel[1]), seqLabel[2])
     const masterLabel = text.match(/^Label Master 3\.(\d+) "([^"]*)"$/i)
     if (masterLabel) add(speedMasters, Number(masterLabel[1]), masterLabel[2])
-    for (const m of text.matchAll(/\bMAtricks (\d+)/gi)) add(matricks, Number(m[1]))
+    for (const m of syntax.matchAll(/\bMAtricks (\d+)/gi)) add(matricks, Number(m[1]))
     const matLabel = text.match(/^Label MAtricks (\d+) "([^"]*)"$/i)
     if (matLabel) add(matricks, Number(matLabel[1]), matLabel[2])
     const preStore = text.match(/^Store Preset (\d+\.\d+) /i)

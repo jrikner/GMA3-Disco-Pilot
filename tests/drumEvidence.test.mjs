@@ -54,7 +54,7 @@ test('even a strong provisional Rock verdict needs recent audio drums and a fres
   assert(!p.rockBlocked)
 })
 
-for (const looks of ['layers','cues']) test(looks + ' keeps manual Rock, but context and DJ beats alone cannot select it', () => {
+for (const looks of ['layers']) test(looks + ' keeps manual Rock, but context and DJ beats alone cannot select it', () => {
   const engine = createLightingEngine({ send() {} })
   engine.configure({ plan: buildShowPlan({ show:{ looks }, fixtureGroups:[{maGroupName:'Test',attributes:{pt:true}}] }), fallbackGenre:initialGenre(['rock']) })
   engine.start()

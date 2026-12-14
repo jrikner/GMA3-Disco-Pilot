@@ -128,7 +128,6 @@ export default function ConsoleConnection({ compact = false }) {
           </button>
         </div>
 
-        <p className={styles.hint}>Disco Pilot · Operator · {import.meta.url.split('/').pop().replace(/\.js$/, '')}</p>
         {blocked && <p role="status">Disarm and resolve pending effects before changing connection.</p>}
         {status.ready && <p className={styles.hint}>
           Active socket · {status.host}:{status.port} · {oscClient.cmdAddress()}

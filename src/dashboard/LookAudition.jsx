@@ -103,14 +103,14 @@ function Look({ name, choice, change, session, phase }) {
   )
 }
 
-export default function LookAudition({ session = {} }) {
+export default function LookAudition({ session = {}, armed }) {
   const [looks, setLooks] = useState(defaults)
   const [phase, setPhase] = useState(20)
   const presets = positionList(session.show?.positionPreset)
   return (
     <div className={styles.audition}>
       <div className={styles.tools}>
-        <strong>Offline preview</strong>
+        <strong style={armed ? {color:'#ffce62'} : undefined}>{armed ? 'Audition only · live output continues' : 'Offline preview'}</strong>
         <button type="button" onClick={() => setLooks([looks[0], looks[0]])}>Copy A to B</button>
         <button type="button" onClick={() => { setLooks(defaults); setPhase(20) }}>Reset both</button>
       </div>

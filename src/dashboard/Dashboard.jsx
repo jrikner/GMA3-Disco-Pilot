@@ -1,3 +1,4 @@
+import { automaticEffects } from './automaticEffects.js'
 import PerformanceBar from './PerformanceBar.jsx'
 import Director from './Director.jsx'
 /**
@@ -10,21 +11,21 @@ import Director from './Director.jsx'
  *           B blackout · F freeze · R resync
  */
 
-import OperatorTools from './OperatorTools.jsx'
-import { recordEvent, describe } from './recorder.js'
-import { DEFAULT_PERFORMANCE, mergePerformance } from '../engine/performance.js'
 import { setupCalibration } from '../engine/calibration.js'
+import OperatorTools from './OperatorTools.jsx'
+import { pauseRecording, recordEvent, describe } from './recorder.js'
+import { DEFAULT_PERFORMANCE, mergePerformance } from '../engine/performance.js'
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import useStore from '../store/appState.js'
-import { setContextWeights } from '../audio/genreDetector.js'
 import { initialGenre } from '../audio/genreHeuristics.js'
+import { setContextWeights } from '../audio/genreDetector.js'
 import { silentDefaultAlternative } from '../audio/capture.js'
 import { getProfile, TONIGHT_CONTEXTS } from '../profiles/genreProfiles.js'
-import { buildShowPlan } from '../ma3/showPlan.js'
+import { buildRecipePlan } from '../ma3/showPlan.js'
 import { COLOUR_POOL, MOVEMENT_POOL } from '../engine/looks.js'
 import { configureShow, engine, forgetOutputTrust, onShowEvent, output } from '../engine/show.js'
 import { acceptsShortcut } from '../engine/liveOutput.js'
-import { consoleHeader, recentLines, getTrust } from '../ma3/sendGate.js'
+import { consoleHeader, recentLines } from '../ma3/sendGate.js'
 import useOutputControl from './useOutputControl.js'
 import * as oscClient from '../osc/client.js'
 import useAudioPipeline, { MIN_INPUT_GAIN, MAX_INPUT_GAIN } from './useAudioPipeline.js'
@@ -32,7 +33,7 @@ import ConsolePanel from './ConsolePanel.jsx'
 import useLiveLayout from './useLiveLayout.js'
 import styles from './Dashboard.module.css'
 
-// Layered and 24-cue layouts have different effect sequences; only the plan's own are shown.
+// Only the generated plan's effects are shown.
 const EFFECTS = [
   { key: 'movement', label: 'Movement' },
   { key: 'dimmer', label: 'Dimmer effect' },
@@ -66,7 +67,7 @@ export default function Dashboard() {
     live, osc,
     overrides, setLockedGenre, clearLockedGenre,
     setManualBpm, clearManualBpm, togglePhaser, setBlackout, setHoldFreeze,
-    setScreen, session, updateSession,
+    setScreen, session, updateSession, exitExample,
     setAudioDeviceId, inputGain, autoInputGain, setAutoInputGain,
     appendHistory, history,
   } = useStore()
@@ -92,13 +93,15 @@ export default function Dashboard() {
   const [, forceRender] = useState(0)
 
   // The library size the show was built with, so the engine never picks a cue that was not stored.
-  const plan = useMemo(() => buildShowPlan(session.builtLibrary ? { ...session, show: { ...session.show, library: session.builtLibrary } } : session),
+  const plan = useMemo(() => buildRecipePlan(session.builtLibrary ? { ...session, show: { ...session.show, library: session.builtLibrary } } : session),
     [session.builtLibrary, session.show, session.fixtureGroups, session.avoidColors, session.emphasizeColors])
 
-  const control = useOutputControl(plan, session, osc)
   const calibration = useMemo(() => setupCalibration(session),
     [session.calibration, session.fixtureGroups, session.buildInventory])
-  const { state: outputState, armed, rehearsal, held, busy, listening } = control
+  const control = useOutputControl(plan, session, osc)
+  const { state: outputState, armed, rehearsal, held, busy, listening, example } = control
+
+  useEffect(() => example ? pauseRecording() : undefined, [example])
 
   useEffect(() => {
     recordEvent({ type: 'output', mode: listening ? 'listen only' : outputState.mode,
@@ -107,10 +110,10 @@ export default function Dashboard() {
 
   useEffect(() => {
     configureShow({
-      plan, actions: session.actions || {},
+      plan,
       fallbackGenre: initialGenre(session.tonightContexts),
     })
-  }, [plan, session.actions, session.tonightContexts])
+  }, [plan, session.tonightContexts])
 
   useEffect(() => {
     engine.setCalibration(calibration)
@@ -118,7 +121,7 @@ export default function Dashboard() {
 
   useEffect(() => {
     engine.setPerformance(mergePerformance(DEFAULT_PERFORMANCE, session.performance))
-  }, [plan, session.actions, session.tonightContexts, session.performance])
+  }, [plan, session.tonightContexts, session.performance])
 
   useEffect(() => {
     let dropTimer, genreTimer
@@ -179,6 +182,9 @@ export default function Dashboard() {
   useEffect(() => { engine.setDropDetection(dropDetection) }, [dropDetection])
   useEffect(() => {
     for (const effect of EFFECTS) engine.setDisabled(effect.key, Boolean(overrides.disabledPhasers[effect.key]))
+    // Listen Only emits no OSC events and a denied mic supplies no frames.
+    // Re-read the engine after the change even when both sources are quiet.
+    forceRender(n => n + 1)
   }, [overrides.disabledPhasers])
 
   // ── Actions ───────────────────────────────────────────────────────────────
@@ -204,7 +210,6 @@ export default function Dashboard() {
   useLiveLayout({
     enabled: armed && Boolean(session.show?.liveLayout),
     white: whiteOn,
-    layered: plan.mode === 'layers',
     controls: {
       lockGenre: setLockedGenre,
       unlockGenre: clearLockedGenre,
@@ -263,14 +268,15 @@ export default function Dashboard() {
   }, [])
 
   const stage = engine.getState()
+  const automatic = automaticEffects(stage, dropDetection, overrides.disabledPhasers, plan.sequences.strobe != null)
   const displayGenre = overrides.lockedGenre ?? live.genre ?? 'unknown'
   const profile = getProfile(displayGenre)
   const stageProfile = getProfile(stage.genre || 'unknown')
   const consoleStatus = oscClient.getStatus()
-  const recentCommands = useMemo(() => rehearsal
+  const recentCommands = useMemo(() => rehearsal || example
     ? outputState.commands.slice(-7).reverse().map(entry => ({ ...entry, ok: true, ts: entry.at }))
-    : recentLines(oscClient.getLog()), [logVersion, rehearsal, outputState.commands])
-  const hasShow = plan.groups.length > 0 || Object.keys(session.actions || {}).length > 0
+    : recentLines(oscClient.getLog()), [logVersion, rehearsal, example, outputState.commands])
+  const hasShow = plan.groups.length > 0
   const header = listening ? { text:'Manual · Output disarmed', dot:'offline' } : rehearsal ? { text: 'Rehearsal · Offline', dot: 'offline' } : consoleHeader({ ...consoleStatus, reachable: osc.reachable, lastError: consoleStatus.lastError || osc.lastError, gateOk: armed })
 
   return (
@@ -278,30 +284,39 @@ export default function Dashboard() {
       <header className={styles.topBar}>
         <span className={styles.appTitle}>{session.name || 'Disco Pilot'}</span>
 
-        <button className={styles.oscStatus} disabled={showLocked || listening} onClick={() => setShowConsole(true)} title="Open console connection">
-          <span className={`${styles.oscDot} ${styles[header.dot] || ''}`} />
-          {header.text}
-          {!rehearsal && consoleStatus.ready && (osc.reachable === false || /reply port/i.test(osc.lastError || '')) && (
-            <span style={{ color: 'var(--orange)', marginLeft: 6 }} role="status">
-              {/reply port/i.test(osc.lastError || '') ? 'Reply port in use' : /lost/i.test(osc.lastError || '') ? 'Console lost' : 'grandMA3 not answering'}
-            </span>
-          )}
-        </button>
+        {example ? <span role="status" style={{ fontSize: 13 }}>
+          <strong>Offline · Output disabled</strong> · {listening ? 'Select Resume Preview to return.' : 'Try Take Over, then Resume Preview.'}
+        </span> : (
+          <button className={styles.oscStatus} disabled={showLocked || listening} onClick={() => setShowConsole(true)} title="Open console connection">
+            <span className={`${styles.oscDot} ${styles[header.dot] || ''}`} />
+            {header.text}
+            {!rehearsal && consoleStatus.ready && (osc.reachable === false || /reply port/i.test(osc.lastError || '')) && (
+              <span style={{ color: 'var(--orange)', marginLeft: 6 }} role="status">
+                {/reply port/i.test(osc.lastError || '') ? 'Reply port in use' : /lost/i.test(osc.lastError || '') ? 'Console lost' : 'grandMA3 not answering'}
+              </span>
+            )}
+          </button>
+        )}
 
         <div style={{ flex: 1 }} />
 
         <div className={styles.topBarRight}>
-          {overrides.blackout && <span className={`${styles.badge} ${styles.badgeRed}`}>Blackout</span>}
+          {overrides.blackout && <span className={`${styles.badge} ${styles.badgeRed}`}>{listening ? 'Preview blackout' : 'Blackout'}</span>}
           {overrides.holdFreeze && <span className={`${styles.badge} ${styles.badgeRed}`}>Frozen</span>}
           {overrides.lockedGenre && !overrides.holdFreeze && (
             <span className={`${styles.badge} ${styles.badgeOrange}`}>Locked: {getProfile(overrides.lockedGenre).label}</span>
           )}
-          <button className={styles.btnSmall} disabled={showLocked || listening} onClick={() => setShowConsole(true)}>Console</button>
-          <OperatorTools showLocked={showLocked} lockShow={lockShow} session={session} plan={plan} calibration={calibration} control={control} compact={compact} toggle={() => setCompact(v => !v)} blackout={() => setBlackout(true)}/>
-          {!listening && (armed
-            ? <button className={styles.btnSmall} style={{ color: 'var(--red)' }} onClick={() => control.disarm()}>DISARM</button>
-            : <button className={styles.btnSmall} disabled={!control.canArm || busy || held} onClick={() => control.verify(true)}>ARM</button>)}
-          <button className={styles.btnSmall} disabled={showLocked || listening || armed || busy || held} onClick={() => setScreen('wizard')}>Setup</button>
+          <OperatorTools showLocked={showLocked} lockShow={lockShow} session={session} plan={plan} calibration={calibration} control={control} compact={compact} toggle={() => setCompact(v => !v)} blackout={() => setBlackout(listening ? !overrides.blackout : true)}/>
+          {example ? <button className={styles.btnSmall} disabled={held || armed} onClick={() => {
+            if (listening && !output.resumePreview()) return
+            exitExample()
+          }}>Exit example</button> : <>
+            <button className={styles.btnSmall} disabled={showLocked || listening} onClick={() => setShowConsole(true)}>Console</button>
+            {!listening && (armed
+              ? <button className={styles.btnSmall} style={{ color: 'var(--red)' }} onClick={() => control.disarm()}>DISARM</button>
+              : <button className={styles.btnSmall} disabled={!control.canArm || busy || held} onClick={() => control.verify(true)}>ARM</button>)}
+            <button className={styles.btnSmall} disabled={showLocked || listening || armed || busy || held} onClick={() => setScreen('wizard')}>Setup</button>
+          </>}
         </div>
       </header>
       <PerformanceBar stage={stage} live={live} control={control} change={type => {
@@ -424,6 +439,11 @@ export default function Dashboard() {
           {(overrides.manualBpm ?? live.bpm) ? <div className={styles.bpmLabel}>BPM{overrides.manualBpm ? ' · tapped' : ''}</div> : null}
         </div>
 
+        {stage.performance.type === 'dj' && !overrides.manualBpm && live.source !== 'link' && live.bpm > 0 &&
+          stage.bpmSent > 0 && Math.abs(stage.bpmSent - live.bpm) > 3 &&
+          <div className={styles.footnote} style={{color:'var(--orange)'}}>
+            Audio {Math.round(live.bpm)} · Lighting base {stage.bpmSent} BPM · Tap Tempo to override
+          </div>}
         <div className={styles.meterLabel}><span>Input level</span></div>
         <div className={styles.meterTrack}>
           <div
@@ -486,22 +506,21 @@ export default function Dashboard() {
 
       {/* On stage */}
       <section className={`${styles.panel} ${styles.profilePanel}`}>
-        <h2 className={styles.panelTitle}>{listening ? 'Return preview' : 'On Stage'}</h2>
+        <h2 className={styles.panelTitle}>{listening ? 'Return preview' : armed ? 'Requested look · check desk' : 'On Stage'}</h2>
         {!armed && <small>{listening ? 'Proposed look · check actual levels at the desk' : rehearsal ? 'Simulation' : 'Output held'}</small>}
         {!hasShow && (
           <div className={styles.footnote} style={{ color: 'var(--orange)', marginBottom: 12 }}>
-            No show set up yet. Open <strong>Setup</strong> to add your lights and build the looks,
-            or map your own sequences in <strong>Console</strong>.
+            Open <strong>Setup</strong> to add your lights and build the recipe show.
           </div>
         )}
         <div className={styles.stageLook} style={{ color: stage.blackout ? 'var(--red)' : (genreColors[stage.genre] || 'var(--label-2)') }}>
-          {stage.blackout ? 'Blackout'
+          {stage.blackout ? (listening ? 'Preview blackout' : 'Blackout')
             : stage.identity ? `${stageProfile.label} · ${poolLabel(COLOUR_POOL, stage.layers?.colour ?? stage.identity.colour)} · ${stage.active.movement && stage.layers?.movement ? poolLabel(MOVEMENT_POOL, stage.layers.movement.form) : 'Stationary'}`
-              : stage.genre ? `${stageProfile.label} · look ${stage.variant + 1}` : '—'}
+              : stage.genre ? stageProfile.label : '—'}
         </div>
         {listening && <small>{stage.section} · {stage.layers
           ? 'Movement '+(stage.active.movement ? stage.layers.movement?.size ?? 0 : 0)+'% · Dimmer depth '+(stage.active.dimmer ? stage.layers.dimmer?.intensity ?? 0 : 0)+'%'
-          : 'Cue playback'}{stage.hold ? ' · Hold' : ''}</small>}
+          : 'Waiting for recipe playback'}{stage.hold ? ' · Hold' : ''}</small>}
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, margin: '10px 0 16px' }}>
           {[{ key: 'base', label: 'Base' }, ...EFFECTS.filter((e) => plan.sequences[e.key] != null), { key: 'hit', label: 'Flash' }].map((item) => (
             <span key={item.key} className={`${styles.pill} ${stage.active[item.key] && (armed || rehearsal) ? styles.pillOn : ''}`}>
@@ -509,9 +528,9 @@ export default function Dashboard() {
             </span>
           ))}
         </div>
-        <div className={styles.meterLabel}><span>{rehearsal ? 'Simulated commands' : 'Last commands'}</span></div>
+        <div className={styles.meterLabel}><span>{rehearsal || example ? 'Simulated commands' : 'Last commands'}</span></div>
         <div className={styles.commandLog}>
-          {recentCommands.length === 0 && <div style={{ color: 'var(--label-2)' }}>{consoleStatus.sentCount ? `${consoleStatus.sentCount} sent: console status only so far.` : 'Nothing sent yet.'}</div>}
+          {recentCommands.length === 0 && <div style={{ color: 'var(--label-2)' }}>{!example && consoleStatus.sentCount ? `${consoleStatus.sentCount} sent: console status only so far.` : 'Nothing sent yet.'}</div>}
           {recentCommands.map((entry, i) => (
             <div
               key={`${entry.ts}-${i}`}
@@ -526,20 +545,20 @@ export default function Dashboard() {
 
       {/* Live controls */}
       <section className={`${styles.panel} ${styles.controlsPanel}`}>
-        <h2 className={styles.panelTitle}>Perform · Live Controls</h2>
+        <h2 className={styles.panelTitle}>Perform · Live Controls <span className={styles.scrollHint}>Scroll for more ↓</span></h2>
         <div className={styles.footnote} style={{ marginBottom: 10 }} role="status">
-          {listening ? 'Manual control · Use the desk for blackout. Other looks may remain active.' : rehearsal ? 'Rehearsal · No console output.' : armed ? 'Armed · Disarm releases flash and strobe. Other looks stay.' : 'Disarmed · Verify, then ARM to send the current look.'}
-          {' '}{osc.host}:{osc.port} · {oscClient.cmdAddress(osc.prefix)} {outputState.verified && outputState.show}
-          {armed && getTrust().override && <strong style={{ color: 'var(--orange)' }}> Sending with unverified targets</strong>}
-          {!armed && !listening && <div style={{ display: 'flex', gap: 8, marginTop: 6, flexWrap: 'wrap' }}>
-            <button className={styles.btnSmall} disabled={busy || held} onClick={() => control.verify()}>
-              {busy ? 'Reading console…' : 'Verify Console'}
-            </button>
-            {!rehearsal && <button className={styles.btnSmall} disabled={busy || held} onClick={control.rehearse}>Rehearsal</button>}
-            {control.exception && outputState.verified && <button className={styles.btnSmall} disabled={busy || held}
-              onClick={control.confirmException}>Send anyway</button>}
-          </div>}
-          {(outputState.problem || control.exception) && <div style={{ color: 'var(--orange)' }}>{outputState.problem || control.exception}</div>}
+          {example ? 'Temporary example. Exit to configure your groups and verify the console.' : <>
+            {listening ? 'Manual control · Use the desk for blackout. Other looks may remain active.' : rehearsal ? 'Rehearsal · No console output.' : armed ? 'Armed · Automatic recipe playback. Disarm releases flash and strobe. Other looks stay.' : 'Disarmed · Verify, then ARM to send the current look.'}
+            {' '}{osc.host}:{osc.port} · {oscClient.cmdAddress(osc.prefix)} {outputState.verified && outputState.show}
+            {!armed && !listening && <div style={{ display: 'flex', gap: 8, marginTop: 6, flexWrap: 'wrap' }}>
+              <button className={styles.btnSmall} disabled={Boolean(control.blocked) || busy || held} onClick={() => control.verify()}>
+                {busy ? 'Reading console…' : 'Verify Console'}
+              </button>
+              {!rehearsal && <button className={styles.btnSmall} disabled={busy || held} onClick={control.rehearse}>Rehearsal</button>}
+            </div>}
+            {control.blocked && <div role="alert">{control.blocked}</div>}
+            {(outputState.problem) && <div style={{ color: 'var(--orange)' }}>{outputState.problem}</div>}
+          </>}
         </div>
         <div className={styles.overrideGrid}>
           <button className={`${styles.overrideBtn} ${overrides.manualBpm ? styles.active : ''}`} onClick={tap}>
@@ -575,7 +594,7 @@ export default function Dashboard() {
             forceRender(n => n+1)
           }}>Reset trims</button>
         </div>
-        <Director enabled={armed || rehearsal} mode={outputState.mode}/>
+        {!example && <Director enabled={armed || rehearsal} mode={outputState.mode}/>}
         <label>Night phase <select value={stage.phase ?? ''} onChange={e => {
           engine.setPhase(e.target.value === '' ? null : Number(e.target.value))
           forceRender(n => n+1)
@@ -659,7 +678,7 @@ export default function Dashboard() {
             aria-pressed={overrides.blackout}
             onClick={() => setBlackout(!overrides.blackout)}
           >
-            {overrides.blackout ? 'End Blackout' : listening ? 'Preview blackout' : 'Blackout'}<kbd>B</kbd>
+            {overrides.blackout ? (listening ? 'End preview blackout' : 'End Blackout') : listening ? 'Preview blackout' : 'Blackout'}<kbd>B</kbd>
           </button>
           <button
             className={`${styles.panicBtn} ${overrides.holdFreeze ? styles.panicActive : ''}`}
@@ -673,8 +692,8 @@ export default function Dashboard() {
 
       {/* Effects */}
       <section className={`${styles.panel} ${styles.phasersPanel}`}>
-        <h2 className={styles.panelTitle}>Effects</h2>
-        {EFFECTS.filter((effect) => plan.sequences[effect.key] != null || session.actions?.[`on:${effect.key}`]).map((effect) => {
+        <h2 className={styles.panelTitle}>{listening ? 'Return preview settings' : 'Effects'}</h2>
+        {EFFECTS.filter((effect) => plan.sequences[effect.key] != null).map((effect) => {
           const disabled = Boolean(overrides.disabledPhasers[effect.key])
           return (
             <div key={effect.key} className={styles.phaserRow}>
@@ -696,7 +715,7 @@ export default function Dashboard() {
           )
         })}
         <div className={styles.phaserRow}>
-          <span>Flash on drops automatically</span>
+          <span>Respond to drops</span>
           <label className={styles.toggleSwitch}>
             <input
               type="checkbox"
@@ -709,12 +728,17 @@ export default function Dashboard() {
           </label>
         </div>
         <p className={styles.footnote} style={{ marginTop: 12 }}>
-          An effect you switch off stays off whatever the genre.
-          Movers change pattern every 3 minutes and on each drop.
+          {!listening && <strong>Auto flash {automatic.flash ? 'allowed' : 'off'} · Auto strobe {automatic.strobe ? 'allowed' : 'off'}</strong>}
+          <span style={{ display:'block' }}>{listening ? 'These settings apply when you resume preview. The desk controls effects.' :
+            example ? 'Manual effects preview only.' :
+            rehearsal ? 'Manual effects preview only. Set automatic limits in Tools.' :
+            !armed ? 'Effects disarmed. Verify and arm before playback.' :
+            overrides.blackout ? 'Blackout active. Drop and All White are blocked.' :
+            'Manual Drop and All White can still fire.'}</span>
         </p>
       </section>
 
-      {showConsole && <ConsolePanel control={control} locked={armed || busy || held} rehearsal={rehearsal} plan={plan} onClose={() => setShowConsole(false)} />}
+      {!example && showConsole && <ConsolePanel control={control} locked={armed || busy || held} rehearsal={rehearsal} plan={plan} onClose={() => setShowConsole(false)} />}
     </div>
   )
 }

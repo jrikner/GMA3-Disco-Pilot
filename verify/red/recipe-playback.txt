@@ -1,0 +1,206 @@
+# made by 100x verify mutate
+# command: node --test tests/recipePolicy.test.mjs tests/recipePlayback.test.mjs tests/selfRunning.test.mjs
+# defect: src/ma3/recipePolicy.js:12 condition: typeof script === 'string' becomes true
+# exit: 1
+# digest: 474c2cab7f2190a6
+FAIL  recipe-playback. a planted defect made the check fail at src/ma3/recipePolicy.js:12: condition: typeof script === 'string' becomes true (exit 1)
+ℹ duration_ms 2901.497625
+
+✖ failing tests:
+
+test at tests/recipePlayback.test.mjs:9:1
+✖ old shows cannot use direct cue playback, arbitrary commands or an unbuilt recipe (19.295417ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  false !== true
+  
+      at TestContext.<anonymous> (file://<project>/tests/recipePlayback.test.mjs:18:10)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1201:25)
+      at Test.start (node:internal/test_runner/test:1096:17)
+      at startSubtestAfterBootstrap (node:internal/test_runner/harness:385:17) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/recipePlayback.test.mjs:25:1
+✖ every layered dispatch uses a compiled recipe or its playback controls (65.421584ms)
+  AssertionError [ERR_ASSERTION]: off:strobe Off Sequence 907
+      at TestContext.<anonymous> (file://<project>/tests/recipePlayback.test.mjs:31:54)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1201:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:831:18)
+      at Test.postRun (node:internal/test_runner/test:1330:19)
+      at Test.run (node:internal/test_runner/test:1258:12)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:385:3) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+
+test at tests/recipePlayback.test.mjs:34:1
+✖ the optional layout can post status but cannot use its display channel for commands (19.943583ms)
+  AssertionError [ERR_ASSERTION]: The expression evaluated to a falsy value:
+  
+    assert.ok(allow(status,'layout'))
+  
+      at TestContext.<anonymous> (file://<project>/tests/recipePlayback.test.mjs:38:10)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+
+test at tests/recipePolicy.test.mjs:12:1
+✖ full, compact, mapped, protected and static builds have complete layered recipes (13.677667ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  + actual - expected
+  
+  + 'script.split is not a function'
+  - ''
+  
+      at TestContext.<anonymous> (file://<project>/tests/recipePolicy.test.mjs:19:12)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1201:25)
+      at Test.start (node:internal/test_runner/test:1096:17)
+      at startSubtestAfterBootstrap (node:internal/test_runner/harness:385:17) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'script.split is not a function',
+    expected: '',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/recipePolicy.test.mjs:25:1
+✖ single mover repeats its group for each preset and keeps references separate (3.965041ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  + actual - expected
+  
+  + 'script.split is not a function'
+  - ''
+  
+      at TestContext.<anonymous> (file://<project>/tests/recipePolicy.test.mjs:27:10)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1201:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:831:18)
+      at Test.postRun (node:internal/test_runner/test:1330:19)
+      at Test.run (node:internal/test_runner/test:1258:12)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:385:3) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'script.split is not a function',
+    expected: '',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/recipePolicy.test.mjs:37:1
+✖ split parts preserve each group, preset and MAtricks reference in order (1.956167ms)
+  TypeError: script.split is not a function
+      at commandsOf (file://<project>/src/ma3/recipePolicy.js:12:27)
+      at recipeLines (file://<project>/src/ma3/recipePolicy.js:120:22)
+      at TestContext.<anonymous> (file://<project>/tests/recipePolicy.test.mjs:39:20)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1201:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:831:18)
+      at Test.postRun (node:internal/test_runner/test:1330:19)
+      at Test.run (node:internal/test_runner/test:1258:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7)
+
+test at tests/recipePolicy.test.mjs:125:1
+✖ the same colour presets cannot silently swap fixture groups in cue two (0.717708ms)
+  AssertionError [ERR_ASSERTION]: The input did not match the regular expression /Inconsistent fixture groups for colour/. Input:
+  
+  'script.split is not a function'
+  
+      at TestContext.<anonymous> (file://<project>/tests/recipePolicy.test.mjs:130:10)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1201:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:831:18)
+      at Test.postRun (node:internal/test_runner/test:1330:19)
+      at Test.run (node:internal/test_runner/test:1258:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'script.split is not a function',
+    expected: /Inconsistent fixture groups for colour/,
+    operator: 'match',
+    diff: 'simple'
+  }
+
+test at tests/recipePolicy.test.mjs:133:1
+✖ reject fractional position counts even if rounding would match the cue list (0.14475ms)
+  AssertionError [ERR_ASSERTION]: The input did not match the regular expression /Invalid position cue count/. Input:
+  
+  'script.split is not a function'
+  
+      at TestContext.<anonymous> (file://<project>/tests/recipePolicy.test.mjs:134:10)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1201:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:831:18)
+      at Test.postRun (node:internal/test_runner/test:1330:19)
+      at Test.run (node:internal/test_runner/test:1258:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'script.split is not a function',
+    expected: /Invalid position cue count/,
+    operator: 'match',
+    diff: 'simple'
+  }
+
+test at tests/selfRunning.test.mjs:134:3
+✖ band runs 30 simulated minutes on recipes, then stays silent after Take Over (1.812833ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  + actual - expected
+  
+  + 'script.split is not a function'
+  - ''
+  
+      at TestContext.<anonymous> (file://<project>/tests/selfRunning.test.mjs:135:12)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1201:25)
+      at Test.start (node:internal/test_runner/test:1096:17)
+      at startSubtestAfterBootstrap (node:internal/test_runner/harness:385:17) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'script.split is not a function',
+    expected: '',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/selfRunning.test.mjs:134:3
+✖ dj runs 30 simulated minutes on recipes, then stays silent after Take Over (0.138708ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  + actual - expected
+  
+  + 'script.split is not a function'
+  - ''
+  
+      at TestContext.<anonymous> (file://<project>/tests/selfRunning.test.mjs:135:12)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1201:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:831:18)
+      at Test.postRun (node:internal/test_runner/test:1330:19)
+      at Test.run (node:internal/test_runner/test:1258:12)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:385:3) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'script.split is not a function',
+    expected: '',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }

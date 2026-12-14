@@ -4,7 +4,7 @@ import { createConsoleWatch, PING_INTERVAL_MS, PING_TIMEOUT_MS, LOST_AFTER_MISSE
 import { createLightingEngine } from '../src/engine/lightingEngine.js'
 import { buildShowPlan } from '../src/ma3/showPlan.js'
 
-const plan = buildShowPlan({ fixtureGroups: [{ maGroupName: 'Movers', attributes: { pt: true, rgb: true } }], show: { looks: 'cues' } })
+const plan = buildShowPlan({ fixtureGroups: [{ maGroupName: 'Movers', attributes: { pt: true, rgb: true } }] })
 
 /** Fake clock, fake console that answers while `up`, and a real engine. */
 function rig() {
@@ -69,9 +69,9 @@ test('lost → found → the full state is re-sent once', async () => {
   await advance(PING_INTERVAL_MS + 100)
   assert.deepEqual(statuses.map((s) => s.status), ['lost', 'found'])
   const resent = sent.map((s) => s.command)
-  assert.equal(resent.filter((c) => c.startsWith('Goto Sequence')).length, 1, 'look')
+  assert.equal(resent.filter((c) => c.startsWith('Goto Sequence 901 Cue')).length, 1, 'look')
   assert.ok(resent.some((c) => c.startsWith('Master 3.1 At BPM')), 'tempo')
-  assert.ok(resent.includes('On Sequence 902') && resent.includes('On Sequence 903'), 'base and effects')
+  assert.ok(resent.includes('On Sequence 902') && resent.some(c => c.startsWith('Goto Sequence 904 Cue')), 'base and effects')
 
   sent.length = 0
   await advance(30000)

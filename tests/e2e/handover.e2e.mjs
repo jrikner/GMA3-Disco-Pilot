@@ -2,15 +2,14 @@
 import assert from 'node:assert/strict'
 import { chromium } from 'playwright'
 import { preview } from 'vite'
-import { buildShowPlan } from '../../src/ma3/showPlan.js'
-import { planTargets } from '../../src/ma3/sendGate.js'
+import { recipeFixture } from './recipeFixture.mjs'
 
 const session = {
   name: 'Handover',
   fixtureGroups: [{ id: 'one', fixtureType: 'Moving head', maGroupName: 'Heads', attributes: { rgb: true, pt: true } }],
   tonightContexts: ['edm'], actions: {},
 }
-const targets = planTargets(buildShowPlan(session))
+const fixture = recipeFixture(session, 'rehearsal')
 const server = await preview({
   build: { outDir: process.env.E2E_DIST || 'dist' },
   preview: { host: '127.0.0.1', port: 0 }, logLevel: 'error',
@@ -28,21 +27,17 @@ try {
     if (new URL(route.request().url()).origin === new URL(server.resolvedUrls.local[0]).origin) return route.continue()
     return route.abort()
   })
-  await page.addInitScript(({ session, targets }) => {
+  await page.addInitScript(({ session, fixture }) => {
     if (!localStorage.getItem('disco-pilot')) localStorage.setItem('disco-pilot', JSON.stringify({
       version: 2, state: { session, osc: { host: '127.0.0.1', port: 8000, prefix: '' } },
     }))
+    for (const [k,v] of Object.entries(fixture.storage)) localStorage.setItem(k,v)
     window.calls = []
     const listeners = new Set()
     const reply = (address, args) => setTimeout(() => {
       for (const listener of listeners) listener({ address, args, from: '127.0.0.1' })
     }, 10)
-    const rows = list => list.map(({ no, label }) => ({ no, name: label, cues: 2, mats: 0, lines: 2 }))
-    const seq = rows(targets.sequences)
-    const dump = JSON.stringify({
-      v: 1, show: 'rehearsal', preview: false, seqRange: [901, 1200],
-      seqUsed: seq.map(s => s.no), seq, speed: rows(targets.speedMasters), types: [], groups: [], color: [], pos: [],
-    })
+    const dump = JSON.stringify(fixture.dump)
     window.electronAPI = {
       oscConnect: async () => ({ success: true, localAddresses: ['127.0.0.1'] }),
       oscStartReceive: async () => ({ success: true }),
@@ -58,13 +53,19 @@ try {
           if (window.delayRead) window.lateReply = respond
           else respond()
         }
+        if (window.delayAccent && cmd === 'Off Sequence 908') {
+          window.accentPending = true
+          await new Promise(resolve=>setTimeout(resolve,300))
+          window.accentPending = false
+          window.accentDone = true
+        }
         if (window.failOff && cmd === 'Off Sequence 908') return { success: false, error: 'Test release failed' }
         return { success: true }
       },
       onMicrophonePermission: () => () => {},
       profileList: async () => ({ success: true, profiles: [] }),
     }
-  }, { session, targets })
+  }, { session, fixture })
   async function capture(name) {
     if (process.env.E2E_SHOTS) await page.screenshot({path:process.env.E2E_SHOTS+'/'+name+'.png'})
   }
@@ -101,6 +102,14 @@ try {
   await click('Band')
   await capture('band')
   await click('Tools')
+  for (const name of ['No automatic flash','No automatic strobe']) await page.getByLabel(name,{exact:true}).check()
+  await click('Compare synthetic passage')
+  await page.getByText('Current design settings · automatic actions only').waitFor()
+  assert.equal(await page.getByText(/0 automatic hits · 0 strobes [(]0 ms[)]/).count(),3)
+  await capture('safe-compare')
+  await page.getByLabel('No automatic flash',{exact:true}).uncheck()
+  assert.equal(await page.getByText(/0 automatic hits ·/).count(),0)
+  await page.getByLabel('No automatic flash',{exact:true}).check()
   await click('Save to setup')
   await click('Close')
   await page.reload()
@@ -110,10 +119,63 @@ try {
   assert.equal(await button('Band').getAttribute('aria-pressed'), 'true')
   await listen()
   await capture('listen-only')
+  await click('Tools')
+  await click('Audition')
+  await page.keyboard.press('Escape')
+  await page.waitForFunction(() => document.activeElement?.textContent === 'Tools')
+  for (const name of ['Preview blackout','End preview blackout']) {
+    await click('Tools')
+    const dialog = page.getByRole('dialog')
+    await dialog.getByText('Use the desk for blackout',{exact:true}).waitFor()
+    await dialog.getByRole('button',{name,exact:true}).click()
+    assert.deepEqual(await calls(), [])
+  }
+  await page.getByText('Return preview settings').waitFor()
+  const movement = page.getByRole('switch', {name:'Movement',exact:true})
+  await movement.uncheck()
+  await page.getByText(/Movement 0% · Dimmer depth/).waitFor()
+  await page.getByText(/Stationary/).first().waitFor()
+  await movement.check()
   await page.keyboard.press('d')
   await page.keyboard.press('r')
   await resume()
   assert.deepEqual(await calls(), [])
+
+  // The pending verification cannot regain authority through sleep or clock rollback.
+  for (const jump of [60000,-60000]) {
+    await verify()
+    await page.evaluate(() => { window.delayRead = true; window.lateReply = null })
+    await click('ARM')
+    await page.waitForFunction(() => !!window.lateReply)
+    await page.evaluate(offset => {
+      window.delayRead = false
+      window.realClock = Date.now
+      Date.now = () => window.realClock() + offset
+      window.lateReply()
+    }, jump)
+    await page.getByText(/Verification expired during a pause/).first().waitFor()
+    await page.evaluate(() => { Date.now = window.realClock })
+    assert.ok(await button('ARM').isDisabled())
+    assert.ok((await calls()).every(cmd=>cmd.startsWith('Lua ')))
+  }
+  await verify()
+  await page.evaluate(()=>{
+    const send = window.electronAPI.oscSend
+    window.electronAPI.oscSend = async msg => {
+      const reply = await send(msg)
+      if(msg.args[0].includes('assert(load(s)) f(')) {
+        window.electronAPI.oscSend = send
+        await new Promise(resolve=>setTimeout(resolve,10300))
+      }
+      return reply
+    }
+    window.lateReply = null
+  })
+  await click('ARM')
+  await page.getByText(/Verification expired during a pause/).first().waitFor({timeout:18000})
+  assert.ok(await button('ARM').isDisabled())
+  assert.ok((await calls()).every(cmd=>cmd.startsWith('Lua ')))
+  console.log('Expired ARM rejected after clock jumps and a 10.3 second transport stall')
 
   // Suspend the final read during ARM, take over, then deliver that valid but obsolete result.
   await verify()
@@ -130,12 +192,51 @@ try {
   await capture('dj')
   assert.equal(await button('DJ').getAttribute('aria-pressed'), 'true')
   assert.equal(await button('Band').getAttribute('aria-pressed'), 'false')
-  await armWhite()
+  await verify()
+  await click('ARM')
+  await button('DISARM').waitFor()
+  await page.evaluate(()=>{window.delayAccent=true})
+  await click('Accent')
+  await click('Tools')
+  const noStrobe = page.getByLabel('No automatic strobe',{exact:true})
+  const original = await noStrobe.isChecked()
+  await noStrobe.setChecked(!original)
+  await page.waitForFunction(()=>window.accentDone)
+  assert.equal(await noStrobe.isChecked(), !original)
+  await page.evaluate(()=>{window.delayAccent=false})
+  await click('Close')
+  console.log('Unapplied design edit preserved across a timed Accent release')
+  await page.evaluate(() => { window.whiteStart = window.calls.length })
+  await click('All White')
+  await page.waitForFunction(() => window.calls.slice(window.whiteStart).some(c => c.cmd === 'On Sequence 908'))
+  await click('Tools')
+  await click('Audition')
+  await page.getByText(/Output armed · rehearsal/).waitFor()
+  await page.getByText('Audition only · live output continues').waitFor()
+  await capture('armed-audition')
+  await click('Close')
   await listen()
   await page.waitForFunction(() => window.calls.at(-1)?.cmd === 'Off Sequence 908')
   const after = await calls()
   assert.deepEqual(after.filter(c => /^(On|Off) Sequence 908$/.test(c)).slice(-2), ['On Sequence 908', 'Off Sequence 908'])
   await capture('listen-only')
+  await click('Tools')
+  await click('Audition')
+  await page.keyboard.press('Escape')
+  await page.waitForFunction(() => document.activeElement?.textContent === 'Tools')
+  for (const name of ['Preview blackout','End preview blackout']) {
+    await click('Tools')
+    const dialog = page.getByRole('dialog')
+    await dialog.getByText('Use the desk for blackout',{exact:true}).waitFor()
+    await dialog.getByRole('button',{name,exact:true}).click()
+    assert.deepEqual(await calls(), after)
+  }
+  await page.getByText('Return preview settings').waitFor()
+  // Switch remains attached through the handover.
+  await movement.uncheck()
+  await page.getByText(/Movement 0% · Dimmer depth/).waitFor()
+  await page.getByText(/Stationary/).first().waitFor()
+  await movement.check()
   await page.keyboard.press('d')
   await page.keyboard.press('r')
   await page.waitForTimeout(1200)

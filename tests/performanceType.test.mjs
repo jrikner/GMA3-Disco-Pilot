@@ -5,7 +5,7 @@ import { buildShowPlan } from '../src/ma3/showPlan.js'
 import { DEFAULT_PERFORMANCE, mergePerformance } from '../src/engine/performance.js'
 import { directions } from '../src/engine/direction.js'
 
-function instrument(type, looks = 'layers') {
+function instrument(type) {
   const timers = new Set(), sent = []
   let t = 0
   const engine = createLightingEngine({
@@ -17,10 +17,9 @@ function instrument(type, looks = 'layers') {
   })
   const plan = buildShowPlan({
     fixtureGroups: [{ maGroupName: '1', attributes: { rgb: true, pt: true } }],
-    show: { looks, library: 'compact' },
+    show: { library: 'compact' },
   })
-  engine.configure({ plan, actions: { drop:'CUSTOM DROP', sectionChanged:'CUSTOM SECTION' },
-    fallbackGenre: looks === 'layers' ? 'edm' : 'hiphop' })
+  engine.configure({ plan, fallbackGenre: 'edm' })
   engine.setPerformance({ type })
   engine.start()
   function frame(section, extra = {}) {
@@ -52,13 +51,13 @@ test('band keeps the subject steady but the chorus still lifts, with explicit ma
   assert.equal(chorus.movement.size,65)
   assert.equal(chorus.dimmer.intensity,80)
   assert.equal(chorus.movement.rate,1)
-  assert(!sent.some(a => ['drop','on:hit','on:strobe','off:base'].includes(a)))
+  assert(!sent.some(a => ['on:hit','on:strobe','off:base'].includes(a)))
   engine.setPerformance({type:'dj'})
   frame('drop')
-  assert(!sent.some(a => ['drop','on:hit','on:strobe'].includes(a)))
+  assert(!sent.some(a => ['on:hit','on:strobe'].includes(a)))
   engine.setPerformance({type:'band'})
   engine.triggerDrop()
-  for (const action of ['drop','on:hit','on:strobe']) assert(sent.includes(action))
+  for (const action of ['on:hit','on:strobe']) assert(sent.includes(action))
   engine.stop()
 })
 
@@ -78,34 +77,32 @@ test('DJ leaves headroom through a low direction ceiling, preserves mutes and lo
   assert.equal(engine.getState().active.movement,false)
 })
 
-for (const looks of ['layers','cues']) {
-  test(looks+' listen-only cancels effects, follows audio without output and consumes missed drops', () => {
-    const {engine,frame,sent,timers} = instrument('dj',looks)
-    engine.triggerDrop()
-    assert(timers.size)
-    sent.length = 0
-    engine.setListening(true)
-    assert.equal(timers.size,0)
-    assert.equal(engine.getState().inDrop,false)
-    frame('build')
-    frame('drop')
-    engine.triggerDrop()
-    assert.equal(engine.triggerAccent(),false)
-    assert.equal(engine.setHit(true),false)
-    engine.resync()
-    assert.equal(engine.getState().section,'drop')
-    assert.equal(engine.getState().listening,true)
-    assert.equal(engine.getState().dropConfirmed,false)
-    engine.setListening(false)
-    assert.deepEqual(sent,[])
-    engine.resync()
-    frame('drop')
-    assert(!sent.some(a => ['drop','on:hit','on:strobe','on:pulse'].includes(a)))
-    engine.setListening(true)
-    engine.resetSession()
-    assert.equal(engine.getState().listening,false)
-  })
-}
+test('listen-only cancels effects, follows audio without output and consumes missed drops', () => {
+  const {engine,frame,sent,timers} = instrument('dj')
+  engine.triggerDrop()
+  assert(timers.size)
+  sent.length = 0
+  engine.setListening(true)
+  assert.equal(timers.size,0)
+  assert.equal(engine.getState().inDrop,false)
+  frame('build')
+  frame('drop')
+  engine.triggerDrop()
+  assert.equal(engine.triggerAccent(),false)
+  assert.equal(engine.setHit(true),false)
+  engine.resync()
+  assert.equal(engine.getState().section,'drop')
+  assert.equal(engine.getState().listening,true)
+  assert.equal(engine.getState().dropConfirmed,false)
+  engine.setListening(false)
+  assert.deepEqual(sent,[])
+  engine.resync()
+  frame('drop')
+  assert(!sent.some(a => ['on:hit','on:strobe'].includes(a)))
+  engine.setListening(true)
+  engine.resetSession()
+  assert.equal(engine.getState().listening,false)
+})
 
 test('band waits twice as long as DJ at trusted boundaries, leaving manual Next available', () => {
   const firstChange = type => {

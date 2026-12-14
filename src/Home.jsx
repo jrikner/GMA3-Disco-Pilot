@@ -1,17 +1,18 @@
 import { clearRecording } from './dashboard/recorder.js'
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useState, useSyncExternalStore } from 'react'
+import { forgetOutputTrust, getOutputState, onOutputChange, output } from './engine/show.js'
 import useStore from './store/appState.js'
-import { forgetChecks, setSendAnyway } from './ma3/sendGate.js'
 import { compareSetups } from './store/compareSetups.js'
 import styles from './wizard/Wizard.module.css'
 
 export default function Home() {
-  const { setScreen, setWizardStep, replaceSession, resetSession, session } = useStore()
+  const { setScreen, setWizardStep, replaceSession, resetSession, session, startExample } = useStore()
+  const state = useSyncExternalStore(onOutputChange, getOutputState)
+  const recovery = state.interrupted || state.pending.length > 0
   const [savedProfiles, setSavedProfiles] = useState([])
   const [title, rename] = useState(session.name || "Setup")
   const [saved, setSaved] = useState(false)
-  const hasSession = (session.fixtureGroups || []).some((g) => g.maGroupName)
-    || Object.keys(session.actions || {}).length > 0
+  const hasSession = Boolean(session.name?.trim()) || (session.fixtureGroups || []).some((g) => g.maGroupName)
 
   const [selected, select] = useState(null)
   const [error, setError] = useState('')
@@ -33,7 +34,7 @@ export default function Home() {
     finally { setBusy(false) }
   }
 
-  const clearTrust = () => { clearRecording(); setSendAnyway(false); forgetChecks() }
+  const clearTrust = () => { clearRecording(); forgetOutputTrust() }
   const saveProfile = async () => {
     const name = title.trim()
     const overwrite = savedProfiles.some(p => p.toLowerCase() === name.toLowerCase())
@@ -99,10 +100,23 @@ export default function Home() {
               Get Started
             </button>
             <p style={{ color: 'var(--label-2)', fontSize: 12 }}>
-              Five short steps. You need grandMA3 (console or onPC) on the same network.
+              For live output, set up fixture groups and verify grandMA3 on your network.
             </p>
           </>
         )}
+        <button className={styles.btnSecondary} style={{ minWidth: 240 }}
+          disabled={busy || recovery || state.listening || state.mode === 'armed'}
+          onClick={() => {
+            if (!output.rehearse()) return
+            forgetOutputTrust()
+            startExample()
+          }}>
+          Rehearse offline
+        </button>
+        <p style={{ color: 'var(--label-2)', fontSize: 12 }}>
+          {recovery ? 'Check interrupted output on the original console before rehearsing.' :
+            'Try a temporary Band example. No console needed. Changes are discarded.'}
+        </p>
       </div>
 
       {error && <p role="alert" style={{ color: 'var(--red)' }}>{error}</p>}

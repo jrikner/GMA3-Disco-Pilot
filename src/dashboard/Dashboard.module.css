@@ -1,4 +1,6 @@
 .dashboard {
+  max-width: 1800px;
+  margin-inline: auto;
   display: grid;
   grid-template-rows: 44px auto minmax(0, 1fr) minmax(0, 1fr);
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -434,4 +436,36 @@
   .performanceNote small { font-size:11px }
   .topBar { gap:6px }
   .topBarRight { gap:4px }
+}
+
+/* Keep playback priority and the manual return reachable in narrow previews. */
+@media (max-width: 899px), (max-height: 540px) {
+  .dashboard { display:flex; flex-direction:column; overflow-y:auto; padding-top:8px }
+  .dashboard > * { flex-shrink:0; min-width:0 }
+  .dashboard > .panel { height:auto; overflow:visible; overflow-wrap:anywhere }
+  .topBar, .topBarRight, .performanceBar { flex-wrap:wrap }
+  .topBar { padding:0; height:auto }
+  .performanceBar { position:sticky; top:0; z-index:3; gap:6px; justify-content:space-between }
+  .performanceNote { order:3; flex-basis:100% }
+  .profileSwitch button,.handover { padding-inline:8px; min-height:36px }
+  .profilePanel { order:1 }
+  .controlsPanel { order:2 }
+  .phasersPanel { order:3 }
+  .genreSelectorPanel { order:4 }
+  .genrePanel { order:5 }
+  .audioPanel { order:6 }
+}
+.scrollHint { display:none }
+@media (min-width:900px) and (max-height:840px) {
+  .scrollHint { display:inline; margin-left:auto; padding-left:8px; color:#b5cbe2; font-size:11px }
+  .genreChips { gap:4px }
+  .genreChip { min-height:26px; padding:3px 6px; font-size:12px }
+  .panicRow { padding-top:6px; margin-top:6px }
+  .controlsPanel .overrideBtn { padding:4px 8px; min-height:34px }
+  .controlsPanel .overrideGrid { gap:5px; margin-bottom:5px }
+  .controlsPanel, .genreSelectorPanel .genreChips { scrollbar-gutter:stable; scrollbar-width:thin }
+}
+
+@media (max-width: 420px) {
+  .commandLog > div { white-space: normal !important; overflow-wrap: anywhere }
 }

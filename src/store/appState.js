@@ -1,9 +1,8 @@
 /**
  * Global app state (Zustand).
  *
- * The setup (rig, console address, show numbers, command overrides, audio
- * input) is persisted, so a restart mid-show comes straight back to the
- * dashboard with nothing to re-enter. Live values are never persisted.
+ * Keep the rig, console address, show numbers and audio input across
+ * restarts. Live values are never persisted.
  */
 
 import { create } from 'zustand'
@@ -11,16 +10,43 @@ import { persist, createJSONStorage } from 'zustand/middleware'
 import { DEFAULT_SHOW_CONFIG } from '../ma3/showPlan.js'
 import { DEFAULT_OSC_PREFIX } from '../osc/client.js'
 
+const SETUP_VERSION = 3
+const { looks: _unused, ...showDefaults } = DEFAULT_SHOW_CONFIG
+
 export const DEFAULT_SESSION = {
   name: '',
   fixtureGroups: [],      // [{ id, fixtureType, maGroupName, attributes: { pt, rgb, colorWheel, ... } }]
   avoidColors: [],        // [{ h, s, l, label }]
   emphasizeColors: [],    // [{ h, s, l, label }]
   tonightContexts: [],    // ['edm', 'hiphop', ...]
-  show: { ...DEFAULT_SHOW_CONFIG },
-  actions: {},            // action id → operator's own command ("-" = send nothing)
+  show: showDefaults,
   builtAt: null,          // when the build script was last sent to the console
   builtLibrary: null,     // the library size it was built with ('full' | 'compact')
+}
+
+// Keep the inventory for safe cleanup. A setup that depended on command
+// overrides or fixed cues must be built again before it can control the desk.
+function recipeSession(session) {
+  const hasCommands = session.actions && Object.keys(session.actions).length > 0
+  const fixed = session.show?.looks != null && session.show.looks !== 'layers'
+  const rebuild = fixed || hasCommands || (session.builtAt && !session.buildInventory?.protectedScript)
+  if (!rebuild && !('actions' in session) && !Object.hasOwn(session.show || {}, 'looks')) return session
+  const clean = { ...session, show: { ...session.show } }
+  delete clean.actions
+  delete clean.show.looks
+  if (rebuild) {
+    clean.builtAt = null
+    clean.builtLibrary = null
+    if (clean.buildInventory) {
+      clean.buildInventory = { ...clean.buildInventory }
+      delete clean.buildInventory.protectedScript
+    }
+  }
+  return clean
+}
+
+function loadSession(session) {
+  return recipeSession({ ...DEFAULT_SESSION, ...session, show: { ...showDefaults, ...session?.show } })
 }
 
 // Compare the durable references before JSON serialization. Meter updates are transient.
@@ -28,6 +54,19 @@ export function setupStorage(storage) {
   let previous
   return {
     ...storage,
+    getItem(key) {
+      const saved = storage.getItem(key)
+      const session = saved?.state?.session
+      // Zustand already rewrites older versions after migration and merge.
+      if (saved?.version !== SETUP_VERSION || !session || typeof session !== 'object') return saved
+      const clean = recipeSession(session)
+      if (clean === session) return saved
+      // Only rewrite the app's local snapshot when obsolete data was present.
+      const migrated = { ...saved, state: { ...saved.state, session: clean } }
+      try { storage.setItem(key, migrated) }
+      catch { console.warn('Could not save the updated setup. The original settings remain in local storage.') }
+      return migrated
+    },
     seed(state) { previous = state },
     setItem(key, value) {
       const state = value.state
@@ -42,6 +81,16 @@ export function setupStorage(storage) {
   }
 }
 
+function durableSetup(s) {
+  return {
+    session: s.session,
+    osc: { host: s.osc.host, port: s.osc.port, prefix: s.osc.prefix },
+    audioDeviceId: s.audioDeviceId,
+    inputGain: s.inputGain,
+    autoInputGain: s.autoInputGain,
+  }
+}
+
 const local = createJSONStorage(() => window.localStorage)
 const storage = local && setupStorage(local)
 const useStore = create(persist((set, get) => ({
@@ -53,21 +102,37 @@ const useStore = create(persist((set, get) => ({
   setScreen: (screen) => set({ screen }),
   setWizardStep: (step) => set({ wizardStep: step }),
 
+  // Snapshot before replacing any fields. Even a reload during rehearsal must
+  // leave the original setup, destination and audio preferences untouched.
+  beforeExample: null,
+  startExample: () => set(s => {
+    if (s.beforeExample || s.screen !== 'home') return s
+    const initial = useStore.getInitialState()
+    return {
+      beforeExample: s,
+      screen: 'dashboard',
+      djAddress: '', history: [], live: initial.live, overrides: initial.overrides,
+      session: {
+        ...DEFAULT_SESSION,
+        name: 'Band example',
+        fixtureGroups: [{ id: 'example', fixtureType: 'Moving head', maGroupName: 'Example heads',
+          attributes: { rgb: true, pt: true } }],
+        tonightContexts: ['rock'],
+        performance: { type: 'band', noFlash: true, noStrobe: true },
+      },
+    }
+  }),
+  exitExample: () => set(s => s.beforeExample || s),
+
   // ── Session (the setup) ─────────────────────────────────────────────────────
   session: { ...DEFAULT_SESSION },
-  updateSession: (patch) => set((s) => ({ session: { ...s.session, ...patch } })),
-  updateShow: (patch) => set((s) => ({
-    session: { ...s.session, show: { ...DEFAULT_SHOW_CONFIG, ...s.session.show, ...patch } },
+  updateSession: (patch) => set(s => ({ session: recipeSession({ ...s.session, ...patch }) })),
+  updateShow: (patch) => set(s => ({
+    session: recipeSession({ ...s.session, show: { ...showDefaults, ...s.session.show, ...patch } }),
   })),
-  setAction: (id, command) => set((s) => {
-    const actions = { ...(s.session.actions || {}) }
-    if (String(command ?? '').trim()) actions[id] = command
-    else delete actions[id]
-    return { session: { ...s.session, actions } }
-  }),
   resetSession: () => get().replaceSession({}),
   replaceSession: (session) => set({
-    session: { ...DEFAULT_SESSION, ...session, show: { ...DEFAULT_SHOW_CONFIG, ...session.show } },
+    session: loadSession(session),
     wizardStep: 0, history: [], djAddress: "",
     overrides: { lockedGenre: null, disabledPhasers: {}, manualBpm: null, blackout: false, holdFreeze: false },
     live: { ...useStore.getInitialState().live },
@@ -136,22 +201,13 @@ const useStore = create(persist((set, get) => ({
   name: 'disco-pilot',
   storage,
   onRehydrateStorage: () => state => storage?.seed(state),
-  version: 3,
-  partialize: (s) => ({
-    session: s.session,
-    osc: { host: s.osc.host, port: s.osc.port, prefix: s.osc.prefix },
-    audioDeviceId: s.audioDeviceId,
-    inputGain: s.inputGain,
-    autoInputGain: s.autoInputGain,
-  }),
+  version: SETUP_VERSION,
+  partialize: s => durableSetup(s.beforeExample || s),
   merge: (persisted, current) => ({
     ...current,
     ...persisted,
-    session: {
-      ...current.session,
-      ...(persisted?.session || {}),
-      show: { ...DEFAULT_SHOW_CONFIG, ...(persisted?.session?.show || {}) },
-    },
+    beforeExample: null,
+    session: loadSession(persisted?.session),
     osc: { ...current.osc, ...(persisted?.osc || {}) },
   }),
   migrate: (persisted, version) => {

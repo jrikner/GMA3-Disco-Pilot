@@ -52,8 +52,8 @@ export default function SetupWizard() {
               aria-current={i === step ? 'step' : undefined}
               onClick={() => setWizardStep(i)}
             >
-              <span className={`${styles.stepNum} ${i < step ? styles.done : ''}`} aria-hidden="true">
-                {i < step ? '✓' : i + 1}
+              <span className={styles.stepNum} aria-hidden="true">
+                {i + 1}
               </span>
               {s.label}
             </button>

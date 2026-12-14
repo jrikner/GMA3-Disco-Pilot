@@ -7,7 +7,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
-import { buildShowPlan, parseScriptText, removalCommands, scriptToText } from '../src/ma3/showPlan.js'
+import { buildRecipePlan, buildShowPlan, parseScriptText, removalCommands, scriptToText } from '../src/ma3/showPlan.js'
+import { recipeLines, recipeProblem } from '../src/ma3/recipePolicy.js'
 import { checkTargets, scriptTargets } from '../src/ma3/clobber.js'
 
 const shown = JSON.parse(fs.readFileSync(new URL('./fixtures/show-dump.json', import.meta.url)))
@@ -25,6 +26,25 @@ const sessions = [
   { fixtureGroups: groups, show: { ...show, colorMode: 'presets', colorPresets: { red: '4.1', blue: '4.2', white: '4.3' } } },
 ]
 const commandsOf = (s) => parseScriptText(scriptToText(buildShowPlan(s).script))
+
+test('a saved layout setting cannot change recipe generation, including a protected stage program', () => {
+  const stageProgram = { groups: { Movers: { roles: ['left'] }, Pars: { roles: ['artist key'] } } }
+  for (const session of [...sessions, { fixtureGroups: groups, show: { ...show, stageProgram } }]) {
+    const saved = { ...session, show: { ...session.show, looks: 'cues' } }
+    for (const build of [buildShowPlan, buildRecipePlan]) {
+      const plan = build(saved)
+      assert.equal(plan.mode, 'layers')
+      assert.deepEqual(plan, build(session))
+      assert.equal(recipeProblem(plan), '')
+      assert.ok(!('looks' in plan.sequences))
+      if (build === buildRecipePlan || session.show.stageProgram) assert.equal(plan.restricted, true)
+      if (session.show.stageProgram) assert.deepEqual(plan.groups, ['Movers'])
+      const lines = recipeLines(plan.script)
+      assert.deepEqual(lines[plan.sequences.position][2], [{ group: 'Movers', preset: '2.2', matricks: null }])
+    }
+    assert.equal(saved.show.looks, 'cues')
+  }
+})
 
 test('no layered cue holds a programmer value: values are set only to store the app\'s own presets', () => {
   for (const session of sessions) {

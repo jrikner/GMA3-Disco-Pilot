@@ -1,16 +1,17 @@
 /** The sole live engine, with rehearsal and armed commands sharing the paced queue. */
+import { recipePlayback } from '../ma3/recipePlayback.js'
 import { createLightingEngine } from './lightingEngine.js'
 import { createLiveOutput } from './liveOutput.js'
 import * as oscClient from '../osc/client.js'
-import { consoleKey, forgetChecks, getTrust, planTargets, setSendAnyway } from '../ma3/sendGate.js'
+import { consoleKey, forgetChecks, getTrust, planTargets } from '../ma3/sendGate.js'
 
+let allowsPlayback = () => false
 let gateTargets = { sequences: [], speedMasters: [] }
 export function currentGate() {
   return { ...getTrust(), targets: gateTargets, host: consoleKey(oscClient.getStatus()) }
 }
 
 export function forgetOutputTrust() {
-  setSendAnyway(false)
   forgetChecks()
 }
 
@@ -38,7 +39,9 @@ try { storage = typeof window !== 'undefined' ? window.localStorage : null } cat
 export const output = createLiveOutput({
   status: oscClient.getStatus,
   getGate: currentGate,
-  send: (command, action) => oscClient.sendCmd(command, { action }),
+  send: (command, action) => allowsPlayback(command, action)
+    ? oscClient.sendCmd(command, { action })
+    : { success: false, error: 'Command is outside the verified recipe show. Check Setup.' },
   note: oscClient.note,
   onCommand: notify,
   onDisarm: forgetOutputTrust,
@@ -57,7 +60,8 @@ export const engine = createLightingEngine({
 export function configureShow(config) {
   // Finish any outstanding shutdown on the old plan before replacing the
   // gate targets. Old queued commands must never become free on the new plan.
-  output.configure(config.plan, config.actions)
+  output.configure(config.plan)
+  allowsPlayback = recipePlayback(config.plan)
   forgetOutputTrust()
   gateTargets = planTargets(config.plan)
   engine.configure(config)

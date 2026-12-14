@@ -451,12 +451,26 @@ ipcMain.handle('net:fetchJson', async (_, { url, timeoutMs = 10000 } = {}) => {
 
 // ── App Lifecycle ────────────────────────────────────────────────────────────
 
-app.whenReady().then(async () => {
+// Only one process may own this profile's OSC socket and recovery marker.
+const ownsProfile = app.requestSingleInstanceLock()
+if (!ownsProfile) app.quit()
+else app.on('second-instance', () => {
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    if (app.isReady()) createWindow()
+    return
+  }
+  if (mainWindow.isMinimized()) mainWindow.restore()
+  mainWindow.show()
+  mainWindow.focus()
+})
+
+if (ownsProfile) app.whenReady().then(async () => {
   registerContentSecurityPolicy()
   registerPermissionHandlers()
   // Window first, so the macOS microphone prompt appears over the app, not over nothing.
   createWindow()
-  await requestMicrophoneAccess()
+  // A synthetic-device rehearsal must never ask macOS for real microphone access.
+  if (!app.commandLine.hasSwitch('use-fake-device-for-media-stream')) await requestMicrophoneAccess()
   sendMicrophonePermissionState()
 })
 
@@ -467,5 +481,5 @@ app.on('window-all-closed', () => {
 })
 
 app.on('activate', () => {
-  if (BrowserWindow.getAllWindows().length === 0) createWindow()
+  if (ownsProfile && BrowserWindow.getAllWindows().length === 0) createWindow()
 })

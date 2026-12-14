@@ -1,8 +1,6 @@
 /**
  * Target-level decisions. The live output controller additionally requires
- * explicit arming on the verified socket, setup and show, even for custom
- * commands. Legacy shows without an inventory can request an in-memory
- * exception after a valid ping and a completely unanswered reader request.
+ * explicit arming on the verified socket, setup and show.
  */
 
 import { isOwnName } from './clobber.js'
@@ -10,7 +8,7 @@ import { SPEED_MASTER_LABELS } from './showPlan.js'
 
 /**
  * The numbers the dashboard drives for a plan, with the labels Build gives them:
- * the plan's own slots, so both layouts (layers and cues) are covered. MAtricks
+ * the plan's recipe slots. MAtricks
  * objects are not here: the engine never names them, the layer cues call them.
  */
 export function planTargets(plan) {
@@ -46,9 +44,9 @@ export function touchesTargets(command, targets) {
   // `Seq`/`Sequ…` and `Thru` ranges too: an operator's own command may abbreviate
   for (const m of text.matchAll(/\bSeq\w*\s+(\d+)(?:\s+Thru\s+(\d+))?/gi)) {
     const from = Number(m[1]), to = Number(m[2] ?? m[1])
-    for (const no of seqs) if (no >= from && no <= to) return true
+    for (const no of seqs) if (no >= Math.min(from, to) && no <= Math.max(from, to)) return true
   }
-  for (const m of text.matchAll(/\bMaster 3\.(\d+)/gi)) if (masters.has(Number(m[1]))) return true
+  for (const m of text.matchAll(/\bMaster\s+3\.(\d+)/gi)) if (masters.has(Number(m[1]))) return true
   return false
 }
 
@@ -74,13 +72,12 @@ export function ownProblems(dump, targets) {
 /**
  * May the dashboard drive these targets? `passed` and `verified` are
  * `{ host, key }` records of this session; `host` is consoleKey of the link now.
- * Returns `{ ok, via, reason }`, via 'checked' | 'verified' | 'override'.
+ * Returns `{ ok, via, reason }`, via 'checked' | 'verified'.
  */
-export function gateStatus({ targets, host, passed = null, verified = null, override = false }) {
+export function gateStatus({ targets, host, passed = null, verified = null }) {
   const key = numbersKey(targets)
   if (passed && passed.host === host && passed.key === key) return { ok: true, via: 'checked', reason: '' }
   if (verified && verified.host === host && verified.key === key) return { ok: true, via: 'verified', reason: '' }
-  if (override) return { ok: true, via: 'override', reason: '' }
   const seq = targets.sequences.map((t) => t.no)
   const what = [
     seq.length ? `sequences ${Math.min(...seq)}–${Math.max(...seq)}` : '',
@@ -90,7 +87,7 @@ export function gateStatus({ targets, host, passed = null, verified = null, over
     ok: false,
     via: null,
     reason: `Not sending to ${what}: not checked on this console yet. `
-      + 'Verify Console before arming. Send anyway is only available after a failed read on an identified legacy show.',
+      + 'Verify Console before arming. Recipe playback requires a complete read.',
   }
 }
 
@@ -140,30 +137,23 @@ export function dashboardDecision(command, gate) {
 }
 
 /**
- * The engine's sender, gated. `getGate()` gives the current gate input; `note`
- * writes the app log. The first command let through by Send anyway is logged.
+ * The engine's sender checks the current connection for each dispatch.
  */
-export function createGatedSend({ send, note, getGate }) {
-  let overrideLogged = false
+export function createGatedSend({ send, getGate }) {
   let blocked = 0
   const gatedSend = (command, action) => {
     const decision = dashboardDecision(command, getGate())
     if (!decision.send) { blocked += 1; return false }
-    if (decision.via === 'override' && !overrideLogged) {
-      overrideLogged = true
-      note('Send anyway: sending to Disco Pilot sequences and speed masters without a console check')
-    }
     send(command, action)
     return true
   }
   gatedSend.blockedCount = () => blocked
-  gatedSend.resetOverrideLog = () => { overrideLogged = false }
   return gatedSend
 }
 
 // ── This session's record (memory only, never saved) ─────────────────────────
 
-const trust = { passed: null, verified: null, override: false }
+const trust = { passed: null, verified: null }
 const listeners = new Set()
 const changed = () => { for (const listener of listeners) listener() }
 
@@ -185,11 +175,6 @@ export function recordVerified(host, targets) {
 export function forgetChecks() {
   trust.passed = null
   trust.verified = null
-  changed()
-}
-
-export function setSendAnyway(on) {
-  trust.override = Boolean(on)
   changed()
 }
 

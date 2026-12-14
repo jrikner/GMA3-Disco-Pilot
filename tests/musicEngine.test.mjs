@@ -149,7 +149,7 @@ test('white latch, timed flashes and manual drop lifetimes are independent acros
   engine.start()
   assert.equal(engine.getState().inDrop, false)
   assert.equal(engine.getState().active.strobe, false)
-  engine.configure({ actions: { 'on:hit': '-' } })
+  engine.setDisabled('hit', true)
   assert.equal(engine.setHit(true), false)
 })
 

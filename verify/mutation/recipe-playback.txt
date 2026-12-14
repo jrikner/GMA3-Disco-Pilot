@@ -1,0 +1,23 @@
+$ node --test tests/recipePolicy.test.mjs tests/recipePlayback.test.mjs tests/selfRunning.test.mjs
+mutate recipe-playback
+files src/ma3/recipePolicy.js
+planted 8 of 344 possible edits (sampled, seed 1, at most 8).
+killed    8. The check failed on a planted defect.
+survived  0. The check passed with the defect in place.
+invalid   0. The edit left code that does not parse, so it was not run.
+score     8 of 8 caught of the defects that ran, 100%.
+
+What this cannot show. A survivor is a defect the check did not notice, or an edit that changes nothing a person could see (an equivalent defect). Only a reader can tell which.
+A count is about the defects planted and says nothing about the ones that were not.
+Edits are single and come from a fixed list, so a defect that needs two is not measured.
+The automatic edits read JavaScript and TypeScript. --edits takes a list of edits for any other language.
+
+every defect
+  killed    src/ma3/recipePolicy.js:12  condition: typeof script === 'string' becomes true. exit 1
+  killed    src/ma3/recipePolicy.js:45  compare: === becomes !==. exit 1
+  killed    src/ma3/recipePolicy.js:84  word: 'EditRecipe' becomes 'comment'. exit 1
+  killed    src/ma3/recipePolicy.js:156  logic: && becomes ||. exit 1
+  killed    src/ma3/recipePolicy.js:164  word: 'colour' becomes 'ClearSelection'. exit 1
+  killed    src/ma3/recipePolicy.js:172  compare: === becomes !==. exit 1
+  killed    src/ma3/recipePolicy.js:178  word: 'layers' becomes 'string'. exit 1
+  killed    src/ma3/recipePolicy.js:187  operand: delete !Number.isSafeInteger(plan.positions) ||. exit 1

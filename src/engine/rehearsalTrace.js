@@ -45,14 +45,14 @@ function passage(t) {
 const duration = 64000
 
 /** Isolated simulation. No console client, user profile, real timers or audio input. */
-export function rehearsalTrace({ looks = 'layers', restraint, stepMs = 100, plan, overrides } = {}) {
+export function rehearsalTrace({ restraint, performance, includeManual = true, stepMs = 100, plan } = {}) {
   if (![25, 50, 100].includes(stepMs)) throw new RangeError('Choose a frame interval of 25, 50 or 100 ms')
   const clock = rehearsalClock()
   let seed = 42
   const random = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 2 ** 32)
   plan ??= buildShowPlan({
     fixtureGroups: [{ maGroupName: '1', attributes: { rgb: true, pt: true, zoom: true } }],
-    show: { looks, positionPreset: '2.1, 2.2' },
+    show: { positionPreset: '2.1, 2.2' },
   })
   const events = [], actions = [], dispatched = [], pictures = []
   let peakQueueDepth = 0, manual = false
@@ -74,21 +74,21 @@ export function rehearsalTrace({ looks = 'layers', restraint, stepMs = 100, plan
       peakQueueDepth = Math.max(peakQueueDepth, queue.depth())
     },
   })
-  engine.configure({ plan, actions: overrides })
-  if (restraint !== undefined) engine.setPerformance({ restraint })
+  engine.configure({ plan })
+  if (restraint !== undefined) engine.setPerformance({ ...performance, restraint })
   engine.start()
   let previous
   for (let at = 0; at < duration; at += stepMs) {
     clock.advanceTo(at)
     engine.onFrame(passage(at))
-    if (at === 42000) {
+    if (includeManual && at === 42000) {
       manual = true
       engine.nextLook()
       engine.triggerDrop()
       manual = false
     }
-    const { tempoSource, section, confidence, layers, matricks, variant, active } = engine.getState()
-    const picture = JSON.stringify({ source: tempoSource, section, confidence, layers, matricks, variant, active })
+    const { tempoSource, section, confidence, layers, matricks, active } = engine.getState()
+    const picture = JSON.stringify({ source: tempoSource, section, confidence, layers, matricks, active })
     if (picture !== previous) pictures.push({ at, ...JSON.parse(picture) })
     previous = picture
   }
@@ -98,8 +98,8 @@ export function rehearsalTrace({ looks = 'layers', restraint, stepMs = 100, plan
   return { events, actions, dispatched, pictures, peakQueueDepth }
 }
 
-function summarize(restraint) {
-  const { events, dispatched, pictures, peakQueueDepth } = rehearsalTrace({ restraint })
+function summarize(restraint, performance) {
+  const { events, dispatched, pictures, peakQueueDepth } = rehearsalTrace({ restraint, performance, includeManual: !performance })
   let automaticHits = 0, strobeStarts = 0, strobeMs = 0
   const open = new Map()
   for (const { action, at, manual } of dispatched) {
@@ -138,6 +138,6 @@ function summarize(restraint) {
   }
 }
 
-export function compareRestraint() {
-  return ['off', 'moderate', 'high'].map(summarize)
+export function compareRestraint(performance) {
+  return ['off', 'moderate', 'high'].map(r => summarize(r, performance))
 }

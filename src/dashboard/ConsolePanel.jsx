@@ -1,10 +1,9 @@
 /**
- * Console drawer: connection, every action's command (editable, testable) and
+ * Console drawer: connection, every action's command (read-only, testable) and
  * the full command log.
  */
 
 import React, { useEffect, useState } from 'react'
-import useStore from '../store/appState.js'
 import * as oscClient from '../osc/client.js'
 import { listActions } from '../engine/lightingEngine.js'
 import { testCommand } from '../ma3/commands.js'
@@ -14,16 +13,7 @@ import ui from '../wizard/Wizard.module.css'
 import styles from './Dashboard.module.css'
 
 export default function ConsolePanel({ control, plan, onClose, locked, rehearsal }) {
-  const { session, updateSession } = useStore()
-  const [draft, setDraft] = useState(session.actions || {})
   const [preview, setPreview] = useState('')
-  const dirty = JSON.stringify(draft) !== JSON.stringify(session.actions || {})
-  function apply() {
-    if (locked || getOutputState().mode === 'armed') return
-    const actions = Object.fromEntries(Object.entries(draft).filter(([, value]) => value.trim()))
-    updateSession({ actions })
-    setDraft(actions)
-  }
   const [tab, setTab] = useState('actions')
   const actions = listActions(plan)
   const groups = [...new Set(actions.map((a) => a.group))]
@@ -31,8 +21,7 @@ export default function ConsolePanel({ control, plan, onClose, locked, rehearsal
 
   const test = (action) => {
     if (locked || getOutputState().mode !== 'rehearsal') return
-    const override = draft[action.id]
-    const { command, missing } = testCommand(override?.trim() ? override : action.command)
+    const { command, missing } = testCommand(action.command)
     if (!command || command === '-') return setPreview('No command for this action.')
     if (missing.length) return setPreview('Missing example values for ' + missing.join(', '))
     setPreview(command)
@@ -67,16 +56,11 @@ export default function ConsolePanel({ control, plan, onClose, locked, rehearsal
           {tab === 'actions' && (
             <>
               <p className={ui.stepDesc}>
-                Each row is one thing the app does and the grandMA3 command it sends.
-                Type your own command to drive sequences you programmed yourself
-                (for example <code>Go+ Sequence 12</code>), or <code>-</code> to send nothing.
-                Tests run in rehearsal only. Pair each custom flash or strobe with an Off command.
-                Closing discards unapplied changes.
+                Playback follows the verified recipe sequences automatically. Change looks in the referenced grandMA3 presets.
+                Test previews a generated command in rehearsal only.
               </p>
-              <button className={ui.btnPrimary} disabled={locked || !dirty} onClick={apply}>Apply commands</button>
-              <button className={ui.btnSecondary} disabled={!dirty} onClick={() => setDraft(session.actions || {})}>Discard edits</button>
               <p role="status" style={{ overflowWrap: 'anywhere' }}>
-                {locked ? 'Disarm and finish verification or recovery before editing.' : preview && 'Simulation · ' + preview}
+                {locked ? 'Disarm and finish verification or recovery before testing.' : preview && 'Simulation · ' + preview}
               </p>
               {groups.map((group) => (
                 <div key={group} style={{ marginBottom: 20 }}>
@@ -87,9 +71,7 @@ export default function ConsolePanel({ control, plan, onClose, locked, rehearsal
                       <input
                         className={ui.input}
                         style={{ fontFamily: 'var(--mono)', fontSize: 12 }}
-                        disabled={locked} value={draft[action.id] ?? ''}
-                        placeholder={action.command || '(nothing)'}
-                        onChange={(e) => setDraft({ ...draft, [action.id]: e.target.value })}
+                        readOnly value={action.command || '(nothing)'}
                         aria-label={`Command for ${action.label}`}
                       />
                       <button className={ui.btnSecondary} disabled={locked || !rehearsal} onClick={() => test(action)}>Test</button>

@@ -95,11 +95,10 @@ test('a part never splits a sequence, and a part using MAtricks holds their stor
   }
 })
 
-test('the 24-cue layout stays one part, byte for byte', () => {
+test('old layout flags cannot bypass recipe splitting', () => {
   const commands = commandsOf({ ...session, show: { ...session.show, looks: 'cues' } })
-  const { parts } = splitParts(commands)
-  assert.equal(parts.length, 1)
-  assert.equal(parts[0].commands, commands)
+  assert.deepEqual(commands,commandsOf(session))
+  assert.ok(splitParts(commands).parts.length > 1)
 })
 
 test('resume skips complete sequences and rebuilds an incomplete one from its start', () => {
@@ -150,6 +149,23 @@ function fakeConsole({ preview = false, quitAfterPart = null } = {}) {
     },
   }
 }
+
+test('each written object needs its own label before the first command is sent', async () => {
+  const commands = commandsOf(session)
+  for (const kind of ['Sequence', 'Master', 'MAtricks', 'Preset']) {
+    const index = commands.findIndex(command => new RegExp(`^Label ${kind} [0-9.]+ "`).test(command))
+    assert.ok(index > 0, `the generated script labels ${kind}`)
+    const edited = commands.filter((_, n) => n !== index)
+    const console_ = fakeConsole()
+    const result = await sendInParts(edited, console_.io)
+    assert.equal(result.success, false, kind)
+    assert.equal(result.sent, 0, kind)
+    assert.match(result.error, /missing .*DP label/i)
+    assert.deepEqual(console_.state.sent, [])
+    assert.equal(console_.state.parts, 0)
+    assert.equal(console_.state.dump.preview, false)
+  }
+})
 
 test('a console in Preview at start blocks the build until the operator leaves it', async () => {
   const console_ = fakeConsole({ preview: true })
@@ -281,7 +297,11 @@ test('the clobber check refuses the recipe shapes the console ignored', () => {
   for (const line of ['Preset 2.1', 'MAtricks 901', 'Cook Sequence 903 /Overwrite', 'Store Preset 1.903 /Universal /Overwrite']) {
     assert.ok(scriptProblems(['Preview On', line, 'Preview Off']).length, line)
   }
-  assert.deepEqual(scriptProblems(['Preview On', 'At Preset 2.1', 'Assign MAtricks 901 At Sequence 903 Cue 1 Part 0.2', 'Store Preset 1.903 /Universal /Overwrite /NoConfirmation', 'Preview Off']), [])
+  assert.deepEqual(scriptProblems([
+    'Preview On', 'At Preset 2.1', 'Assign MAtricks 901 At Sequence 903 Cue 1 Part 0.2',
+    'Label MAtricks 901 "DP Spread"', 'Label Sequence 903 "DP Colour"',
+    'Store Preset 1.903 /Universal /Overwrite /NoConfirmation', 'Label Preset 1.903 "DP Full"', 'Preview Off',
+  ]), [])
 })
 
 test('a retry after a cut skips nothing this attempt did not see pass, however complete the console looks', async () => {

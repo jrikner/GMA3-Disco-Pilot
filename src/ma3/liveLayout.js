@@ -55,7 +55,6 @@ export function liveConfig(show = {}, plan) {
   return {
     macroStart: show.liveMacroStart ?? DEFAULT_LIVE_CONFIG.macroStart,
     appearanceStart: show.liveAppearanceStart ?? DEFAULT_LIVE_CONFIG.appearanceStart,
-    layered: (plan?.mode ?? show.looks) === 'layers',
     available: plan ? Object.keys(plan.sequences).filter((key) => plan.sequences[key] != null) : null,
     layout: show.liveLayoutNumber ?? DEFAULT_LIVE_CONFIG.layout,
   }
@@ -72,13 +71,7 @@ const GENRE_TILE_LABELS = {
   eighties: '80s', latin: 'Latin', rock: 'Rock', corporate: 'Corporate',
 }
 
-export const EFFECT_KEYS = ['pulse', 'circle', 'pan', 'tilt']
-const EFFECT_LABELS = { pulse: 'Dim Pulse', circle: 'Move Circle', pan: 'Move Pan', tilt: 'Move Tilt' }
-// ponytail: the tiles keep their 24-cue names (installed layouts press `fx:pulse`); in the layered show a
-// tile drives the layer it stands for, and beam and strobe have no tile. Plan-aware tiles need a new install.
-const LAYERED_EFFECT = { pulse: 'dimmer', circle: 'movement', pan: 'movement', tilt: 'movement' }
-/** The engine's effect key a tile stands for. */
-export const effectKey = (tileKey, layered) => (layered ? LAYERED_EFFECT[tileKey] : tileKey)
+const LAYERS = ['dimmer', 'movement', 'beam', 'strobe']
 
 const UNIT = 100 // one grid column, in layout units
 const ROW = 80
@@ -106,7 +99,7 @@ export const TILES = (() => {
     ['next', 'Next Look'], ['drop', 'Drop'], ['white', 'White'],
     ['blackout', 'Blackout'], ['freeze', 'Freeze'], ['resync', 'Resync'],
   ])
-  row(3, EFFECT_KEYS.map((key) => [`fx:${key}`, EFFECT_LABELS[key]]))
+  row(3, LAYERS.map(key => [`layer:${key}`, key[0].toUpperCase() + key.slice(1)]))
   return tiles
 })()
 
@@ -129,13 +122,13 @@ export function layoutView(engineState = {}, extras = {}) {
  */
 export function tileStates(view = {}) {
   const {
-    bpm = 0, manualBpm = null, genre = null, lockedGenre = null, variant = 0,
+    bpm = 0, manualBpm = null, genre = null, lockedGenre = null, layers = null,
     active = {}, disabled = {}, blackout = false, frozen = false, inDrop = false,
-    white = false, capturing = false, layered = false,
+    white = false, capturing = false,
   } = view
   const genreLabel = GENRE_TILE_LABELS[genre] || 'No genre'
 
-  return layoutTiles(view.modernLayout, view.available).map((tile) => {
+  return layoutTiles(view.available).map((tile) => {
     const [kind, arg] = tile.id.split(':')
     let color = COLORS.idle
     let text = ''
@@ -147,7 +140,8 @@ export function tileStates(view = {}) {
       text = `${genreLabel}${lockedGenre ? ' LOCKED' : ''}`
     } else if (kind === 'look') {
       color = blackout ? COLORS.alert : inDrop ? COLORS.warn : frozen ? COLORS.warn : COLORS.info
-      text = blackout ? 'BLACKOUT' : inDrop ? 'DROP' : `Look ${variant + 1}${frozen ? ' FROZEN' : ''}`
+      const palette = layers?.colour?.replaceAll('-', ' ').toUpperCase() || 'LOOK'
+      text = blackout ? 'BLACKOUT' : inDrop ? 'DROP' : frozen ? 'FROZEN ' + palette : palette
     } else if (kind === 'app') {
       color = capturing ? COLORS.on : COLORS.warn
       text = capturing ? 'APP LISTENING' : 'APP: NO AUDIO'
@@ -165,8 +159,8 @@ export function tileStates(view = {}) {
       color = frozen ? COLORS.warn : COLORS.idle
     } else if (kind === 'unused') {
       text = tile.label
-    } else if (kind === 'fx' || kind === 'layer') {
-      const key = kind === 'layer' ? arg : effectKey(arg, layered)
+    } else if (kind === 'layer') {
+      const key = arg
       color = disabled[key] ? COLORS.alert : (active[key] && !blackout ? COLORS.on : COLORS.idle)
       text = `${tile.label}${disabled[key] ? ' OFF' : ''}`
     }
@@ -193,7 +187,7 @@ export function statusCommand(states, previous = [], { full = false, host = '', 
  * so a press on the console and a click in the app are the same thing.
  * @returns {boolean} whether the action was known
  */
-export function applyPress(action, controls, { layered = false } = {}) {
+export function applyPress(action, controls) {
   const [kind, arg] = String(action ?? '').trim().split(':')
   if (kind === 'auto') controls.unlockGenre()
   else if (kind === 'lock' && GENRES.includes(arg)) controls.lockGenre(arg)
@@ -203,28 +197,24 @@ export function applyPress(action, controls, { layered = false } = {}) {
   else if (kind === 'blackout') controls.toggleBlackout()
   else if (kind === 'freeze') controls.toggleFreeze()
   else if (kind === 'resync') controls.resync()
-  else if (kind === 'layer' && layered && LAYERS.includes(arg)) controls.toggleEffect(arg)
-  else if (kind === 'fx' && EFFECT_KEYS.includes(arg)) controls.toggleEffect(effectKey(arg, layered))
+  else if (kind === 'layer' && LAYERS.includes(arg)) controls.toggleEffect(arg)
   else return false
   return true
 }
 
 // ── The console plugin ───────────────────────────────────────────────────────
 
-const LAYERS = ['dimmer', 'movement', 'beam', 'strobe']
-export function layoutTiles(layered, available) {
-  return TILES.map((tile) => {
-    if (!tile.id.startsWith('fx:')) return tile
-    const effect = tile.id.slice(3)
-    const key = layered ? LAYERS[EFFECT_KEYS.indexOf(effect)] : effect
+export function layoutTiles(available) {
+  return TILES.map(tile => {
+    if (!tile.id.startsWith('layer:')) return tile
+    const key = tile.id.slice(6)
     if (available && !available.includes(key)) return { ...tile, id: `unused:${key}`, label: 'Unused', action: '' }
-    if (!layered) return tile
-    return { ...tile, id: `layer:${key}`, label: key[0].toUpperCase() + key.slice(1), action: `layer:${key}` }
+    return tile
   })
 }
 
-function luaTiles(layered, available) {
-  const rows = layoutTiles(layered, available).map((t) => `{'${t.id}','${t.label}','${t.action}',${t.x},${t.y},${t.w},${t.h}}`)
+function luaTiles(available) {
+  const rows = layoutTiles(available).map((t) => `{'${t.id}','${t.label}','${t.action}',${t.x},${t.y},${t.w},${t.h}}`)
   return `{${rows.join(',')}}`
 }
 
@@ -456,7 +446,7 @@ export function pluginSource({ host = '127.0.0.1', port = LIVE_PORT, config = {}
     TOKEN: /^\w{1,40}$/.test(live.token) ? live.token : 'manual',
     HOST: checkHost(host),
     PORT: Number(port) || LIVE_PORT,
-    TILES: luaTiles(live.layered, live.available),
+    TILES: luaTiles(live.available),
     COLORS: `{${COLOR_RGB.map((c) => `{${c.join(',')}}`).join(',')}}`,
     NAME: PLUGIN_NAME,
     PRESS: PRESS_ADDRESS,

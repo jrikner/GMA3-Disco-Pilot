@@ -9,7 +9,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'
-import { buildShowPlan, CUE_SLOTS, parseScriptText, REMOVAL_INTERVAL_MS, removalCommands, scriptToText, SEQUENCE_SLOTS } from '../src/ma3/showPlan.js'
+import { buildShowPlan, parseScriptText, REMOVAL_INTERVAL_MS, removalCommands, scriptToText, SEQUENCE_SLOTS } from '../src/ma3/showPlan.js'
 import { readerSource } from '../src/ma3/reader.js'
 import {
   PREVIEW_RECHECK_EVERY, buildGate, checkTargets, connectionKey, isOwnName, isOwnPresetName, keepCheck, readRange, runBuild, scriptProblems, scriptTargets, sendChecked, targetsKey,
@@ -63,14 +63,13 @@ test('every store from the programmer starts with our groups knocked out; layere
   for (const session of sessions) {
     const commands = commandsOf(session)
     const groups = session.fixtureGroups.map((g) => `Off Group "${g.maGroupName}"`)
-    const layered = !session.show?.looks
     let chunk = []
     for (const command of commands) {
       // Layered: the cues are recipe lines, so only the app's own presets are stored from the programmer.
-      if (layered && command.startsWith('Store Sequence')) {
+      if (command.startsWith('Store Sequence')) {
         assert.ok(!chunk.some((c) => /^(Attribute|At (?!Preset \d)|Step)/.test(c)), `no programmer values for ${command}`)
         chunk = []
-      } else if (command.startsWith(layered ? 'Store Preset' : 'Store Sequence')) {
+      } else if (command.startsWith('Store Preset')) {
         const firstValue = chunk.findIndex((c) => /^(Attribute|At |Step)/.test(c))
         for (const off of groups) {
           const at = chunk.lastIndexOf(off)
@@ -89,9 +88,8 @@ test('targets are read from the commands themselves', () => {
   assert.deepEqual(layered.matricks.map((m) => m.no), MATRICKS_POOL.map((_, i) => 901 + i))
   assert.ok(layered.matricks.every((m) => m.label.startsWith('DP MAtricks ')))
   const targets = scriptTargets(commandsOf({ fixtureGroups: [movers, pars], show: { looks: 'cues' } }))
-  assert.deepEqual(targets.sequences.map((s) => s.no), [901, 902, 903, 904, 905, 906, 907])
-  assert.deepEqual(targets.sequences.map((s) => s.label), CUE_SLOTS.map((s) => s.label))
-  assert.deepEqual(targets.matricks, [])
+  assert.deepEqual(targets,scriptTargets(commandsOf({ fixtureGroups: [movers, pars] })))
+  assert.ok(targets.matricks.length && targets.presets.length)
   assert.deepEqual(targets.speedMasters.map((m) => m.no), [1, 2])
   assert.deepEqual(targets.speedMasters.map((m) => m.label), ['DP Beat', 'DP Move'])
   assert.deepEqual(scriptProblems(commandsOf({ fixtureGroups: [movers, pars] })), [])
@@ -105,7 +103,7 @@ test('clobber check against a real show dump', () => {
   const free = { fixtureGroups: [movers, pars], show: { seqStart: 903, beatSpeedMaster: 4, moveSpeedMaster: 5 } }
   assert.equal(checkTargets(dump, scriptTargets(commandsOf(free))).status, 'passed')
   // Outside the block the reader looked at nothing is known (the old layout: no MAtricks past the pool's end).
-  const far = { fixtureGroups: [movers, pars], show: { seqStart: 1301, beatSpeedMaster: 4, moveSpeedMaster: 5, looks: 'cues' } }
+  const far = { fixtureGroups: [movers, pars], show: { seqStart: 1301, beatSpeedMaster: 4, moveSpeedMaster: 5, buildPhasers:false } }
   assert.equal(checkTargets(dump, scriptTargets(commandsOf(far))).status, 'not-checked')
   // A rebuild: the slots hold the app's own sequences and labelled speed masters.
   const built = {
@@ -147,7 +145,7 @@ test('clobber check against a real show dump', () => {
   assert.equal(theirs.status, 'failed')
   assert.match(theirs.problems.join(' '), /MAtricks 905/)
   assert.equal(checkTargets({ ...dump, mat: undefined }, scriptTargets(commandsOf(free))).status, 'not-checked')
-  assert.equal(checkTargets({ ...dump, mat: undefined }, scriptTargets(commandsOf({ ...free, show: { ...free.show, looks: 'cues' } }))).status, 'passed', 'the old layout writes no MAtricks')
+  assert.equal(checkTargets({ ...dump, mat: undefined }, scriptTargets(commandsOf({ ...free, show: { ...free.show, buildPhasers:false } }))).status, 'passed', 'no effects require MAtricks')
   // The MAtricks pool ends at 1000 while sequences go on: past it a MAtricks cannot be stored, so the check fails.
   const high = { fixtureGroups: [movers, pars], show: { seqStart: 995, beatSpeedMaster: 4, moveSpeedMaster: 5 } }
   const past = checkTargets(dump, scriptTargets(commandsOf(high)))
@@ -524,8 +522,8 @@ test('the Lua plugin runs the same check and refuses on a clash', { skip: !hasLu
   assert.match(pastEnd, /MAtricks 1001 is past the end/)
   assert.match(pastEnd, /SENT 0/)
   // A script edited to label a used sequence with the operator's own name does not claim it.
-  const claimed = generateLuaPlugin([...commandsOf(free).slice(0, -1), 'Label Sequence 906 "Operator FX"', 'Preview Off'])
-  assert.match(run([[906, 'Operator FX']], defaults, { plugin: claimed }), /SENT 0/)
+  assert.throws(() => generateLuaPlugin([...commandsOf(free).slice(0, -1), 'Label Sequence 906 "Operator FX"', 'Preview Off']), /DP prefix/)
+
   const inPreview = run([], defaults, { startInPreview: true })
   assert.match(inPreview, /SENT 0/)
   assert.match(inPreview, /Preview/)

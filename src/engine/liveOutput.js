@@ -3,10 +3,15 @@ import { LOST_AFTER_MISSES, PING_INTERVAL_MS, PING_TIMEOUT_MS } from '../osc/hea
 import { createSendQueue } from '../osc/sendQueue.js'
 
 // A sleeping machine can resume queue timers before the heartbeat timer.
-const MAX_REPLY_AGE = LOST_AFTER_MISSES * PING_INTERVAL_MS + PING_TIMEOUT_MS + 1000
+export const MAX_REPLY_AGE = LOST_AFTER_MISSES * PING_INTERVAL_MS + PING_TIMEOUT_MS + 1000
 const SEND_TIMEOUT_MS = 4000
 const CRASH_KEY = 'disco-pilot-unfinished-output'
 const EFFECTS = ['hit', 'strobe']
+// Electron locks the profile between processes. Within its renderer a second
+// controller must not acknowledge an active owner's record, even while Off
+// commands are draining. A new renderer after a crash has no in-memory owner.
+const owners = new WeakMap()
+const LOST_OWNER = 'Output ownership changed. Check effects at the original console.'
 
 // A verification applies to one socket, including its command prefix, and one
 // plan. A connection to the same address later still needs a fresh read.
@@ -20,16 +25,28 @@ export function acceptsShortcut(event) {
   return !(event.target?.tagName === 'BUTTON' && event.key === ' ')
 }
 
-export function effectProblem(actions, plan) {
+// Take Over can replay the release after DISARM. Accept only one complete,
+// immediate command on a known sequence. A prefix match would also accept a
+// second command after a semicolon, ranges, and other unintended targets.
+function effectProblem(actions, plan) {
+  if (Object.keys(actions).length) return 'Recipe playback cannot use custom commands. Rebuild the setup.'
   if (plan.speedMasters?.beat != null && plan.speedMasters.beat === plan.speedMasters.move)
     return 'Choose separate speed masters for beat and movement in Setup before arming.'
   for (const effect of EFFECTS) {
-    const on = actions['on:' + effect]?.trim()
-    const off = actions['off:' + effect]?.trim()
-    if (on === '-' || (!on && !plan.sequences[effect])) continue
-    if (off === '-' || (on && !off) || (off && !on) || off?.includes('{') || (on && off === on)) return `Provide the matching Off command for the ${effect} override before arming.`
+    const target = plan.sequences[effect]
+    if (target == null) continue
+    const conflict = Object.keys(plan.sequences).find(key => key !== effect && String(plan.sequences[key]) === String(target))
+    if (conflict) return `Use a separate sequence for ${effect} before arming. Sequence ${target} is assigned to ${conflict}.`
   }
   return ''
+}
+
+function isPlanShutdown(command, action, sequences) {
+  command = command.replace(/ Fade 0(?:\.0+)?$/, '')
+  if (action === 'level:dimmer') return command === `FaderMaster Sequence ${sequences.dimmer} At 0`
+  if (action === 'size:movement') return command === `FaderTemp Sequence ${sequences.movement} At 0`
+  const no = sequences[action.slice(4)]
+  return action.startsWith('off:') && Number.isSafeInteger(no) && command === `Off Sequence ${no}`
 }
 
 export function createLiveOutput({
@@ -37,12 +54,13 @@ export function createLiveOutput({
   setDeliveryTimer = setTimeout, clearDeliveryTimer = clearTimeout,
 }) {
   const listeners = new Set()
+  const owner = Symbol('output controller')
   let marker = null, recovery = null, lastReply = null
   try {
     marker = storage?.getItem(CRASH_KEY)
     const saved = marker && JSON.parse(marker)
     if (typeof saved?.show === 'string' && typeof saved.destination === 'string' &&
-        Number.isFinite(saved.armedAt)) recovery = saved
+        Number.isFinite(saved.armedAt)) recovery = { show: saved.show, destination: saved.destination, armedAt: saved.armedAt }
   } catch { /* Older and damaged markers still require manual acknowledgement. */ }
   let state = {
     mode: 'rehearsal', listening: false, commands: [], pending: [], problem: '', interrupted: Boolean(marker),
@@ -52,11 +70,25 @@ export function createLiveOutput({
     state = { ...state, ...patch }
     for (const notify of [...listeners]) notify()
   }
-  function forgetMarker() {
+  function ownsOutput() {
+    try {
+      return Boolean(marker) && owners.get(storage) === owner && storage.getItem(CRASH_KEY) === marker
+    } catch { return false }
+  }
+
+  function forgetMarker(manual = false) {
     if (!marker) return true
     try {
-      if (storage.getItem(CRASH_KEY) !== marker) throw Error()
-      storage.removeItem(CRASH_KEY)
+      if (owners.has(storage) && owners.get(storage) !== owner) {
+        publish({ interrupted: true, problem: 'Another controller owns output. Disarm it and wait for releases before acknowledging.' })
+        return false
+      }
+      const current = storage.getItem(CRASH_KEY)
+      // A clean shutdown by another controller may have removed the record
+      // since this recovery panel opened. Never erase a replacement.
+      if (current !== marker && !(manual && current == null)) throw Error()
+      if (current != null) storage.removeItem(CRASH_KEY)
+      owners.delete(storage)
       marker = null
       publish({ recovery: null })
       return true
@@ -104,6 +136,10 @@ export function createLiveOutput({
       lost = true
       problem = 'Console verification expired. Check the original console.'
     }
+    if (wasArmed && !lost && !sameSocket()) {
+      lost = true
+      problem = 'Connection changed. Check effects at the original console.'
+    }
     if (wasArmed) {
       // A DISARM immediately after Blackout must finish its pre-authorised
       // shutdown, including zeroing the movement and dimmer faders.
@@ -118,12 +154,15 @@ export function createLiveOutput({
     onDisarm()
     publish({
       mode: 'disarmed', listening: state.listening || takingOver, verified: false,
-      problem, interrupted: state.interrupted || (lost && wasArmed),
+      problem, interrupted: state.interrupted || (lost && (wasArmed || pending.size > 0)),
     })
     if (wasArmed && !lost && sameSocket()) {
       // Only previously authorised Off commands can finish after disarm.
       // No new action is accepted while they drain.
-      for (const entry of pending.values()) if (!entry.sending) dispatch(entry.command, entry.action)
+      for (const entry of pending.values()) {
+        if (state.interrupted) break
+        if (!entry.sending) dispatch(entry.command, entry.action)
+      }
     }
     updatePending()
   }
@@ -163,18 +202,27 @@ export function createLiveOutput({
     const accepted = createGatedSend({
       getGate: () => gate, note: () => {},
       send: () => {
+        // Check at the point of dispatch, including each urgent or cleanup
+        // send. Publish changes only after handing the command to transport,
+        // so listeners cannot change ownership between the check and send.
+        if (!ownsOutput()) {
+          disarm(LOST_OWNER, true)
+          return
+        }
+        let pendingChanged = false
         if (action === 'on:hit' || action === 'on:strobe') {
           const key = action.slice(3)
           active.set(key, { action: 'off:' + key, command: config.off[key] })
-          if (pending.delete(key)) updatePending()
+          pendingChanged = pending.delete(key)
         }
         let entry
         if (finishing || shutdown || (action.startsWith('off:') && EFFECTS.includes(effect))) {
           entry = { command, action, sending: true }
           pending.set(effect, entry)
-          updatePending()
+          pendingChanged = true
         }
         const result = deliver(command, action)
+        if (pendingChanged) updatePending()
         event(command, action, 'armed')
         result.then(reply => {
           if (entry && pending.get(effect) === entry) {
@@ -220,8 +268,9 @@ export function createLiveOutput({
       if (state.mode !== 'rehearsal') disarm('Setup changed. Verify again.')
       else queue.clear()
       config = {
-        plan, actions, problem: effectProblem(actions, plan),
-        off: Object.fromEntries(EFFECTS.map(key => [key, actions['off:' + key]?.trim() || 'Off Sequence ' + plan.sequences[key]])),
+        plan, actions, sequences: { ...plan.sequences }, problem: effectProblem(actions, plan),
+        on: Object.fromEntries(EFFECTS.map(key => [key, (plan.sequences[key] && 'On Sequence ' + plan.sequences[key])])),
+        off: Object.fromEntries(EFFECTS.map(key => [key, (plan.sequences[key] && 'Off Sequence ' + plan.sequences[key])])),
       }
     },
     verify(connection, show) {
@@ -233,6 +282,10 @@ export function createLiveOutput({
     fresh,
     confirmReply(connection, show) {
       if (connection !== state.connection || show !== state.show || !sameSocket() || !fresh()) return false
+      if (state.mode === 'armed' && !ownsOutput()) {
+        disarm(LOST_OWNER, true)
+        return false
+      }
       lastReply = now()
       return true
     },
@@ -243,15 +296,17 @@ export function createLiveOutput({
       if (!fresh()) return false
       const record = { show: state.show, destination: consoleKey(status()), armedAt: now() }
       try {
-        if (storage.getItem(CRASH_KEY)) {
+        if (owners.has(storage) || storage.getItem(CRASH_KEY)) {
           publish({ problem: 'Another output session has a recovery record. Check the console and reopen the app.' })
           return false
         }
-        const value = JSON.stringify(record)
+        const value = JSON.stringify({ ...record, owner: globalThis.crypto.randomUUID() })
+        owners.set(storage, owner)
         storage.setItem(CRASH_KEY, value)
         if (storage.getItem(CRASH_KEY) !== value) throw Error()
         marker = value
       } catch {
+        if (owners.get(storage) === owner) owners.delete(storage)
         publish({ problem: 'Cannot save recovery details. Check local storage before arming.' })
         return false
       }
@@ -268,7 +323,7 @@ export function createLiveOutput({
     rehearse: () => enterRehearsal(false),
     resumePreview: () => enterRehearsal(true),
     acknowledge() {
-      if (state.mode === 'armed' || state.draining || !forgetMarker()) return
+      if (state.mode === 'armed' || state.draining || !forgetMarker(true)) return
       queue.clear()
       pending.clear()
       publish({ interrupted: false, problem: '', verified: false })
@@ -284,11 +339,28 @@ export function createLiveOutput({
     },
     enqueue(command, action = 'custom') {
       if (state.mode === 'disarmed') return
+      let effectRelease = false
+      if (state.mode === 'armed') {
+        // Guard before enqueue so a changed release cannot replace a queued
+        // command or become a pre-authorised blackout action during DISARM.
+        const effect = /^(on|off):(hit|strobe)$/.exec(action)
+        if (effect) {
+          const approved = config[effect[1]][effect[2]]
+          if (!approved || approved === '-' || approved !== command.trim()) {
+            disarm('Effect command changed. Check the original console and verify again.')
+            return
+          }
+          effectRelease = effect[1] === 'off'
+        }
+      }
       if (queue.depth() >= 128 && !action.startsWith('off:')) {
         disarm('Command backlog exceeded the limit. Check the console.')
         return
       }
-      const shutdown = shuttingDown && (action.startsWith('off:') || action === 'level:dimmer' || action === 'size:movement')
+      // Action labels alone cannot authorise a custom command to run after
+      // disarm. Keep the approved effect releases and the plan's own shutdown.
+      const shutdown = shuttingDown && state.mode === 'armed' &&
+        (effectRelease || isPlanShutdown(command, action, config.sequences))
       queue(command, action, shutdown)
     },
   }

@@ -145,3 +145,88 @@ ts	id	event	commit	hash	note	result
 2026-12-14T07:30:04Z	build-parts	sync	90f5d27	f79b280ba7ece294	Re-run at the final code after the review fixes (Off cancels queued raises, resume skips only parts seen to pass, cleanup outside the stopped runner, strobe on its own timer and off on stop, plan change re-picks choices, beams limited to what was built, read range covers presets). Changes taken from the fix reports and commit messages; property sentence unchanged.	holds
 2026-12-14T07:30:04Z	engine-invariants	run	90f5d27	9a9139b0d70d4378	exit 0, 0.3 s	holds
 2026-12-14T07:30:05Z	engine-invariants	sync	90f5d27	9a9139b0d70d4378	Re-run at the final code after the review fixes (Off cancels queued raises, resume skips only parts seen to pass, cleanup outside the stopped runner, strobe on its own timer and off on stop, plan change re-picks choices, beams limited to what was built, read range covers presets). Changes taken from the fix reports and commit messages; property sentence unchanged.	holds
+2026-12-14T21:12:54Z	handover-armed	add	1ef5fec	16e76e4e4c3263c8	Arm requires a fresh verified route, the same socket, a valid setup and no pending release.	unchecked
+2026-12-14T21:12:54Z	program-selection	add	1ef5fec	5431b8d5e407ecd7	Protected plans exclude held groups and require the exact verified program before arming.	unchecked
+2026-12-14T21:12:55Z	operator-display	add	1ef5fec	b764058a5332cfac	Band shows automatic effects off, and denied microphone access requires deliberate retry.	unchecked
+2026-12-14T21:12:55Z	waived-src-dashboard-performancebar-jsx	waive	1ef5fec		Visual hierarchy and desk ownership text are checked in the visual matrix and the handover browser run.	waived
+2026-12-14T21:12:55Z	clobber-state	run	03ae54d	5632b525dc162a87	timed out after 600 s, 600 s	broken
+2026-12-14T21:22:55Z	clobber-transitions	run	6e7c579	c3f6c4107a81be84	exit 1, 294.4 s	broken
+2026-12-14T21:27:50Z	build-precondition	run	6e7c579	c3f6c4107a81be84	exit 0, 88.5 s	holds
+2026-12-14T21:29:18Z	build-postcondition	run	5da473e	c3f6c4107a81be84	exit 0, 88.5 s	holds
+2026-12-14T21:30:47Z	build-invariants	run	5da473e	c3f6c4107a81be84	exit 0, 130 s	holds
+2026-12-14T21:32:57Z	engine-invariants	run	5da473e	d65b67cce20bff2b	exit 0, 2.3 s	holds
+2026-12-14T21:32:59Z	console-liveness	run	5da473e	4a9a8ab23beeb3ab	exit 0, 0.5 s	holds
+2026-12-14T21:32:59Z	build-parts	run	5da473e	fd88867d7f085093	exit 0, 3 s	holds
+2026-12-14T21:33:02Z	handover-armed	run	5da473e	688fb19b4522569e	exit 0, 0.7 s	holds
+2026-12-14T21:33:03Z	program-selection	run	5da473e	7ce58430f1654cf6	exit 0, 0.9 s	holds
+2026-12-14T21:33:04Z	operator-display	run	5da473e	b764058a5332cfac	exit 0, 0.4 s	holds
+2026-12-14T21:33:05Z	build-precondition	sync	5da473e	c3f6c4107a81be84	Reviewed changes to protected group selection, route validation and release behavior. Checked generated commands and transition model against the overnight build.	holds
+2026-12-14T21:33:06Z	build-postcondition	sync	5da473e	c3f6c4107a81be84	Reviewed changes to protected group selection, route validation and release behavior. Checked generated commands and transition model against the overnight build.	holds
+2026-12-14T21:33:06Z	build-invariants	sync	5da473e	c3f6c4107a81be84	Reviewed changes to protected group selection, route validation and release behavior. Checked generated commands and transition model against the overnight build.	holds
+2026-12-14T21:33:06Z	engine-invariants	sync	5da473e	d65b67cce20bff2b	Reviewed changes to protected group selection, route validation and release behavior. Checked generated commands and transition model against the overnight build.	holds
+2026-12-14T21:33:07Z	console-liveness	sync	5da473e	4a9a8ab23beeb3ab	Reviewed changes to protected group selection, route validation and release behavior. Checked generated commands and transition model against the overnight build.	holds
+2026-12-14T21:33:12Z	handover-armed	mutate	5da473e	688fb19b4522569e	killed 2, survived 6, invalid 0. 8 planted of 15 possible, seed 1. Report in verify/mutation/handover-armed.txt	killed 2 of 8
+2026-12-14T21:33:17Z	program-selection	mutate	5da473e	7ce58430f1654cf6	killed 5, survived 3, invalid 0. 8 planted of 67 possible, seed 1. Report in verify/mutation/program-selection.txt	killed 5 of 8
+2026-12-14T21:33:25Z	operator-display	mutate	5da473e	b764058a5332cfac	killed 8, survived 0, invalid 0. 8 planted of 10 possible, seed 1. Report in verify/mutation/operator-display.txt	killed 8 of 8
+2026-12-14T21:34:03Z	clobber-state	run	68a14ef	e612e87532ddd7ce	exit 0, 592.2 s	holds
+2026-12-14T21:43:56Z	clobber-state	sync	68a14ef	e612e87532ddd7ce	Rechecked the saved-inventory removal model, renumbering, fresh target verification and edited object label rejection against this build.	holds
+2026-12-14T21:43:57Z	clobber-transitions	run	68a14ef	e612e87532ddd7ce	exit 0, 265.3 s	holds
+2026-12-14T21:48:22Z	clobber-transitions	sync	68a14ef	e612e87532ddd7ce	Rechecked the saved-inventory removal model, renumbering, fresh target verification and edited object label rejection against this build.	holds
+2026-12-14T21:48:22Z	build-parts	run	68a14ef	fd88867d7f085093	exit 0, 1.3 s	holds
+2026-12-14T21:48:24Z	build-parts	sync	68a14ef	fd88867d7f085093	Rechecked the saved-inventory removal model, renumbering, fresh target verification and edited object label rejection against this build.	holds
+2026-12-14T21:53:19Z	handover-armed	mutate	8b4f907	ac18e7377e39a56b	killed 8, survived 0, invalid 0. 8 planted of 15 possible, seed 1. Report in verify/mutation/handover-armed.txt	killed 8 of 8
+2026-12-14T21:53:33Z	program-selection	mutate	8b4f907	7ce58430f1654cf6	killed 8, survived 0, invalid 0. 8 planted of 67 possible, seed 1. Report in verify/mutation/program-selection.txt	killed 8 of 8
+2026-12-14T21:53:34Z	clobber-state	run	1c43c98	e612e87532ddd7ce	exit 0, 405.2 s	holds
+2026-12-14T22:00:19Z	clobber-transitions	run	f24c5b8	e612e87532ddd7ce	exit 0, 120.5 s	holds
+2026-12-14T22:02:19Z	build-precondition	run	f24c5b8	e612e87532ddd7ce	exit 0, 112.8 s	holds
+2026-12-14T22:04:12Z	build-postcondition	run	f24c5b8	e612e87532ddd7ce	exit 0, 100.9 s	holds
+2026-12-14T22:05:53Z	build-invariants	run	f24c5b8	e612e87532ddd7ce	exit 0, 100.6 s	holds
+2026-12-14T22:07:34Z	engine-invariants	run	f24c5b8	d65b67cce20bff2b	exit 0, 0.5 s	holds
+2026-12-14T22:07:34Z	console-liveness	run	f24c5b8	4a9a8ab23beeb3ab	exit 0, 0.2 s	holds
+2026-12-14T22:07:34Z	build-parts	run	f24c5b8	fd88867d7f085093	exit 0, 0.9 s	holds
+2026-12-14T22:07:35Z	handover-armed	run	f24c5b8	ac18e7377e39a56b	exit 0, 0.3 s	holds
+2026-12-14T22:07:35Z	program-selection	run	f24c5b8	7ce58430f1654cf6	exit 0, 0.3 s	holds
+2026-12-14T22:07:36Z	operator-display	run	f24c5b8	b764058a5332cfac	exit 0, 0.2 s	holds
+2026-12-14T22:07:36Z	handover-armed	sync	f24c5b8	ac18e7377e39a56b	Reviewed the saved removal model, ownership and preset dependency checks, rejected custom shutdown commands, protected single-fixture verification and current operator UI against the refined candidate.	holds
+2026-12-14T22:07:36Z	program-selection	sync	f24c5b8	7ce58430f1654cf6	Reviewed the saved removal model, ownership and preset dependency checks, rejected custom shutdown commands, protected single-fixture verification and current operator UI against the refined candidate.	holds
+2026-12-14T22:07:37Z	clobber-state	sync	f24c5b8	e612e87532ddd7ce	Reviewed the saved removal model, ownership and preset dependency checks, rejected custom shutdown commands, protected single-fixture verification and current operator UI against the refined candidate.	holds
+2026-12-14T22:07:37Z	clobber-transitions	sync	f24c5b8	e612e87532ddd7ce	Reviewed the saved removal model, ownership and preset dependency checks, rejected custom shutdown commands, protected single-fixture verification and current operator UI against the refined candidate.	holds
+2026-12-14T22:07:37Z	build-parts	sync	f24c5b8	fd88867d7f085093	Reviewed the saved removal model, ownership and preset dependency checks, rejected custom shutdown commands, protected single-fixture verification and current operator UI against the refined candidate.	holds
+2026-12-14T22:07:37Z	build-precondition	sync	f24c5b8	e612e87532ddd7ce	Reviewed the saved removal model, ownership and preset dependency checks, rejected custom shutdown commands, protected single-fixture verification and current operator UI against the refined candidate.	holds
+2026-12-14T22:07:37Z	build-postcondition	sync	f24c5b8	e612e87532ddd7ce	Reviewed the saved removal model, ownership and preset dependency checks, rejected custom shutdown commands, protected single-fixture verification and current operator UI against the refined candidate.	holds
+2026-12-14T22:07:37Z	build-invariants	sync	f24c5b8	e612e87532ddd7ce	Reviewed the saved removal model, ownership and preset dependency checks, rejected custom shutdown commands, protected single-fixture verification and current operator UI against the refined candidate.	holds
+2026-12-14T22:07:38Z	engine-invariants	sync	f24c5b8	d65b67cce20bff2b	Reviewed the saved removal model, ownership and preset dependency checks, rejected custom shutdown commands, protected single-fixture verification and current operator UI against the refined candidate.	holds
+2026-12-14T22:07:38Z	console-liveness	sync	f24c5b8	4a9a8ab23beeb3ab	Reviewed the saved removal model, ownership and preset dependency checks, rejected custom shutdown commands, protected single-fixture verification and current operator UI against the refined candidate.	holds
+2026-12-14T22:07:38Z	operator-display	sync	f24c5b8	b764058a5332cfac	Reviewed the saved removal model, ownership and preset dependency checks, rejected custom shutdown commands, protected single-fixture verification and current operator UI against the refined candidate.	holds
+2026-12-14T22:38:05Z	recipe-playback	add	86747ff	43400b6c15651ee9	Every generated recipe line uses a group and preset. Playback ignores obsolete overrides and follows Band and DJ audio after authorization.	unchecked
+2026-12-14T22:38:05Z	build-invariants	amend	86747ff	41bb11cc4fddd490	was {"property":"In every reachable state no list containing ClearAll can pass buildGate, buildGate passes only on a passed check for these targets on this connection, the operator's objects keep their names, and dashboardDecision sends nothing to planTargets numbers without a passed or verified record for those numbers on this consoleKey or Send anyway.","covers":"src/ma3/clobber.js,src/ma3/showPlan.js,src/ma3/sendGate.js","command":"node verify/check.mjs && node --test tests/clobber.test.mjs tests/sendGate.test.mjs","level":"exhaustive"} evidence: 0c62b77 removed Send anyway and the unchecked route from the model and dashboard.	unchecked
+2026-12-14T22:38:05Z	recipe-playback	run	86747ff	43400b6c15651ee9	exit 0, 3.2 s	holds
+2026-12-14T22:38:40Z	recipe-playback	mutate	86747ff	43400b6c15651ee9	killed 5, survived 3, invalid 0. 8 planted of 344 possible, seed 1. Report in verify/mutation/recipe-playback.txt	killed 5 of 8
+2026-12-14T22:38:48Z	handover-armed	mutate	86747ff	dc5496ac2c554d0e	killed 7, survived 1, invalid 0. 8 planted of 21 possible, seed 1. Report in verify/mutation/handover-armed.txt	killed 7 of 8
+2026-12-14T22:38:52Z	program-selection	mutate	86747ff	8633b1a6051760dc	killed 7, survived 1, invalid 0. 8 planted of 63 possible, seed 1. Report in verify/mutation/program-selection.txt	killed 7 of 8
+2026-12-14T22:39:58Z	recipe-playback	mutate	8034ffc	43400b6c15651ee9	killed 8, survived 0, invalid 0. 8 planted of 344 possible, seed 1. Report in verify/mutation/recipe-playback.txt	killed 8 of 8
+2026-12-14T22:40:05Z	handover-armed	mutate	8034ffc	dc5496ac2c554d0e	killed 8, survived 0, invalid 0. 8 planted of 21 possible, seed 1. Report in verify/mutation/handover-armed.txt	killed 8 of 8
+2026-12-14T22:40:11Z	program-selection	mutate	8034ffc	8633b1a6051760dc	killed 8, survived 0, invalid 0. 8 planted of 63 possible, seed 1. Report in verify/mutation/program-selection.txt	killed 8 of 8
+2026-12-14T23:00:51Z	clobber-state	run	8034ffc	41bb11cc4fddd490	exit 0, 288.1 s	holds
+2026-12-14T23:05:40Z	clobber-transitions	run	8034ffc	41bb11cc4fddd490	exit 0, 131.1 s	holds
+2026-12-14T23:07:51Z	build-precondition	run	8034ffc	41bb11cc4fddd490	exit 0, 136.1 s	holds
+2026-12-14T23:10:07Z	build-postcondition	run	8034ffc	41bb11cc4fddd490	exit 0, 189.5 s	holds
+2026-12-14T23:13:16Z	build-invariants	run	8034ffc	41bb11cc4fddd490	exit 0, 67.4 s	holds
+2026-12-14T23:14:24Z	engine-invariants	run	8034ffc	fc3e27d5ea4d8e99	exit 0, 0.6 s	holds
+2026-12-14T23:14:24Z	console-liveness	run	8034ffc	4a9a8ab23beeb3ab	exit 0, 0.3 s	holds
+2026-12-14T23:14:25Z	build-parts	run	8034ffc	fd88867d7f085093	exit 0, 1.6 s	holds
+2026-12-14T23:14:26Z	handover-armed	run	8034ffc	dc5496ac2c554d0e	exit 0, 0.4 s	holds
+2026-12-14T23:14:26Z	program-selection	run	8034ffc	8633b1a6051760dc	exit 0, 0.4 s	holds
+2026-12-14T23:14:27Z	operator-display	run	8034ffc	b764058a5332cfac	exit 0, 0.6 s	holds
+2026-12-14T23:14:27Z	recipe-playback	run	8034ffc	43400b6c15651ee9	exit 0, 3.6 s	holds
+2026-12-14T23:14:31Z	handover-armed	sync	8034ffc	dc5496ac2c554d0e	Reviewed the recipe compiler, blocked non-recipe routes and removed unchecked output. The removal model has no unchecked override action.	holds
+2026-12-14T23:14:31Z	program-selection	sync	8034ffc	8633b1a6051760dc	Reviewed the recipe compiler, blocked non-recipe routes and removed unchecked output. The removal model has no unchecked override action.	holds
+2026-12-14T23:14:32Z	clobber-state	sync	8034ffc	41bb11cc4fddd490	Reviewed the recipe compiler, blocked non-recipe routes and removed unchecked output. The removal model has no unchecked override action.	holds
+2026-12-14T23:14:32Z	clobber-transitions	sync	8034ffc	41bb11cc4fddd490	Reviewed the recipe compiler, blocked non-recipe routes and removed unchecked output. The removal model has no unchecked override action.	holds
+2026-12-14T23:14:32Z	build-parts	sync	8034ffc	fd88867d7f085093	Reviewed the recipe compiler, blocked non-recipe routes and removed unchecked output. The removal model has no unchecked override action.	holds
+2026-12-14T23:14:32Z	build-precondition	sync	8034ffc	41bb11cc4fddd490	Reviewed the recipe compiler, blocked non-recipe routes and removed unchecked output. The removal model has no unchecked override action.	holds
+2026-12-14T23:14:32Z	build-postcondition	sync	8034ffc	41bb11cc4fddd490	Reviewed the recipe compiler, blocked non-recipe routes and removed unchecked output. The removal model has no unchecked override action.	holds
+2026-12-14T23:14:33Z	build-invariants	sync	8034ffc	41bb11cc4fddd490	Reviewed the recipe compiler, blocked non-recipe routes and removed unchecked output. The removal model has no unchecked override action.	holds
+2026-12-14T23:14:33Z	engine-invariants	sync	8034ffc	fc3e27d5ea4d8e99	Reviewed the recipe compiler, blocked non-recipe routes and removed unchecked output. The removal model has no unchecked override action.	holds
+2026-12-14T23:14:33Z	console-liveness	sync	8034ffc	4a9a8ab23beeb3ab	Reviewed the recipe compiler, blocked non-recipe routes and removed unchecked output. The removal model has no unchecked override action.	holds
+2026-12-14T23:14:33Z	operator-display	sync	8034ffc	b764058a5332cfac	Reviewed the recipe compiler, blocked non-recipe routes and removed unchecked output. The removal model has no unchecked override action.	holds

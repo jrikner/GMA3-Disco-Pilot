@@ -28,7 +28,7 @@ export function compareSetups(a, b) {
   compare('Motifs', Array.isArray(a.performance?.motifs) ? a.performance.motifs.map(m => m?.name ?? '') : [], Array.isArray(b.performance?.motifs) ? b.performance.motifs.map(m => m?.name ?? '') : [])
   compare('Restraint', a.performance?.restraint ?? 'off', b.performance?.restraint ?? 'off')
   for (const [key, label] of Object.entries({
-    name: 'Name', fixtureGroups: 'Groups', tonightContexts: 'Genres', actions: 'Commands',
+    name: 'Name', fixtureGroups: 'Groups', tonightContexts: 'Genres',
     avoidColors: 'Excluded colours', emphasizeColors: 'Preferred colours', performance: 'Performance',
     builtLibrary: 'Built library', buildInventory: 'Build record', layoutInventory: 'Layout record',
   })) compare(label, a[key], b[key])

@@ -29,10 +29,10 @@ test('a musical event remains spent across elapsed time and level changes', () =
   }
 })
 
-function rig({ looks = 'layers', level = 'moderate', bpm = 120, actions, missing = [] } = {}) {
+function rig({ level = 'moderate', bpm = 120, missing = [] } = {}) {
   const plan = buildShowPlan({
     fixtureGroups: [{ maGroupName: '1', attributes: { rgb: true, pt: true, zoom: true } }],
-    show: { looks, library: 'compact' },
+    show: { library: 'compact' },
   })
   for (const key of missing) delete plan.sequences[key]
   let time = 0, id = 0
@@ -56,7 +56,7 @@ function rig({ looks = 'layers', level = 'moderate', bpm = 120, actions, missing
     send: (command, action) => sent.push({ command, action, time }),
     onEvent: e => events.push(e),
   })
-  engine.configure({ plan, actions, fallbackGenre: looks === 'layers' ? 'edm' : 'hiphop' })
+  engine.configure({ plan, fallbackGenre: 'edm' })
   engine.setPerformance({ restraint: level })
   engine.start()
   const frame = (section, extra = {}) => engine.onFrame({
@@ -67,48 +67,46 @@ function rig({ looks = 'layers', level = 'moderate', bpm = 120, actions, missing
   return { engine, frame, events, advance, sent, timers, times: action => sent.filter(s => s.action === action).map(s => s.time) }
 }
 
-for (const looks of ['layers', 'cues']) {
-  test(looks + ' holds uncertain onsets, suppresses repeats and recovers at the exact boundary', () => {
-    const { frame, engine, advance, times, events } = rig({ looks })
-    for (let i = 0; i < 10; i++) {
-      frame('drop', { dropConfirmed: false })
-      frame('verse')
-    }
-    assert.equal(events.filter(e => e.type === 'decision').length, 1)
-    assert.deepEqual(times('on:hit'), [])
-    frame('drop')
-    advance(3000)
+test('holds uncertain onsets, suppresses repeats and recovers at the exact boundary', () => {
+  const { frame, engine, advance, times, events } = rig()
+  for (let i = 0; i < 10; i++) {
+    frame('drop', { dropConfirmed: false })
     frame('verse')
-    engine.onGenre('techno')
-    frame('drop', { source: 'link' })
-    assert.equal(engine.getState().inDrop, false)
-    assert.equal(engine.getState().dropConfirmed, false)
-    assert.match(engine.getState().restraintReason, /recovering/)
-    frame('verse')
-    advance(9000)
-    frame('drop')
-    assert.deepEqual(times('on:hit'), [0, 12000])
-    assert.equal(events.filter(e => e.type === 'drop').length, 2)
-  })
+  }
+  assert.equal(events.filter(e => e.type === 'decision').length, 1)
+  assert.deepEqual(times('on:hit'), [])
+  frame('drop')
+  advance(3000)
+  frame('verse')
+  engine.onGenre('techno')
+  frame('drop', { source: 'link' })
+  assert.equal(engine.getState().inDrop, false)
+  assert.equal(engine.getState().dropConfirmed, false)
+  assert.match(engine.getState().restraintReason, /recovering/)
+  frame('verse')
+  advance(9000)
+  frame('drop')
+  assert.deepEqual(times('on:hit'), [0, 12000])
+  assert.equal(events.filter(e => e.type === 'drop').length, 2)
+})
 
-  test(looks + ' Hold keeps composition, tracks music, permits Next and consumes missed peaks', () => {
-    const { frame, engine, advance, times } = rig({ looks })
-    engine.setHold(true)
-    const picture = () => engine.getState().layers ?? engine.getState().variant
-    const initial = picture()
-    advance(50000)
-    frame('drop', { source: 'link', bpm: 135 })
-    assert.equal(engine.getState().bpm, 135)
-    assert.equal(engine.getState().section, 'drop')
-    assert.deepEqual(picture(), initial)
-    engine.nextLook()
-    assert.notDeepEqual(picture(), initial)
-    engine.setHold(false)
-    frame('drop')
-    assert.deepEqual(times('on:hit'), [])
-    assert.deepEqual(times('on:strobe'), [])
-  })
-}
+test('Hold keeps composition, tracks music, permits Next and consumes missed peaks', () => {
+  const { frame, engine, advance, times } = rig()
+  engine.setHold(true)
+  const picture = () => engine.getState().layers
+  const initial = picture()
+  advance(50000)
+  frame('drop', { source: 'link', bpm: 135 })
+  assert.equal(engine.getState().bpm, 135)
+  assert.equal(engine.getState().section, 'drop')
+  assert.deepEqual(picture(), initial)
+  engine.nextLook()
+  assert.notDeepEqual(picture(), initial)
+  engine.setHold(false)
+  frame('drop')
+  assert.deepEqual(times('on:hit'), [])
+  assert.deepEqual(times('on:strobe'), [])
+})
 
 test('elapsed strobe deadline survives tempo changes, Freeze, unlock, resync and level changes', () => {
   for (const bpm of [90, 150]) for (const step of [25, 100]) {
@@ -173,22 +171,10 @@ test('automatic exclusions do not suppress deliberate manual starts or releases'
   assert.equal(engine.getState().active.hit || engine.getState().active.strobe, false)
 })
 
-test('cue pulse expires without detector frames and remains spent after resync', () => {
-  const { engine, frame, advance, times } = rig({ looks: 'cues' })
-  frame('drop')
-  engine.resync()
-  engine.setFrozen(true)
-  advance(8000)
-  engine.setFrozen(false)
-  frame('drop')
-  engine.resync()
-  assert.deepEqual(times('on:pulse'), [0])
-  assert.equal(times('off:pulse')[0], 8000)
-})
-
-test('missing sequences and suppressed custom starts produce no logical active effect', () => {
-  for (const options of [{ actions: { 'on:hit': '-', 'on:strobe': '-' } }, { missing: ['hit', 'strobe'] }]) {
+test('missing and muted sequences produce no logical active effect', () => {
+  for (const options of [{}, { missing: ['hit', 'strobe'] }]) {
     const { engine, frame, timers, times } = rig(options)
+    if (!options.missing) { engine.setDisabled('hit', true); engine.setDisabled('strobe', true) }
     frame('drop')
     assert.deepEqual(times('on:hit'), [])
     assert.deepEqual(times('on:strobe'), [])
@@ -197,35 +183,17 @@ test('missing sequences and suppressed custom starts produce no logical active e
   }
 })
 
-test('drop-only pulse stays muted through unmute and does not return after blackout', () => {
-  const { engine, frame, advance, times } = rig({ looks: 'cues' })
+test('automatic strobe stays muted through unmute and does not return after blackout', () => {
+  const { engine, frame, advance, times } = rig()
   frame('drop')
-  engine.setDisabled('pulse', true)
-  engine.setDisabled('pulse', false)
+  engine.setDisabled('strobe', true)
+  engine.setDisabled('strobe', false)
   engine.resync()
   engine.setBlackout(true)
   engine.setBlackout(false)
   advance(12000)
   frame('drop')
-  assert.deepEqual(times('on:pulse'), [0])
-})
-
-test('custom paired actions retain releases and suppressed drops never run the extra command', () => {
-  const actions = { 'on:hit': 'Custom Start', 'off:hit': 'Custom End', drop: 'Extra command' }
-  const { engine, frame, sent, advance } = rig({ actions })
-  frame('drop')
-  advance(100)
-  engine.setBlackout(true)
-  engine.setBlackout(false)
-  frame('verse')
-  frame('drop')
-  assert.deepEqual(sent.filter(s => s.action === 'drop' || s.action === 'on:hit').map(s => s.command),
-    ['Custom Start', 'Extra command'])
-  assert.ok(sent.some(s => s.command === 'Custom End' && s.time === 100))
-  const suppressed = rig({ actions: { 'off:hit': '-', 'off:strobe': '-' } })
-  suppressed.frame('drop')
-  assert.deepEqual(suppressed.times('on:hit'), [])
-  assert.deepEqual(suppressed.times('on:strobe'), [])
+  assert.deepEqual(times('on:strobe'), [0])
 })
 
 test('uncertain confirmation cannot escalate on repeated frames or a settings change', () => {
@@ -238,14 +206,6 @@ test('uncertain confirmation cannot escalate on repeated frames or a settings ch
   assert.equal(engine.getState().inDrop, false)
   assert.deepEqual(times('on:hit'), [])
   assert.deepEqual(times('on:strobe'), [])
-})
-
-test('temporary command replacements release the original pair before installing a new one', () => {
-  const { engine, frame, sent, advance } = rig({ actions: { 'on:hit': 'Custom Start', 'off:hit': 'Custom End' } })
-  frame('drop')
-  engine.configure({ actions: { 'on:hit': 'Next Start', 'off:hit': 'Next End' } })
-  advance(3000)
-  assert.deepEqual(sent.filter(s => s.action.endsWith(':hit')).map(s => s.command), ['Custom Start', 'Custom End'])
 })
 
 test('night phase changes never spend a missed drop and Peak is manual only', () => {

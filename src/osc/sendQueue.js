@@ -13,7 +13,6 @@ export const LIVE_MAX_PER_SECOND = 20
 const URGENT = new Set(['on:hit', 'off:hit', 'off:strobe'])
 // A movement restart is temp 0, Goto, Off, temp level: its temp 0 and its Off must not replace, or be
 // replaced by, the Goto and the level around them.
-// ponytail: two restarts queued within one drain can still put the newer Goto ahead of the older restart's rest.
 const KEEP = new Set(['stop:movement', 'restart:movement'])
 
 /** What a command sets, so a newer one can replace it in the queue; null for commands that never replace. */
@@ -47,24 +46,46 @@ export function createSendQueue({
     dispatchTimes.push(lastAt)
     if (dispatchTimes.length > 512) dispatchTimes.shift()
     send(command, action, shutdown) }
+  // The live sender checks verification age at dispatch. On a backwards
+  // wall-clock jump it must see the reversal before the clock catches up.
+  function remainingGap() {
+    const t = now()
+    return t < lastAt ? 0 : Math.max(0, lastAt + gap - t)
+  }
   const schedule = () => {
     if (waiting || !queue.length) return
     waiting = true
     // Always a timer, even when quiet: a burst queued in one tick is complete before any of it goes,
     // so a hit queued in the same tick is first.
-    setTimer(drain, Math.max(0, lastAt + gap - now()))
+    setTimer(drain, remainingGap())
   }
   function drain() {
     waiting = false
     // A hit may have gone out since this was scheduled: keep the gap after it.
-    if (now() < lastAt + gap) { schedule(); return }
+    if (remainingGap() > 0) { schedule(); return }
     const next = queue.shift()
     if (next) out(next.command, next.action, next.shutdown)
     schedule()
   }
 
   function enqueue(command, action, shutdown = false) {
+    // Custom strobe commands (e.g. Go+ or a macro) may have no parseable
+    // sequence key. Never let a queued start follow its urgent release.
+    if (action === 'off:strobe' || action === 'on:strobe') {
+      queue = queue.filter(q => q.action !== 'on:strobe')
+    }
     const key = KEEP.has(action) ? null : supersedeKey(command)
+    // The engine can change cues again before a pending Goto goes out.
+    // Replace the restart around that Goto, keeping its master raise since
+    // the engine can omit an unchanged master on the second transition.
+    if (action === 'stop:movement') {
+      const goto = queue.find(q => q.action?.startsWith('movement:'))
+      if (goto) {
+        queue = queue.filter(q => !KEEP.has(q.action) && q.action !== 'size:movement')
+        queue.splice(queue.indexOf(goto), 0, { command, action, key, shutdown, queuedAt: now() })
+        return
+      }
+    }
     // An Off drops a queued master or temp raise of its sequence: raising either after the Off would start
     // the sequence again. A queued level 0 stays. The restart Off (KEEP) is followed by its own raise.
     const off = key?.startsWith('seq:') && /^Off /i.test(String(command).trim()) ? key.slice(4) : null

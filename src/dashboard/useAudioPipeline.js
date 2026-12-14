@@ -10,7 +10,7 @@ import { phraseEvidence } from '../engine/night.js'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import useStore from '../store/appState.js'
 import {
-  startCapture, stopCapture, listAudioDevices, getInputGain, setInputGain as applyInputGain,
+  captureFailure, startCapture, stopCapture, listAudioDevices, getInputGain, setInputGain as applyInputGain,
 } from '../audio/capture.js'
 import { startBPMDetector, stopBPMDetector } from '../audio/bpmDetector.js'
 import {
@@ -202,9 +202,11 @@ export default function useAudioPipeline() {
       updateLive({ isCapturing: true, audioError: null, genreDetectorStatus: getGenreDetectorStatus() })
     } catch (err) {
       if (stale()) return
-      console.error('Failed to start audio:', err)
+      const failure = captureFailure(err)
+      if (!failure.retry) shouldRunRef.current = false
+      else console.warn('Audio input interrupted, retrying:', err)
       await teardown()
-      updateLive({ isCapturing: false, audioError: err?.message || 'Unable to start audio capture.' })
+      updateLive({ isCapturing: false, audioError: failure.message })
     } finally {
       startInFlightRef.current = false
       setIsStarting(false)

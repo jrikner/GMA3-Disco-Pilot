@@ -2,15 +2,14 @@
 import assert from 'node:assert/strict'
 import { chromium } from 'playwright'
 import { preview } from 'vite'
-import { buildShowPlan } from '../../src/ma3/showPlan.js'
-import { planTargets } from '../../src/ma3/sendGate.js'
+import { recipeFixture } from './recipeFixture.mjs'
 
 const session = {
   name: 'Output test',
   fixtureGroups: [{ id: 'one', fixtureType: 'LED PAR', maGroupName: 'Pars', attributes: { rgb: true } }],
   tonightContexts: ['edm'], actions: {},
 }
-const targets = planTargets(buildShowPlan(session))
+const fixture = recipeFixture(session, 'practice')
 const server = await preview({
   build: { outDir: process.env.E2E_DIST || 'dist' },
   preview: { host: '127.0.0.1', port: 0 }, logLevel: 'error',
@@ -24,10 +23,11 @@ try {
   const errors = []
   page.on('pageerror', e => errors.push(e.message))
   page.setDefaultTimeout(7000)
-  await page.addInitScript(({ session, targets }) => {
+  await page.addInitScript(({ session, fixture }) => {
     localStorage.setItem('disco-pilot', JSON.stringify({
       version: 2, state: { session, osc: { host: '127.0.0.1', port: 8000, prefix: 'gma3' } },
     }))
+    for (const [k,v] of Object.entries(fixture.storage)) localStorage.setItem(k,v)
     window.calls = []
     window.showName = 'practice'
     window.previewMode = false
@@ -35,8 +35,6 @@ try {
     const reply = (address, args) => setTimeout(() => {
       for (const listener of listeners) listener({ address, args, from: '127.0.0.1' })
     }, 10)
-    const rows = list => list.map(({ no, label }) => ({ no, name: label, cues: 2, mats: 0, lines: 2 }))
-    const seq = rows(targets.sequences)
     window.electronAPI = {
       oscConnect: async () => ({ success: true, localAddresses: ['127.0.0.1'] }),
       oscStartReceive: async () => ({ success: true }),
@@ -49,15 +47,14 @@ try {
         if (ping) reply('/dp/ping', [ping[1], '2.5.1.1', String(window.previewMode), window.showName])
         if (read && window.readMode === 'damaged') reply('/dp/import', [read[1], 1, 1, 'invalid'])
         else if (read && window.readMode !== 'silent') reply('/dp/import', [read[1], 1, 1, JSON.stringify({
-          v: 1, show: window.showName, preview: window.previewMode, seqRange: [901, 1200],
-          seqUsed: seq.map(s => s.no), seq, speed: rows(targets.speedMasters), types: [], groups: [], color: [], pos: [],
+          ...fixture.dump, show:window.showName, preview:window.previewMode,
         })])
         return { success: true }
       },
       onMicrophonePermission: () => () => {},
       profileList: async () => ({ success: true, profiles: [] }),
     }
-  }, { session, targets })
+  }, { session, fixture })
   const button = name => page.getByRole('button', { name, exact: true })
   const calls = () => page.evaluate(() => window.calls)
   await page.goto(server.resolvedUrls.local[0])
@@ -78,6 +75,7 @@ try {
   await page.evaluate(() => { window.showName = 'different' })
   await button('ARM').click()
   await page.getByText(/Console show changed/).waitFor()
+  await page.evaluate(()=>{window.showName='practice'})
   assert.ok(await button('ARM').isDisabled())
   await button('Verify Console').click()
   await button('ARM').click()
@@ -97,20 +95,19 @@ try {
   assert.equal(await button('Send anyway').count(), 0)
   await page.evaluate(() => { window.readMode = 'silent' })
   await button('Verify Console').click()
-  await button('Send anyway').waitFor({ timeout: 15000 })
+  await button('Verify Console').waitFor({timeout:20000})
+  assert.equal(await button('Send anyway').count(),0)
   assert.ok(await button('ARM').isDisabled())
-  page.once('dialog', async dialog => {
-    assert.match(dialog.message(), /different.*127.0.0.1/)
-    await dialog.accept()
-  })
-  await button('Send anyway').click()
+  await page.evaluate(()=>{window.readMode='normal'})
+  await button('Verify Console').click()
+  await button('ARM').click()
   await button('DISARM').waitFor()
   await page.evaluate(() => { window.showName = 'changed while sending' })
   await button('I checked the console').waitFor()
   await page.reload()
   await button('Continue: Output test').click()
   const recovery = page.getByRole('alert').filter({ hasText: 'Output interrupted' })
-  assert.match(await recovery.innerText(), /different.*Armed/)
+  assert.match(await recovery.innerText(), /practice.*Armed/)
   assert.deepEqual(await calls(), [])
   await button('I checked the console').click()
   assert.equal(await button('Send anyway').count(), 0)

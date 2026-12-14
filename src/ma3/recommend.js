@@ -4,6 +4,7 @@
  * operator reviews before anything is applied.
  */
 
+import { groupRef } from './commands.js'
 import { DEFAULT_SHOW_CONFIG, MATRICKS_POOL_SIZE, NAMED_COLORS, SEQUENCE_SLOTS, hslToRgbPercent } from './showPlan.js'
 import { DEFAULT_CHECKED_RANGE, isOwnPresetName, speedMasterUntouched } from './clobber.js'
 import { MATRICKS_POOL } from '../engine/looks.js'
@@ -70,9 +71,10 @@ export function classifyType(type) {
   return { fixtureType, attributes }
 }
 
-function recommendGroups(dump) {
+export function recommendGroups(dump) {
   const nameCount = new Map()
-  for (const g of dump.groups) nameCount.set(g.name, (nameCount.get(g.name) || 0) + 1)
+  const key = value => String(value ?? '').trim().toLowerCase()
+  for (const g of dump.groups) nameCount.set(key(g.name), (nameCount.get(key(g.name)) || 0) + 1)
 
   const rows = dump.groups.map((g) => {
     const [typeIndex, typeCount] = [...(g.t || [])].sort((a, b) => b[1] - a[1])[0] || []
@@ -86,11 +88,15 @@ function recommendGroups(dump) {
       typeIndex,
       typeName: type?.name || 'Unknown',
       pure: Boolean(type) && typeCount / g.n >= 0.9,
-      hazard: HAZARD_NAME.test(`${name} ${type?.name || ''}`) || (type?.attrs || []).some((a) => HAZARD_ATTRS.test(a)),
+      // A single effects device in a mixed group is enough to exclude the group.
+      hazard: HAZARD_NAME.test(name) || (g.t || []).some(([index]) => {
+        const member = dump.types[index - 1]
+        return HAZARD_NAME.test(member?.name || '') || (member?.attrs || []).some((a) => HAZARD_ATTRS.test(a))
+      }),
       fixtureType,
       attributes,
       // By name when the name is safe on the command line, else by number.
-      maGroupName: name && nameCount.get(name) === 1 && !name.includes('"') && !/^\d/.test(name) ? name : String(g.no),
+      maGroupName: name && nameCount.get(key(name)) === 1 && name === name.trim() && !/["*?;\r\n]/.test(name) && !/^\d/.test(name) && groupRef(name).startsWith('Group "') ? name : String(g.no),
       recommended: false,
     }
   })
@@ -295,6 +301,7 @@ export function buildPatch(rec, { groupNos, useColors, usePosition, useNumbers }
       maGroupName: g.maGroupName,
       attributes: { ...g.attributes },
       attributesCustomized: true,
+      ...(g.hazard ? { hazard: true } : {}),
     })),
     show: next,
   }

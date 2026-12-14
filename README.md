@@ -1,23 +1,28 @@
 # GMA3 Disco Pilot
 
+**After Dinner rehearsal build** · Read the [current operator guide](docs/operator-guide.md) first. Use **Rehearse offline** to try Band and DJ without a console. Take Over before dinner and speeches. Check any remaining looks at the desk. Resume Preview stays offline until you verify and arm again.
+
 An Electron app that listens to the room, follows the tempo and genre of the music, and runs a grandMA3 show to it over OSC — looks per genre, beat-synced dimmer pulse, mover patterns, and a flash on drops.
 
 ## How it works
 
 - Everything is sent to the console as **command-line text** on one OSC address (`/cmd`), e.g. `Goto Sequence 901 Cue 22 Fade 1`, `Master 3.1 At BPM 125`.
-- The app owns a block of **7 sequences** (default 901–907). It never touches your executors, pages or other sequences.
-- The setup builds those sequences for you by sending a build script over OSC (you can read and edit every line first, or export it as a Lua plugin).
-- Every action is **remappable**: in the dashboard, *Console → Commands* lets you replace any command with your own (for example `Go+ Sequence 12`) or silence it with `-`. If you already have a programmed show, point the app at it instead of building anything.
+- The default layered plan reserves **eight sequences** (901–908). The actual targets depend on the selected fixtures and offsets. Check the entire generated list.
+- The setup builds those sequences for you by sending a build script over OSC (you can inspect every line first, or export it as a Lua plugin).
+- **Recipe playback only.** Every cue line references a group and a preset. Commands are read-only. After verifying the build, ARM starts automatic cue selection from the music.
 
-| Sequence | Purpose |
+| Layered sequence | Purpose |
 |---|---|
-| start+0 | Looks — 3 colour looks per genre (cue = genre×10 + look) |
-| start+1 | Base — dimmers at full |
-| start+2 / +3 / +4 | Mover circle / pan / tilt phasers |
-| start+5 | Dimmer pulse phaser |
-| start+6 | Hit — white flash for drops |
+| start+0 | Colour |
+| start+1 | Base |
+| start+2 | Position |
+| start+3 | Movement |
+| start+4 | Dimmer FX |
+| start+5 | Beam |
+| start+6 | Strobe |
+| start+7 | Hit |
 
-Speed master 1 follows the beat; speed master 2 runs at a quarter of it for movement.
+Use the generated plan for the exact sequence and MAtricks ranges, preset pools and beat and movement speed masters. The movement rate varies with the design and musical section.
 
 ## Gig-day quick start
 
@@ -25,10 +30,10 @@ Speed master 1 follows the beat; speed master 2 runs at a quarter of it for move
 2. `npm install`, then `npm run dev`.
 3. **Get Started** (or **New Setup**) → enter the console IP → **Test Connection** (a line appears in the console's Command Line History / System Monitor).
 4. Enter your fixture groups (group number or name, and whether they are movers / colour / dimmer-only), colour preferences and tonight's genres.
-5. **Build the show** → **Send to Console** (the script, sequence numbers and speed masters are under *Advanced*). **First check that the 7 sequence numbers (default 901–907) are empty in your show** — the build overwrites them and the app cannot see what is there. Change *first sequence number* if they are taken. The same goes for the two **speed masters** (default 1 and 2): the app sets their BPM continuously, so pick two that nothing else in your show uses.
+5. **Build the show** → **Check Console**. Review every proposed sequence, preset, MAtricks and both speed masters. The app reads back target metadata. It cannot verify the artistic content or uncover every use elsewhere in your show. Choose unused slots and inspect the script before sending it. Stop if anything is ambiguous.
 6. **Open Dashboard**, pick the audio input, and let it listen (**Start Listening** if it is not already).
 
-**Do a dry run before the gig.** The build script and all runtime commands were run against grandMA3 onPC 2.5.1.1 over OSC (see *Verified on a console* below); other software versions and your own fixture types are not covered. Everything is editable in the build script, or skip building and map your own sequences in *Console → Commands*.
+**Do a dry run before the gig.** The After Dinner bench run exercised ordinary layers on an isolated grandMA3 onPC 2.5.1.1 show. Hit and strobe activation were tested using simulated transport. The historical notes below do not establish acceptance of this revision. Use Setup to regenerate the recipe script after edits.
 
 #### Verified on a console (onPC 2.5.1.1, plain OSC)
 

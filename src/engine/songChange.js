@@ -13,6 +13,7 @@ const OCTAVES = [1, 0.5, 2]
 export function createSongChangeDetector({ tempoJump = TEMPO_JUMP, tempoHoldMs = TEMPO_HOLD_MS, silenceMs = SILENCE_MS } = {}) {
   let songBpm = null
   let awaySince = null
+  let requiredHold = tempoHoldMs
   let silentSince = null
   let ended = false
   let genre = null
@@ -21,7 +22,7 @@ export function createSongChangeDetector({ tempoJump = TEMPO_JUMP, tempoHoldMs =
 
   return {
     /** @returns {{ changed: boolean, reason: 'tempo'|'silence'|'genre'|null }} */
-    update({ nowMs, bpm, isSilent = false, genre: frameGenre = null }) {
+    update({ nowMs, bpm, isSilent = false, genre: frameGenre = null, weakPulse = false }) {
       if (isSilent) {
         awaySince = null
         silentSince ??= nowMs
@@ -52,8 +53,13 @@ export function createSongChangeDetector({ tempoJump = TEMPO_JUMP, tempoHoldMs =
         awaySince = null
         return { changed: false, reason: null }
       }
-      awaySince ??= nowMs
-      if (nowMs - awaySince < tempoHoldMs) return { changed: false, reason: null }
+      if (awaySince == null) {
+        awaySince = nowMs
+        // A riser can produce a false tempo for six seconds. Keep the extra
+        // hold for this candidate even if the beat recovers before the median.
+        requiredHold = weakPulse ? 2 * tempoHoldMs : tempoHoldMs
+      }
+      if (nowMs - awaySince < requiredHold) return { changed: false, reason: null }
       songBpm = bpm
       awaySince = null
       return { changed: true, reason: 'tempo' }

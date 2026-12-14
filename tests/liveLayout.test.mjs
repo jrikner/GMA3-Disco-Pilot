@@ -20,16 +20,16 @@ test('tiles do not overlap and stay on positive coordinates', () => {
 
 test('tile states follow the show', () => {
   const states = tileStates({
-    bpm: 127.6, genre: 'techno', lockedGenre: 'techno', variant: 1,
-    active: { pulse: true, pan: true }, disabled: { pan: true }, capturing: true,
+    bpm: 127.6, genre: 'techno', lockedGenre: 'techno', layers: { colour: 'deep-blue' },
+    active: { dimmer: true, movement: true }, disabled: { movement: true }, capturing: true,
   })
   assert.equal(states[index('bpm')], `${COLORS.info}.128 BPM`)
   assert.equal(states[index('genre')], `${COLORS.on}.Techno LOCKED`)
-  assert.equal(states[index('look')], `${COLORS.info}.Look 2`)
+  assert.equal(states[index('look')], `${COLORS.info}.DEEP BLUE`)
   assert.equal(states[index('auto')], `${COLORS.idle}.`)
   assert.equal(states[index('lock:techno')], `${COLORS.on}.`)
-  assert.equal(states[index('fx:pulse')], `${COLORS.on}.Dim Pulse`)
-  assert.equal(states[index('fx:pan')], `${COLORS.alert}.Move Pan OFF`)
+  assert.equal(states[index('layer:dimmer')], `${COLORS.on}.Dimmer`)
+  assert.equal(states[index('layer:movement')], `${COLORS.alert}.Movement OFF`)
 
   const auto = tileStates({ genre: 'edm', blackout: true })
   assert.equal(auto[index('auto')], `${COLORS.on}.`)
@@ -56,7 +56,8 @@ test('a press on the console runs the matching dashboard action', () => {
   for (const tile of TILES.filter((t) => t.action)) assert.ok(applyPress(tile.action, controls), tile.action)
   assert.deepEqual(calls[0], ['unlockGenre'])
   assert.deepEqual(calls[1], ['lockGenre', 'techno'])
-  assert.deepEqual(calls.at(-1), ['toggleEffect', 'tilt'])
+  assert.deepEqual(calls.slice(-4), ['dimmer', 'movement', 'beam', 'strobe'].map(key => ['toggleEffect', key]))
+  assert.equal(applyPress('fx:pan', controls), false)
   assert.equal(applyPress('lock:polka', controls), false)
   assert.equal(applyPress('rm -rf', controls), false)
 })

@@ -1,5 +1,6 @@
+import { groupRef } from '../ma3/commands.js'
 import { BEAM_POOL, COLOUR_POOL, DIMMER_POOL, MOVEMENT_POOL } from './looks.js'
-import { colourEntryColors, colourIndex, NAMED_COLORS, nearestNamedColor } from '../ma3/showPlan.js'
+import { colourEntryColors, colourIndex, NAMED_COLORS, nearestNamedColor } from '../ma3/colourPlan.js'
 
 export const PALETTES = {
   Complementary: ['blue', 'orange', 'cyan'],
@@ -11,7 +12,7 @@ export const PALETTES = {
 export const PIGMENTS = NAMED_COLORS.filter(c => c.key !== 'white')
 const family = (value, fallback) => typeof value === 'string' && Object.hasOwn(PALETTES, value) ? value : fallback
 
-// Stage proposals have no cue address. Existing recipes select fixed groups at Build.
+// Only a snapshot explicitly applied in Build can change fixed recipe groups.
 export const ROLES = [
   'front', 'midstage', 'backlight', 'left', 'centre', 'right', 'high', 'medium', 'floor',
   'audience', 'scenic', 'artist key', 'decorative', 'practical', 'special effects',
@@ -145,9 +146,15 @@ function allocate(groups, colours) {
   return assignments
 }
 
-export function resolvePalette(session, value, composition, { second = false, previous } = {}) {
+export function resolvePalette(session, value, composition, { second = false, previous, target } = {}) {
   const stage = normalizeStage(value)
   const colours = swatches(stage, stage.palette, second, previous?.dominant)
+  // Keep the cue's musical colour as close as the permitted palette allows.
+  // Allocation still uses group weights, including on the smallest rigs.
+  if (target && colours.length) {
+    const dominant = nearestNamedColor(target, colours)
+    colours.unshift(...colours.splice(colours.indexOf(dominant), 1))
+  }
   const audience = swatches(stage, stage.audience, second, previous?.audienceDominant)
   const eligible = composition.groups.filter(g => ['Hero', 'Support'].includes(g.part) && !g.protectedKey &&
     (g.attributes.rgb || g.attributes.colorWheel))
@@ -174,6 +181,69 @@ export function resolvePalette(session, value, composition, { second = false, pr
   }
 }
 
+// Group labels may be aliases of console numbers ("Group 03" is the same as
+// "3"). Imported groups also carry a stable number in their ma-* id.
+const identity = name => groupRef(name).toLowerCase().replace(/^group (\d+(?:\.\d+)?)$/, (_, n) => 'group ' + Number(n))
+const identities = g => [identity(g.maGroupName), ...(/^ma-\d+$/.test(g.id) ? [identity(g.id.slice(3))] : [])]
+
+// Freeze the picture at Build. Filter BEFORE creating presets, Preview cleanup,
+// base, hits and effects. A held key remains entirely under desk control.
+export function programGroups(session) {
+  const snapshot = session.show?.stageProgram
+  const stage = snapshot != null ? normalizeStage(snapshot) : null
+  const warnings = []
+  const all = (session.fixtureGroups ?? []).filter(g => String(g?.maGroupName ?? '').trim())
+  // Imported labels like "Group 3" resolve as numeric console addresses.
+  // Never send an old setup to a different group than the one imported.
+  if (all.some(g => /^ma-\d+$/.test(g.id) && /^Group \d/.test(groupRef(g.maGroupName)) &&
+    identity(g.maGroupName) !== identity(g.id.slice(3)))) {
+    return { groups: [], restricted: true, warnings: ['An imported group resolves to another number. Import the show again.'] }
+  }
+  const blocked = new Set(all.filter(g => g.hazard).flatMap(identities))
+  if (blocked.size) warnings.push('Effects devices are excluded from all generated programming.')
+  if (stage) {
+    for (const [name, data] of Object.entries(stage.groups)) {
+      if (data.roles.some(role => ['artist key', 'audience', 'special effects'].includes(role))) blocked.add(identity(name))
+    }
+  }
+  const restricted = Boolean(stage || blocked.size)
+  if (!restricted) return { groups: all, warnings, restricted }
+  // Propagate blocked aliases independent of row order, including a numeric
+  // group repeated under a name in a previously imported setup.
+  const refs = all.map(identities)
+  let count
+  do {
+    count = blocked.size
+    for (const row of refs) if (row.some(k => blocked.has(k))) row.forEach(k => blocked.add(k))
+  } while (blocked.size !== count)
+  const safe = all.filter((g, i) => !refs[i].some(k => blocked.has(k)) && !/["*?;\r\n]/.test(g.maGroupName))
+  if (!stage) return { groups: safe, warnings, restricted }
+  const seen = new Set()
+  const mapped = safe.filter(g => {
+    const name = String(g.maGroupName).trim()
+    const data = Object.hasOwn(stage.groups, name) && stage.groups[name]
+    if ((!data?.roles?.length && !data?.position) || g.attributes?.dimmer === false) return false
+    if (identities(g).some(k => seen.has(k))) return false
+    identities(g).forEach(k => seen.add(k))
+    return true
+  }).map(g => ({ ...g, maGroupName: String(g.maGroupName).trim() }))
+  const composition = resolveComposition({ fixtureGroups: mapped }, stage)
+  const palette = resolvePalette(session, stage, composition)
+  const selected = palette.groups.filter(g => ['Hero', 'Support'].includes(g.part) && !g.protectedKey &&
+    (g.colour || (!g.attributes.rgb && !g.attributes.colorWheel)))
+  const names = new Set(selected.map(g => g.name))
+  const groups = mapped.filter(g => names.has(g.maGroupName))
+  const held = all.filter(g => !names.has(g.maGroupName)).map(g => g.maGroupName)
+  warnings.push(...composition.notes)
+  warnings.push('Stage program · ' + composition.picture + ' · ' + stage.palette + '. Only the first picture is built. Keep key lights on the desk and check group membership for overlaps.')
+  if (held.length) warnings.push('Outside the program (held, space, unassigned or no usable preset) · ' + held.join(', '))
+  // Reallocate across groups that can take a colour. A wheel without an
+  // allowed mapped preset must not consume the dominant share.
+  const coloursFor = target => new Map(resolvePalette(session, stage, { groups: selected }, { target })
+    .groups.filter(g => g.colour).map(g => [g.name, g.colour]))
+  return { groups, warnings, restricted, coloursFor }
+}
+
 function sample(entry, key, phase, fallback) {
   if (!entry?.steps) return entry?.values?.[key] ?? fallback
   const p = ((phase + (entry.phase?.[key] ?? 0) / 360) % 1) * entry.steps.length
@@ -189,7 +259,10 @@ export function rehearsalScene(session, stage, layers, { proposal = false, black
   const groups = proposal ? resolvePalette(session, stage, composition).groups : composition.groups
   const entry = COLOUR_POOL.find(c => c.id === layers?.colour)
   const colours = entry ? colourEntryColors(entry, session) : []
-  const colourGroups = groups.filter(g => g.attributes.rgb || g.attributes.colorWheel)
+  const program = !proposal && programGroups(session)
+  const programmed = program?.restricted ? new Set(program.groups.map(g => g.maGroupName)) : null
+  const programmedColours = program?.coloursFor?.(colours[0])
+  const colourGroups = groups.filter(g => (!programmed || programmed.has(g.name)) && (g.attributes.rgb || g.attributes.colorWheel))
   const movers = MOVEMENT_POOL.find(m => m.id === layers?.movement?.form)
   const dimmer = DIMMER_POOL.find(d => d.id === layers?.dimmer?.effect)
   const beam = BEAM_POOL.find(b => b.id === layers?.beam)
@@ -200,11 +273,12 @@ export function rehearsalScene(session, stage, layers, { proposal = false, black
     if (!g.position) continue
     const index = colourGroups.indexOf(g)
     let colour = g.colour
-    if (!proposal && index >= 0 && colours.length) {
+    if (programmedColours) colour = entry ? programmedColours.get(g.name) : null
+    else if (!proposal && index >= 0 && colours.length) {
       const target = colours[colourIndex(entry.layout, index, colourGroups.length, colours.length)]
       colour = presetMode ? (mapped.length ? nearestNamedColor(target, mapped) : null) : g.attributes.rgb ? target : null
     }
-    const active = !blackout && (proposal ? ['Hero', 'Support', 'Key'].includes(g.part) : Boolean(layers))
+    const active = !blackout && (proposal ? ['Hero', 'Support', 'Key'].includes(g.part) : Boolean(layers) && (!programmed || programmed.has(g.name)))
     const z = g.roles.includes('floor') ? 3 : g.roles.includes('high') ? 85 : 46
     points.push({ name: g.name, ...g.position, z, colour, active, attributes: g.attributes })
   }

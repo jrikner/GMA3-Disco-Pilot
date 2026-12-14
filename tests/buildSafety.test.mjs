@@ -45,6 +45,35 @@ test('removal needs a matching show, endpoint, exact names and counts, and a com
   assert.equal(removalComplete(inventory, endpoint, removed), true)
 })
 
+test('protected verification rejects missing or changed external recipe presets', () => {
+  const protectedTargets = { ...targets, presetRefs: ['2.1', '4.2'] }
+  const protectedDump = {
+    ...dump,
+    pos: [{ no: 1, name: 'Home', m: 'Selective', ty: [4, 1], gr: [2, 1] }],
+    color: [{ no: 2, name: 'Amber', m: 'Global', ty: [1], c: [['ColorRGB_R', 100], ['ColorRGB_G', 50]] }],
+  }
+  const saved = captureInventory('protected', endpoint, protectedDump, protectedTargets)
+  assert.deepEqual(inventoryProblems(saved, endpoint, protectedDump, protectedTargets), [])
+  const reordered = {
+    ...protectedDump,
+    pos: [{ ...protectedDump.pos[0], ty: [1, 4], gr: [1, 2] }],
+    color: [{ ...protectedDump.color[0], c: [...protectedDump.color[0].c].reverse() }],
+  }
+  assert.deepEqual(inventoryProblems(saved, endpoint, reordered, protectedTargets), [])
+  assert.equal(targetSnapshot(protectedDump, protectedTargets), targetSnapshot(reordered, protectedTargets))
+
+  const noPosition = { ...protectedDump, pos: [], posCut: true }
+  const replacedPosition = { ...protectedDump, pos: [{ ...protectedDump.pos[0], name: 'Audience' }] }
+  const editedColor = { ...protectedDump, color: [{ ...protectedDump.color[0], c: [['ColorRGB_R', 20]] }] }
+  for (const [changed, ref] of [[noPosition, '2.1'], [replacedPosition, '2.1'], [editedColor, '4.2']]) {
+    assert.ok(inventoryProblems(saved, endpoint, changed, protectedTargets).some(problem => problem.includes(ref)))
+    assert.notEqual(targetSnapshot(protectedDump, protectedTargets), targetSnapshot(changed, protectedTargets))
+  }
+  assert.throws(() => captureInventory('protected', endpoint, noPosition, protectedTargets), /2\.1/)
+  assert.ok(inventoryProblems(inventory, endpoint, protectedDump, protectedTargets).some(problem => problem.includes('2.1')))
+  assert.deepEqual(inventoryRemoval(saved, endpoint, noPosition), inventoryRemoval(inventory, endpoint, dump))
+})
+
 test('an overlapping reservation invalidates ownership of an older saved profile', () => {
   const values = new Map()
   const storage = { getItem: (key) => values.get(key), setItem: (key, value) => values.set(key, value) }
@@ -131,4 +160,14 @@ test('legacy full and compact setups cannot send competing BPM commands', async 
       assert.equal(sent.some((cmd) => /Master 3\.3 At BPM/i.test(cmd)), false)
     } finally { engine.stop() }
   }
+})
+
+test('edited object labels cannot prevent verification even on initially empty slots', () => {
+  for (const target of ['Sequence 905','MAtricks 905','Preset 1.905','Master 3.2']) {
+    assert.match(scriptProblems(['Preview On', 'Label '+target+' "Operator 905"', 'Preview Off']).join(' '), /DP prefix/)
+  }
+  assert.deepEqual(scriptProblems([
+    'Preview On', 'Label Sequence 905 "DP Colour"',
+    'Label Sequence 905 Cue 1 "Blue Sequence 2 MAtricks 3 Master 3.4"', 'Preview Off',
+  ]), [])
 })

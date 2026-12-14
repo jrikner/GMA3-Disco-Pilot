@@ -17,7 +17,7 @@ const server = await createServer({ root, server: { port: 4180, strictPort: true
 await server.listen()
 const browser = await chromium.launch({
   executablePath: process.env.E2E_CHROMIUM || undefined,
-  args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', `--use-file-for-fake-audio-capture=${wav}`, '--autoplay-policy=no-user-gesture-required'],
+  args: ['--mute-audio', '--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', `--use-file-for-fake-audio-capture=${wav}`, '--autoplay-policy=no-user-gesture-required'],
 })
 try {
   const page = await browser.newPage()

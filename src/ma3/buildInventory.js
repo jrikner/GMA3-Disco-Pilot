@@ -9,6 +9,18 @@ const counts = (kind) => kind === 'sequences' ? ['cues', 'mats', 'lines'] : kind
 const same = (kind, record, actual) => actual && record && actual.name === record.name &&
   counts(kind).every((key) => actual[key] === record[key] && Number.isSafeInteger(record[key]))
 
+// Recipe presets supplied by the operator are dependencies, not owned slots.
+// Compare the fields the show reader actually reports, ignoring Lua table order.
+function presetReferenceSnapshot(dump, ref) {
+  const [pool, no] = ref.split('.').map(Number)
+  const rows = pool === 2 ? dump?.pos : pool === 4 ? dump?.color : null
+  const matches = Array.isArray(rows) ? rows.filter(row => row?.no === no) : []
+  if (matches.length !== 1 || typeof matches[0].name !== 'string') return null
+  const { name, m, ty, gr, c } = matches[0]
+  if ([ty, gr, c].some(values => values != null && !Array.isArray(values))) return null
+  return JSON.stringify([name, m, ty?.slice().sort(), gr?.slice().sort(), c?.slice().sort()])
+}
+
 export function matchesInventory(inventory, endpoint, dump) {
   return Boolean(typeof inventory?.id === 'string' && inventory.id && endpoint && inventory.endpoint === endpoint && dump?.show?.trim?.() &&
     inventory.show === dump.show && (inventory.retained == null || Array.isArray(inventory.retained)) && kinds.every((kind) => Array.isArray(inventory.targets?.[kind]) &&
@@ -23,6 +35,13 @@ export function captureInventory(id, endpoint, dump, targets) {
     if (!isOwnName(actual?.name, label) || !same(kind, actual, actual)) throw Error(`Could not verify ${kind} ${no}. Check the console.`)
     return { no, label, name: actual.name, ...Object.fromEntries(counts(kind).map((k) => [k, actual[k]])) }
   })
+  if (targets.presetRefs?.length) {
+    saved.presetRefs = Object.fromEntries(targets.presetRefs.map(ref => {
+      const snapshot = presetReferenceSnapshot(dump, ref)
+      if (!snapshot) throw Error(`Referenced preset ${ref} could not be verified. Check the console.`)
+      return [ref, snapshot]
+    }))
+  }
   if (!matchesInventory(saved, endpoint, dump)) throw Error('Could not identify the show or its build.')
   return saved
 }
@@ -39,6 +58,12 @@ export function inventoryProblems(inventory, endpoint, dump, targets) {
   for (const kind of kinds) for (const item of targets[kind] || []) {
     const record = inventory.targets[kind].find((r) => r.no === item.no && r.label === item.label)
     if (!same(kind, record, lookup(dump, kind, item.no))) problems.push(`Build changed or missing at ${kind} ${item.no}.`)
+  }
+  for (const ref of targets.presetRefs || []) {
+    const snapshot = presetReferenceSnapshot(dump, ref)
+    if (!snapshot || snapshot !== inventory.presetRefs?.[ref]) {
+      problems.push(`Referenced preset ${ref} changed or could not be verified. Check the setup and rebuild.`)
+    }
   }
   return problems
 }
@@ -96,10 +121,12 @@ export function removalComplete(inventory, endpoint, dump) {
 
 // Compare just the affected slots. Changes in unrelated pools do not invalidate a check.
 export function targetSnapshot(dump, targets) {
-  return JSON.stringify(kinds.map((kind) => (targets[kind] || []).map(({ no }) => {
+  const slots = kinds.map((kind) => (targets[kind] || []).map(({ no }) => {
     const row = lookup(dump, kind, no)
     return row && Object.keys(row).sort().map((key) => [key, row[key]])
-  })))
+  }))
+  const presetRefs = (targets.presetRefs || []).map(ref => presetReferenceSnapshot(dump, ref))
+  return JSON.stringify([slots, presetRefs])
 }
 
 export function inventoryRange(targets, inventory) {

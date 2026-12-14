@@ -1,7 +1,7 @@
 // Must not break: Build never overwrites or clears anything on the operator's console that the clobber
 // check did not prove free. A small model of one session (Build step, a console, the dashboard), whose
 // steps call the app's own pure functions: buildShowPlan, buildGate, checkTargets, freshProblems,
-// removalCommands (clobber.js, showPlan.js) and gateStatus / dashboardDecision (sendGate.js).
+// inventoryRemoval (buildInventory.js) and gateStatus / dashboardDecision (sendGate.js).
 //
 //   node verify/check.mjs [--json]
 //
@@ -12,10 +12,13 @@ const MAX_DEPTH = num(process.env.MAX_DEPTH, Infinity);
 
 // ---- The implementation under test: the app's own functions. ----
 import {
-  CUE_SLOTS, LAYER_SLOTS, PRESET_POOLS, SPEED_MASTER_LABELS, buildShowPlan, matricksLabel, parseScriptText, removalCommands, scriptToText,
+  LAYER_SLOTS, PRESET_POOLS, SPEED_MASTER_LABELS, buildShowPlan, matricksLabel, parseScriptText, scriptToText,
 } from '../src/ma3/showPlan.js';
 import { buildGate, checkTargets, connectionKey, freshProblems, keepCheck, scriptTargets, targetsKey } from '../src/ma3/clobber.js';
 import { consoleKey, dashboardDecision, numbersKey, ownProblems, planTargets } from '../src/ma3/sendGate.js';
+import {
+  captureInventory, inventoryRange, inventoryRemoval, locallyOwned, removalComplete, reserveSlots, retainedSlots, targetSnapshot,
+} from '../src/ma3/buildInventory.js';
 import { MATRICKS_POOL } from '../src/engine/looks.js';
 
 const HOST = '10.0.0.5';
@@ -55,8 +58,8 @@ const link = (s) => connectionKey({ host: HOST, port: PORT, connectionId: s.conn
 const dashHost = () => consoleKey({ host: HOST, port: PORT });
 
 /** BuildShow's readFor: the reader looks at 901–1200 and at the block the commands name (reader.js). */
-function readRange({ sequences, matricks }) {
-  const numbers = [...sequences, ...matricks].map((t) => t.no);
+function readRange({ sequences, matricks, presets }) {
+  const numbers = [...sequences, ...matricks].map((t) => t.no).concat(presets.map((p) => Number(p.no.split('.')[1])));
   return numbers.length ? [Math.min(901, ...numbers), Math.max(1200, ...numbers)] : [901, 1200];
 }
 
@@ -64,8 +67,8 @@ function readRange({ sequences, matricks }) {
 function dumpOf(c, [lo, hi]) {
   const inBlock = (pool) => Object.keys(pool).map(Number).filter((no) => no >= lo && no <= hi).sort((a, b) => a - b);
   return {
-    v: 1, preview: c.preview, seqRange: [lo, hi],
-    seqUsed: inBlock(c.seq), seq: inBlock(c.seq).map((no) => ({ no, name: c.seq[no] })),
+    v: 1, show: 'rehearsal', preview: c.preview, seqRange: [lo, hi],
+    seqUsed: inBlock(c.seq), seq: inBlock(c.seq).map((no) => ({ no, name: c.seq[no], cues: 1, lines: 1, mats: 0 })),
     mat: inBlock(c.mat).map((no) => ({ no, name: c.mat[no] })), matSize: 1000,
     // the preset pools Build stores in, each read over the same block; the group the recipes select
     presets: Object.entries(c.pre).map(([ref, name]) => ({ pool: Number(ref.split('.')[0]), no: Number(ref.split('.')[1]), name, d: 1 }))
@@ -118,23 +121,56 @@ function build(s) {
   // sendChecked: the console is read again right before sending.
   const problems = once(`fresh|${pk(s)}|${JSON.stringify(s.console)}`, () => freshProblems(commands, dumpOf(s.console, readRange(targetsOf(s)))));
   if (problems.length) throw new Error(problems.join(' '));
-  // runBuild's Preview handshake is async and covered by tests/clobber.test.mjs. Then forgetChecks().
-  return { ...s, console: execute(s.console, commands), check: null, passed: null, verified: null };
+  const targets = targetsOf(s);
+  const before = dumpOf(s.console, readRange(targets));
+  if (targetSnapshot(before, targets) !== targetSnapshot(dumpOf(s.check.at, readRange(targets)), targets)) {
+    throw new Error('an affected object changed');
+  }
+  const console = execute(s.console, commands);
+  const after = dumpOf(console, readRange(targets));
+  const retained = retainedSlots(saved(s), dashHost(), before, targets).sort();
+  const id = JSON.stringify([s.start, s.beat, retained]);
+  const record = captureInventory(id, dashHost(), after, targets);
+  record.retained = retained;
+  const inventory = { start: s.start, beat: s.beat, retained };
+  records.set(id, record);
+  return { ...s, console, inventory, check: null, passed: null, verified: null };
+}
+
+// Intern identical read-backs so the checker does not clone the full labelled
+// target list on every edge. The key captures every varying field of a build.
+const records = new Map();
+const saved = ({ inventory: r }) => r ? records.get(JSON.stringify([r.start, r.beat, r.retained])) : null;
+function owned(record, takeover = false) {
+  if (!record) return false;
+  return once('owned|' + record.id + '|' + takeover, () => {
+    const values = new Map();
+    const storage = { getItem: key => values.get(key), setItem: (key, value) => values.set(key, value) };
+    reserveSlots(storage, record.id, dashHost(), record.show, record.targets);
+    if (takeover) reserveSlots(storage, 'other setup', dashHost(), record.show, { presets: record.targets.presets.slice(0, 1) });
+    return locallyOwned(storage, record);
+  });
 }
 
 function removalOf(s) {
-  const { plan } = planOf(s);
-  // BuildShow: the removal is offered from the last check's dump, on the same connection only.
-  return s.check && realCheck(s).host === link(s) ? once(`removal|${s.start}|${s.beat}|${JSON.stringify(s.check.at)}`, () => removalCommands(plan, dumpOf(s.check.at, [901, 1200]))) : [];
+  if (!s.check || realCheck(s).host !== link(s)) return [];
+  const record = saved(s);
+  if (!owned(record)) return [];
+  return once('removal|' + record.id + '|' + JSON.stringify(s.check.at), () =>
+    inventoryRemoval(record, dashHost(), dumpOf(s.check.at, readRange(inventoryRange(targetsOf(s), record)))));
 }
 
-function remove(s) {
-  const { plan } = planOf(s);
+function remove(s, takeover) {
   const removal = removalOf(s);
   if (!removal.length) throw new Error('nothing of Disco Pilot to remove');
-  const problems = freshProblems(removal, dumpOf(s.console, readRange(scriptTargets(removal))), (dump) => removalCommands(plan, dump));
+  const record = saved(s);
+  const range = readRange(inventoryRange(targetsOf(s), record));
+  const problems = freshProblems(removal, dumpOf(s.console, range), dump => inventoryRemoval(record, dashHost(), dump));
   if (problems.length) throw new Error(problems.join(' '));
-  return { ...s, console: execute(s.console, removal), check: null, passed: null, verified: null };
+  if (!owned(record, takeover)) throw new Error('ownership changed after check');
+  const console = execute(s.console, removal);
+  if (!removalComplete(record, dashHost(), dumpOf(console, range))) throw new Error('removal incomplete');
+  return { ...s, console, inventory: null, check: null, passed: null, verified: null };
 }
 
 function verifyConsole(s) {
@@ -147,7 +183,7 @@ function verifyConsole(s) {
 /** The engine sends to the app's base sequence; the dashboard gate decides (show.js createGatedSend). */
 function dashSend(s, what) {
   const { plan } = planOf(s);
-  const gate = { targets: planTargets(plan), host: dashHost(), passed: s.passed, verified: s.verified, override: s.override };
+  const gate = { targets: planTargets(plan), host: dashHost(), passed: s.passed, verified: s.verified };
   // 'app': the engine's base sequence; 'free': an operator's own command that names none of the app's numbers.
   const decision = dashboardDecision(what === 'app' ? `On Sequence ${plan.sequences.base}` : 'Go+ Sequence 12', gate);
   if (!decision.send) throw new Error('the dashboard gate is shut');
@@ -186,16 +222,35 @@ function freeOn(c, [kind, no, label]) {
   return (c.speed[no] === undefined && !c.moved.includes(no)) || own(c.speed[no]);
 }
 const provedFree = (c, targets) => !c.preview && targets.every((t) => freeOn(c, t));
-/** The app's own objects at this start, by the labels it gives (what a removal may delete or give back). */
-function ownObjects(c, start, beat) {
-  const seqs = [...LAYER_SLOTS, ...CUE_SLOTS].filter((slot) => c.seq[start + slot.offset] === slot.label).map((slot) => `seq${start + slot.offset}`);
-  // any variant's label in any MAtricks slot of the block (a pool reordered or a start moved since the build)
-  const labels = MATRICKS_POOL.map(matricksLabel);
-  const mats = MATRICKS_POOL.map((v, i) => start + i).filter((no) => labels.includes(c.mat[no])).map((no) => `mat${no}`);
-  const pres = Object.entries(c.pre).filter(([ref, name]) => Object.values(PRESET_POOLS).includes(Number(ref.split('.')[0]))
-    && Number(ref.split('.')[1]) >= start && ownPreset(name)).map(([ref]) => `pre${ref}`);
-  const speed = [beat, MOVE].filter((no) => Object.values(SPEED_MASTER_LABELS).includes(c.speed[no])).map((no) => `speed${no}`);
-  return [...new Set([...seqs, ...mats, ...pres, ...speed])].sort();
+// Independent ownership spec, based on the saved plan's objects, never the
+// current wizard numbers or an open-ended search for DP-prefixed names.
+const keyFor = (kind, no) => ({ seq: 'sequences', mat: 'matricks', pre: 'presets', speed: 'speedMasters' })[kind] + ':' + no;
+const recorded = r => r ? once('recorded|' + r.start + '|' + r.beat, () => specTargets({ start: r.start, beat: r.beat, edit: null })) : [];
+function expectedInventory(b) {
+  const prior = recorded(b.inventory);
+  const targets = specTargets(b);
+  const retained = new Set();
+  for (const [kind, no] of targets) {
+    const name = b.console[kind][no];
+    if (name === undefined) continue;
+    const slot = keyFor(kind, no);
+    if (!prior.some(([k, n, label]) => kind === k && no === n && name === label) || b.inventory.retained.includes(slot)) retained.add(slot);
+  }
+  if ([...retained].some(key => key.startsWith('sequences:'))) {
+    for (const [kind, no] of targets) if (kind !== 'seq') retained.add(keyFor(kind, no));
+  }
+  return { start: b.start, beat: b.beat, retained: [...retained].sort() };
+}
+function ownObjects(c, inventory) {
+  if (!inventory || c.preview) return [];
+  const disposable = [];
+  for (const [kind, no, label] of recorded(inventory)) {
+    const name = c[kind][no];
+    if (name === undefined) continue;
+    if (name !== label) return []; // changed objects block the whole removal
+    if (!inventory.retained.includes(keyFor(kind, no))) disposable.push(kind + no);
+  }
+  return disposable;
 }
 /** Write targets of a command list: [kind, no] for every Store, Label, Set, Assign or Delete (a preset by its ref). */
 function writes(commands) {
@@ -219,17 +274,17 @@ const model = {
     'one dimmer-only fixture group (layered: its 12 dimmer presets in pool 1 from the start); the sequences start at 901 or 905, the beat speed master is 1 or 3, movement on 2',
     'presets only in pool 1, as the dimmer-only rig stores; the operator stores at most one preset (1.905); the reader returns d 1 for every preset',
     'the operator owns speed master 1 from the start and may store into sequence 905; Preview and moved speed masters are checked by tests/clobber.test.mjs, not here',
+    'one endpoint and show, constant sequence counts and preset data counts, every replacement conflict confirmed; the local slot ledger may be superseded immediately before removal',
     'the show reader reports the console truthfully (dumpOf); the console carries out commands as execute() says',
     'runBuild\'s Preview handshake and the OSC queue are async and are tested in tests/clobber.test.mjs, not here',
     'two connections at most: the connection id only grows, as in the OSC client',
     'the dashboard sends one command to the app\'s base sequence; the engine\'s other commands pass the same gate',
-    'Send anyway is a flag the operator sets (setSendAnyway); it is never saved',
   ],
   refuses: 'throw',
   init: () => ({
     start: 901, beat: 1, edit: null, conn: 1,
     console: { seq: {}, mat: {}, pre: {}, speed: { 1: 'Operator BPM' }, moved: [], preview: false },
-    check: null, passed: null, verified: null, override: false,
+    check: null, passed: null, verified: null, inventory: null,
   }),
   terminal: () => true,
   actions: [
@@ -300,10 +355,11 @@ const model = {
     {
       name: 'build',
       // Preconditions: a passed check, for exactly these targets on this connection, that a fresh read still bears out.
-      pre: (s) => ['clearall', 'delete', 'unframed'].indexOf(s.edit) < 0 && s.check !== null && s.check.conn === s.conn && same(s.check.targets, specTargets(s))
+      pre: (s) => ['claim', 'clearall', 'delete', 'unframed'].indexOf(s.edit) < 0 && s.check !== null && s.check.conn === s.conn && same(s.check.targets, specTargets(s))
         && provedFree(s.check.at, specTargets(s)) && provedFree(s.console, specTargets(s)),
       apply: build,
       post: [
+        (b, a) => same(a.inventory, expectedInventory(b)) || 'the verified build or its retained objects were not recorded correctly',
         (b) => noClearAll(planOf(b).commands),
         (b) => { const c = planOf(b).commands; return (c[0] === 'Preview On' && c.at(-1) === 'Preview Off') || 'not one Preview block'; },
         // Postconditions: every write lands inside the checked block and on an object the fresh read showed free or the app's.
@@ -323,18 +379,21 @@ const model = {
     },
     {
       name: 'remove',
-      pre: (s) => s.check !== null && s.check.conn === s.conn && ownObjects(s.check.at, s.start, s.beat).length > 0
-        && same(ownObjects(s.check.at, s.start, s.beat), ownObjects(s.console, s.start, s.beat)),
+      params: () => [false, true], // another setup takes ownership between check and first send
+      pre: (s, takeover) => !takeover && s.check !== null && s.check.conn === s.conn && ownObjects(s.check.at, s.inventory).length > 0
+        && same(ownObjects(s.check.at, s.inventory), ownObjects(s.console, s.inventory)),
       apply: remove,
       post: [
         (b) => noClearAll(removalOf(b)),
         (b) => {
-          const own = ownObjects(b.console, b.start, b.beat);
+          const own = ownObjects(b.console, b.inventory);
           const bad = writes(removalOf(b)).find(([kind, no]) => !own.includes(`${kind}${no}`));
           return !bad || `the removal deletes ${bad.join(' ')}, which is not Disco Pilot's on the console now`;
         },
         (b, a) => same(a.console, execute(b.console, removalOf(b))) || 'the console is not what the removal leaves',
-        (b, a) => ownObjects(a.console, b.start, b.beat).length === 0 || 'a removal left some of Disco Pilot\'s objects behind',
+        (b, a) => recorded(b.inventory).every(([kind, no]) => b.inventory.retained.includes(keyFor(kind, no))
+          ? a.console[kind][no] === b.console[kind][no] : a.console[kind][no] === undefined) || 'a removal changed a retained slot or left a disposable object behind',
+        (b, a) => a.inventory === null || 'a verified removal left its local inventory behind',
         (b, a) => (a.check === null && a.passed === null && a.verified === null) || 'the check is not back to not run after a removal',
       ],
     },
@@ -350,19 +409,12 @@ const model = {
       post: (b, a) => (a.verified?.nums === specNumbers(specTargets({ ...b, edit: null })) && a.verified.host === dashHost() && a.verified.key === numbersKey(planTargets(planOf(b).plan))) || 'the verified record is not for these numbers',
     },
     {
-      name: 'sendAnyway',
-      params: () => [true, false],
-      pre: (s, on) => on !== s.override,
-      apply: (s, on) => { if (on === s.override) throw new Error('same'); return { ...s, override: on }; },
-      post: (b, a, on) => a.override === on || 'override not set',
-    },
-    {
       name: 'dashboardSends',
-      // The gate emits nothing to the app's numbers before a passed check, a verified read or Send anyway.
+      // The gate emits nothing to the app's numbers before a passed check or a verified read.
       params: () => ['app', 'free'],
       pre: (s, what) => {
         const nums = specNumbers(specTargets({ ...s, edit: null }));
-        return what === 'free' || s.override || s.passed?.nums === nums || s.verified?.nums === nums;
+        return what === 'free' || s.passed?.nums === nums || s.verified?.nums === nums;
       },
       apply: dashSend,
       post: (b, a) => same(a, b) || 'sending changed the session',
@@ -370,7 +422,7 @@ const model = {
   ],
   invariants: [
     { name: 'check-is-one-of-three', holds: (s) => s.check === null || ['passed', 'failed', 'not-checked'].includes(s.check.status) || 'a check result outside the three' },
-    { name: 'no-clearall-ever-sent', holds: (s) => ['clearall', 'delete', 'unframed'].indexOf(s.edit) < 0 || gateShut(s) === true || 'Build would send a list with ClearAll, a line it never writes, or no Preview On' },
+    { name: 'no-clearall-ever-sent', holds: (s) => ['claim', 'clearall', 'delete', 'unframed'].indexOf(s.edit) < 0 || gateShut(s) === true || 'Build would send a list with an unowned label, ClearAll, an unsupported line or no Preview On' },
     {
       name: 'build-allowed-only-on-a-passed-check-for-these-targets',
       holds: (s) => !gateOf(s).ok

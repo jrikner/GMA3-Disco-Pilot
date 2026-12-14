@@ -62,7 +62,7 @@ export default function StageDesign({ session, draft, edit, armed }) {
   const options = groups.map((g, i) => <option key={g.name} value={g.name}>{i + 1} · {g.name}</option>)
   return <section className={styles.panel} aria-label="Stage design">
     <strong>Stage composition · rehearsal only {armed && '· armed'}</strong>
-    <p>New group assignments require new recipes and a verified rebuild. Build currently uses fixed groups for base and dimmer, colour-capable groups for colour and movers for movement. These proposals never change output.</p>
+    <p>Map edits stay in rehearsal. To program the first picture, Save to setup, choose In layers and Build from the saved stage map in Setup. Review the included groups and verify the rebuild before arming.</p>
     {!selected ? <p>Add named fixture groups to design a picture.</p> : <>
       <div className={styles.row}>
         <label>Picture <select value={stage.picture} onChange={e => change({ picture: e.target.value })}>
