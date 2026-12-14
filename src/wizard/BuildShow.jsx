@@ -7,6 +7,7 @@ import {
 import { BUILD_PLUGIN_FILE, generateLuaPlugin, generatePluginXml } from '../ma3/luaExport.js'
 import { importShow, pickReplyAddress, pingConsole } from '../ma3/importShow.js'
 import { buildGate, checkTargets, connectionKey, scriptTargets, sendChecked, targetsKey } from '../ma3/clobber.js'
+import { sendInParts, splitParts } from '../ma3/buildParts.js'
 import { consoleKey, forgetChecks, recordPassed } from '../ma3/sendGate.js'
 import {
   BUILT_ADDRESS, LIVE_PORT, PLUGIN_NAME, TILES, buildCommand, installCommands, liveConfig, parseBuilt,
@@ -24,7 +25,8 @@ export default function BuildShow() {
   const generated = useMemo(() => scriptToText(plan.script), [plan])
   const [text, setText] = useState(generated)
   const [edited, setEdited] = useState(false)
-  const [progress, setProgress] = useState(null) // { sent, total, done, error }
+  const [progress, setProgress] = useState(null) // { sent, total, done, error, part, parts }
+  const [inPreviewNow, setInPreviewNow] = useState(false) // the console said it is in Preview before a build
   const stopRef = useRef(false)
   const [layoutState, setLayoutState] = useState(null) // { busy } | { built } | { error }
   const [check, setCheckState] = useState(lastCheck) // { host, key, result, dump }
@@ -37,6 +39,7 @@ export default function BuildShow() {
   }, [generated, edited])
 
   const commands = parseScriptText(text)
+  const warnings = [...plan.warnings, ...splitParts(commands).warnings]
   const last = plan.seqStart + plan.slots.length - 1
   const running = progress && !progress.done
   // The check belongs to the live connection, not to what the host field says now.
@@ -67,28 +70,40 @@ export default function BuildShow() {
   const push = async (list, { intervalMs } = {}) => {
     stopRef.current = false
     setProgress({ sent: 0, total: list.length, done: false })
+    let base = 0
+    let partLabel = null
     const run = (part, offset) => oscClient.runScript(part, {
       intervalMs,
-      onProgress: (sent) => setProgress({ sent: offset + sent, total: list.length, done: false }),
+      onProgress: (sent) => setProgress({ sent: base + offset + sent, total: list.length, done: false, part: partLabel }),
       shouldStop: () => stopRef.current,
     })
     const inPreview = async () => { const ping = await pingConsole({ action: 'build' }); return ping.success ? ping.preview : null }
-    // The console is read again right before sending: a check from before the operator stored
-    // or loaded something must not let a build or removal through.
-    const result = await sendChecked(list, {
-      readConsole: readFor,
-      allowedRemoval: (dump) => removalCommands(plan, dump),
-      run,
-      inPreview,
-      sendOff: () => oscClient.sendCmd('Preview Off', { action: 'build' }),
-    })
+    const io = { readConsole: readFor, run, inPreview, sendOff: () => oscClient.sendCmd('Preview Off', { action: 'build' }) }
+    // The console is read again right before sending (and between parts): a check from before the
+    // operator stored or loaded something must not let a build or removal through.
+    const result = list[0] === 'Preview On'
+      ? await sendInParts(list, {
+        ...io,
+        pause: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+        onPart: (i, n, sentSoFar) => { base = sentSoFar; partLabel = n > 1 ? `part ${i + 1} of ${n}` : null },
+      })
+      : await sendChecked(list, { ...io, allowedRemoval: (dump) => removalCommands(plan, dump) })
+    setInPreviewNow(Boolean(result.preview))
     // What was checked has now changed: the next send needs a new check. Once anything went out the
     // dashboard reads the console again before it drives these numbers (a removal leaves them empty).
     lastCheck = null
     setCheckState(null)
     if (result.sent > 0) forgetChecks()
-    setProgress({ sent: result.sent, total: list.length, done: true, error: result.error || (stopRef.current ? 'Stopped' : null) })
+    setProgress({ sent: result.sent, total: Math.max(list.length, result.sent), done: true, error: result.error || (stopRef.current ? 'Stopped' : null), parts: result.parts })
     if (result.success) updateSession({ builtAt: Date.now() })
+  }
+
+  // One explicit operator action: a build cut short (or onPC back at an autosave) can leave the console in Preview.
+  const leavePreview = async () => {
+    await oscClient.sendCmd('Preview Off', { action: 'build' })
+    setInPreviewNow(false)
+    lastCheck = null
+    setCheckState(null)
   }
 
   const saveFile = async (defaultName, content, fileType) => {
@@ -293,9 +308,9 @@ export default function BuildShow() {
         </div>
       </details>
 
-      {plan.warnings.length > 0 && (
+      {warnings.length > 0 && (
         <div className={`${styles.notice} ${styles.warn}`} style={{ marginBottom: 12 }}>
-          {plan.warnings.map((warning) => <p key={warning}>{warning}</p>)}
+          {warnings.map((warning) => <p key={warning}>{warning}</p>)}
         </div>
       )}
 
@@ -318,7 +333,7 @@ export default function BuildShow() {
             disabled={running || !commands.length || !oscClient.isReady() || !gate.ok}
             onClick={() => { if (buildGate({ commands, check, host: consoleId }).ok) push(commands) }}
           >
-            {running ? `Sending ${progress.sent} of ${progress.total}…` : `Send to Console (${osc.host})`}
+            {running ? `Sending ${progress.sent} of ${progress.total}${progress.part ? `, ${progress.part}` : ''}…` : `Send to Console (${osc.host})`}
           </button>
           {running && (
             <button className={styles.btnSecondary} onClick={() => { stopRef.current = true }}>Stop</button>
@@ -332,6 +347,13 @@ export default function BuildShow() {
             {gate.ok ? 'Console checked: the numbers Build writes are free.' : gate.reason}
           </div>
         )}
+        {(inPreviewNow || check?.dump?.preview) && !running && (
+          <div className={`${styles.notice} ${styles.warn}`} style={{ marginTop: 12 }} role="alert">
+            The console is in Preview, perhaps left there by a build that was cut short or by onPC coming back at
+            an autosave. Nothing is sent while it is.{' '}
+            <button className={styles.btnSecondary} disabled={!oscClient.isReady()} onClick={leavePreview}>Leave Preview on the Console</button>
+          </div>
+        )}
         {checkError && (
           <div className={`${styles.notice} ${styles.bad}`} style={{ marginTop: 12 }} role="alert">{checkError}</div>
         )}
@@ -340,7 +362,7 @@ export default function BuildShow() {
           <div className={`${styles.notice} ${progress.error ? styles.bad : styles.ok}`} style={{ marginTop: 12 }} role="status">
             {progress.error
               ? (progress.sent === progress.total ? progress.error : `Stopped after ${progress.sent} of ${progress.total}: ${progress.error}`)
-              : `Sent ${progress.sent} commands. Check the console's Command Line History for red lines, then open the dashboard.`}
+              : `Sent ${progress.sent} commands${progress.parts > 1 ? ` in ${progress.parts} parts, each read back` : ''}. Check the console's Command Line History for red lines, then open the dashboard.`}
           </div>
         )}
       </div>

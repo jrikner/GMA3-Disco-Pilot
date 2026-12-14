@@ -1,0 +1,167 @@
+/**
+ * Build in parts: each part is a Preview block the clobber check passes on the
+ * console as the earlier parts left it, nothing of the plan is lost, and a build
+ * cut short resumes from the first incomplete sequence.
+ */
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import { buildShowPlan, parseScriptText, scriptToText } from '../src/ma3/showPlan.js'
+import { checkTargets, scriptProblems, scriptTargets } from '../src/ma3/clobber.js'
+import { BUILD_PART_MAX, resumeParts, scriptSegments, sendInParts, splitParts } from '../src/ma3/buildParts.js'
+
+const shown = JSON.parse(fs.readFileSync(new URL('./fixtures/show-dump.json', import.meta.url)))
+const empty = { ...shown, mat: [], matSize: 1000, speed: shown.speed.map((m) => ({ ...m, fader: 50 })) }
+const movers = { maGroupName: 'Movers', attributes: { pt: true, rgb: true, zoom: true } }
+const pars = { maGroupName: 'Pars', attributes: { rgb: true } }
+const wash = { maGroupName: 'Wash', attributes: { pt: true, rgb: true } }
+const session = { fixtureGroups: [movers, pars, wash], show: { positionPreset: '2.1, 2.2, 2.3', seqStart: 903, beatSpeedMaster: 4, moveSpeedMaster: 5 } }
+const commandsOf = (s) => parseScriptText(scriptToText(buildShowPlan(s).script))
+
+/** The console after `commands` ran: what they store and label, on top of `dump`. */
+function after(dump, commands) {
+  const seq = new Map((dump.seq || []).map((s) => [s.no, { ...s, cueSet: new Set(s.cueSet) }]))
+  const mat = new Map((dump.mat || []).map((m) => [m.no, { ...m }]))
+  const speed = (dump.speed || []).map((m) => ({ ...m }))
+  for (const c of commands) {
+    let m = c.match(/^Store Sequence (\d+) Cue (\d+)/)
+    if (m) {
+      const no = Number(m[1])
+      if (!seq.has(no)) seq.set(no, { no, name: `Sequence ${no}`, cueSet: new Set() })
+      seq.get(no).cueSet.add(m[2])
+      seq.get(no).cues = seq.get(no).cueSet.size
+    }
+    if ((m = c.match(/^Label Sequence (\d+) "([^"]*)"$/))) seq.get(Number(m[1])).name = m[2]
+    if ((m = c.match(/^Store MAtricks (\d+)/))) mat.set(Number(m[1]), mat.get(Number(m[1])) ?? { no: Number(m[1]), name: `MAtricks ${m[1]}` })
+    if ((m = c.match(/^Label MAtricks (\d+) "([^"]*)"$/))) mat.get(Number(m[1])).name = m[2]
+    if ((m = c.match(/^Label Master 3\.(\d+) "([^"]*)"$/))) speed.find((s) => s.no === Number(m[1])).name = m[2]
+  }
+  const list = [...seq.values()].sort((a, b) => a.no - b.no)
+  return { ...dump, seq: list, seqUsed: list.map((s) => s.no), mat: [...mat.values()], speed }
+}
+
+test('a big build is split into parts the clobber check passes one after the other', () => {
+  const commands = commandsOf(session)
+  const { parts, warnings } = splitParts(commands)
+  assert.ok(parts.length > 1, `${parts.length} parts`)
+  let dump = empty
+  for (const [i, part] of parts.entries()) {
+    assert.deepEqual(scriptProblems(part.commands), [], `part ${i + 1}`)
+    assert.equal(checkTargets(dump, scriptTargets(part.commands)).status, 'passed', `part ${i + 1}`)
+    // No part over the limit unless it is one sequence, and then the plan says so.
+    if (part.commands.length > BUILD_PART_MAX) {
+      assert.equal(part.segments.filter((s) => s.key.startsWith('seq:')).length, 1, `part ${i + 1}`)
+      assert.ok(warnings.some((w) => w.includes(part.segments.find((s) => s.key.startsWith('seq:')).key.slice(4))))
+    }
+    dump = after(dump, part.commands)
+  }
+})
+
+test('the parts cover every command of the unsplit plan, each segment once', () => {
+  const commands = commandsOf(session)
+  const { prelude, tail, segments } = scriptSegments(commands)
+  assert.deepEqual(['Preview On', ...prelude, ...segments.flatMap((s) => s.lines), ...tail, 'Preview Off'].sort(), [...commands].sort())
+  const { parts } = splitParts(commands)
+  const sent = parts.flatMap((p) => p.segments)
+  assert.deepEqual(sent.map((s) => s.key), segments.map((s) => s.key))
+  const all = new Set(parts.flatMap((p) => p.commands))
+  for (const c of commands) assert.ok(all.has(c), c)
+})
+
+test('a part never splits a sequence, and a part using MAtricks holds their store-and-label block', () => {
+  const { parts } = splitParts(commandsOf(session))
+  const seen = new Set()
+  for (const part of parts) {
+    const stores = new Set(part.commands.map((c) => c.match(/^Store Sequence (\d+)/)?.[1]).filter(Boolean))
+    for (const no of stores) { assert.ok(!seen.has(no), `sequence ${no} in two parts`); seen.add(no) }
+    const applied = part.commands.filter((c) => /^MAtricks \d+$/.test(c)).map((c) => c.split(' ')[1])
+    for (const no of applied) {
+      assert.ok(part.commands.includes(`Store MAtricks ${no} /Overwrite`), `MAtricks ${no} stored in the part`)
+      assert.ok(part.commands.indexOf(`Store MAtricks ${no} /Overwrite`) < part.commands.indexOf(`MAtricks ${no}`))
+    }
+  }
+})
+
+test('the 24-cue layout stays one part, byte for byte', () => {
+  const commands = commandsOf({ ...session, show: { ...session.show, looks: 'cues' } })
+  const { parts } = splitParts(commands)
+  assert.equal(parts.length, 1)
+  assert.equal(parts[0].commands, commands)
+})
+
+test('resume skips complete sequences and rebuilds an incomplete one from its start', () => {
+  const commands = commandsOf(session)
+  const { parts } = splitParts(commands)
+  // The console quit after the first part and a few cues of the second.
+  const half = parts[1].commands.slice(0, parts[1].commands.findIndex((c, i) => i > 0 && /^Store Sequence/.test(c) && parts[1].commands.slice(0, i).filter((x) => /^Store Sequence/.test(x)).length >= 3))
+  const dump = after(after(empty, parts[0].commands), half)
+  const resumed = resumeParts(commands, dump).parts
+  const keys = resumed.flatMap((p) => p.segments.map((s) => s.key))
+  for (const s of parts[0].segments.filter((x) => x.key.startsWith('seq:'))) assert.ok(!keys.includes(s.key), `${s.key} skipped`)
+  const firstOfSecond = parts[1].segments.find((s) => s.key.startsWith('seq:'))
+  assert.equal(keys.find((k) => k.startsWith('seq:')), firstOfSecond.key, 'the half-built sequence comes first')
+  assert.ok(resumed[0].commands.join('\n').includes(firstOfSecond.lines.join('\n')), 'rebuilt from its first command')
+  // The half-built sequence reads as the app's own, so the check lets the rebuild through.
+  assert.equal(checkTargets(dump, scriptTargets(resumed[0].commands)).status, 'passed')
+  // All built: nothing left to send.
+  const done = parts.reduce((d, p) => after(d, p.commands), empty)
+  assert.equal(resumeParts(commands, done).parts.length, 0)
+})
+
+/** A console that runs what it is sent (`after`), can quit, and can be in Preview. */
+function fakeConsole({ preview = false, quitAfterPart = null } = {}) {
+  const state = { dump: { ...empty, preview }, parts: 0, alive: true, sent: [] }
+  return {
+    state,
+    io: {
+      readConsole: async () => (state.alive ? { success: true, dump: state.dump } : { success: false, error: 'no answer' }),
+      inPreview: async () => (state.alive ? state.dump.preview : null),
+      run: async (list) => {
+        if (list[0] === 'Preview On') state.dump = { ...state.dump, preview: true }
+        state.sent.push(...list)
+        if (list[list.length - 1] === 'Preview Off') {
+          state.dump = { ...after(state.dump, state.sent), preview: false }
+          state.sent = []
+          state.parts += 1
+          if (state.parts === quitAfterPart) state.alive = false
+        }
+        return { success: true, sent: list.length }
+      },
+      sendOff: async () => {},
+    },
+  }
+}
+
+test('a console in Preview at start blocks the build until the operator leaves it', async () => {
+  const console_ = fakeConsole({ preview: true })
+  const blocked = await sendInParts(commandsOf(session), console_.io)
+  assert.equal(blocked.preview, true)
+  assert.equal(blocked.sent, 0)
+  assert.equal(console_.state.parts, 0)
+  console_.state.dump = { ...console_.state.dump, preview: false } // the operator left Preview
+  const built = await sendInParts(commandsOf(session), console_.io)
+  assert.equal(built.success, true, built.error)
+  assert.ok(built.parts > 1)
+})
+
+test('a console that stops answering stops the build with the part named, and Send again resumes', async () => {
+  const commands = commandsOf(session)
+  const console_ = fakeConsole({ quitAfterPart: 1 })
+  const stopped = await sendInParts(commands, console_.io)
+  assert.equal(stopped.success, false)
+  assert.match(stopped.error, /^Part 1 of \d+ failed/)
+  console_.state.alive = true
+  const total = splitParts(commands).parts.length
+  const resumed = await sendInParts(commands, console_.io)
+  assert.equal(resumed.success, true, resumed.error)
+  assert.equal(resumed.parts, total - 1)
+})
+
+test('a part whose read-back is incomplete stops the build', async () => {
+  const console_ = fakeConsole()
+  const run = console_.io.run
+  console_.io.run = async (list) => run(list.filter((c) => c !== 'Store Sequence 907 Cue 102 /Overwrite'))
+  const result = await sendInParts(commandsOf(session), console_.io)
+  assert.equal(result.success, false)
+  assert.match(result.error, /Sequence 907 has \d+ of \d+ cues/)
+})

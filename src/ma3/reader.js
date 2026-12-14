@@ -1,7 +1,8 @@
 /**
  * Show reader — a read-only Lua chunk the app pushes to the console to learn
  * what is in the running show (fixture types, groups, colour and position
- * presets, used sequences and their names, MAtricks, speed masters).
+ * presets, used sequences with their names and cue counts, MAtricks, speed masters).
+ * ponytail: a cue counts when its No is above 0 (cue 0 and the off cue left out); not yet read on a console.
  *
  * It travels as command-line text (`Lua "..."` over OSC, the app's only way
  * in), so the source must survive the MA3 command line. Verified on onPC
@@ -200,7 +201,15 @@ local function read()
     local s = DataPool().Sequences[i]
     if s then
       push(seqUsed, i)
-      push(seq, { no = i, name = s.Name })
+      local cues = nil
+      pcall(function()
+        local n = 0
+        for _, c in ipairs(s:Children()) do
+          if c:GetClass() == 'Cue' and (c.No or 0) > 0 then n = n + 1 end
+        end
+        cues = n
+      end)
+      push(seq, { no = i, name = s.Name, cues = cues })
     end
   end
   local mat, matSize = nil, nil

@@ -309,15 +309,23 @@ export function buildShowPlan(session = {}) {
     cmd('ClearActive')
   }
   const select = (list) => list.forEach((g) => cmd(groupRef(g.maGroupName)))
-  const store = (key, cue = 1) => cmd(`Store Sequence ${sequences[key]} Cue ${cue} /Overwrite`)
-  const labelCue = (key, cue, text) => cmd(`Label Sequence ${sequences[key]} Cue ${cue} ${quote(text)}`)
+  const labelled = new Set()
   const label = (key) => {
+    if (labelled.has(key)) return
+    labelled.add(key)
     const slot = slots.find((s) => s.key === key)
     cmd(`Label Sequence ${sequences[key]} ${quote(slot.label)}`)
     // The pool default differs per show. With "Yes", the pulse switches Base off
     // and the drop flash switches Looks and pulse off for good (seen on onPC 2.5.1).
     cmd(`Set Sequence ${sequences[key]} Property "OffWhenOverridden" "No"`)
   }
+  // Layers: the label right after a sequence's first cue, so a build cut short leaves a half-built
+  // sequence that reads as the app's own and is rebuilt on resume (buildParts.js).
+  const store = (key, cue = 1) => {
+    cmd(`Store Sequence ${sequences[key]} Cue ${cue} /Overwrite`)
+    if (mode === 'layers') label(key)
+  }
+  const labelCue = (key, cue, text) => cmd(`Label Sequence ${sequences[key]} Cue ${cue} ${quote(text)}`)
   const plan = () => ({
     mode,
     seqStart,
