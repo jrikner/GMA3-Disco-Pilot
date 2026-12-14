@@ -9,7 +9,7 @@ import * as oscClient from '../osc/client.js'
 import { listActions } from '../engine/lightingEngine.js'
 import { fillTemplate } from '../ma3/commands.js'
 import { dashboardDecision } from '../ma3/sendGate.js'
-import { currentGate } from '../engine/show.js'
+import { currentGate, liveSend } from '../engine/show.js'
 import ConsoleConnection from '../wizard/ConsoleConnection.jsx'
 import ui from '../wizard/Wizard.module.css'
 import styles from './Dashboard.module.css'
@@ -27,7 +27,7 @@ export default function ConsolePanel({ plan, onClose }) {
     if (!command || command === '-') return
     // A test press goes through the same gate as the show: the app's numbers only after a check.
     if (!dashboardDecision(command, currentGate()).send) { oscClient.note(`Not sent (console not checked): ${command}`); return }
-    oscClient.sendCmd(command, { action: 'test' })
+    liveSend(command, 'test')
   }
 
   useEffect(() => {

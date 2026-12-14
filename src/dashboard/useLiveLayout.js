@@ -5,7 +5,7 @@
 
 import { useEffect, useRef } from 'react'
 import useStore from '../store/appState.js'
-import { engine } from '../engine/show.js'
+import { engine, liveSend } from '../engine/show.js'
 import * as oscClient from '../osc/client.js'
 import { pickReplyAddress } from '../ma3/importShow.js'
 import {
@@ -52,7 +52,7 @@ export default function useLiveLayout({ enabled, white, controls }) {
       if (!command) return
       sent = states
       if (full) lastFull = Date.now()
-      void oscClient.sendCmd(command, { action: 'layout' })
+      liveSend(command, 'layout')
     }
 
     void api.oscStartReceive({ port: LIVE_PORT }).then((listening) => {
