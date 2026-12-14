@@ -90,7 +90,8 @@ export default function BuildShow() {
       shouldStop: () => stopRef.current,
     })
     const inPreview = async () => { const ping = await pingConsole({ action: 'build' }); return ping.success ? ping.preview : null }
-    const io = { readConsole: readFor, run, inPreview, sendOff: () => oscClient.sendCmd('Preview Off', { action: 'build' }) }
+    const send = (command) => oscClient.sendCmd(command, { action: 'build' }) // not cancelled by Stop
+    const io = { readConsole: readFor, run, inPreview, send, sendOff: () => send('Preview Off') }
     // The console is read again right before sending (and between parts): a check from before the
     // operator stored or loaded something must not let a build or removal through.
     const result = list[0] === 'Preview On'

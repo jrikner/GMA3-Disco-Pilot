@@ -145,6 +145,7 @@ function fakeConsole({ preview = false, quitAfterPart = null } = {}) {
         }
         return { success: true, sent: list.length }
       },
+      send: async (command) => { state.sent.push(command); return { success: true } },
       sendOff: async () => {},
     },
   }
@@ -207,12 +208,38 @@ test('a part cut short inside edit recipe mode leaves the mode before Preview Of
     }
     return run(list, offset)
   }
+  console_.io.send = async (command) => { log.push(command); return { success: true } }
   console_.io.sendOff = async () => { log.push('Preview Off (rescue)') }
   const result = await sendInParts(commands, console_.io)
   assert.equal(result.success, false)
   assert.match(result.error, /edit recipe mode/)
   const rescue = log.indexOf('Preview Off (rescue)')
   assert.equal(log[rescue - 1], 'EditRecipe', 'the toggle goes out just before Preview Off')
+})
+
+test('Stop inside an edit recipe pair still sends the toggle, past the stopped runner, and claims it only when sent', async () => {
+  const commands = commandsOf(session)
+  for (const delivered of [true, false]) {
+    const console_ = fakeConsole()
+    const wire = []
+    let stopped = false
+    const run = console_.io.run
+    // A runner like runScript with shouldStop: once Stop is pressed it sends nothing more.
+    console_.io.run = async (list, offset) => {
+      if (stopped) return { success: false, sent: 0, error: 'Stopped.' }
+      const store = list.findIndex((c) => /^Store Sequence 906 /.test(c))
+      if (store < 0) { wire.push(...list); return run(list, offset) }
+      wire.push(...list.slice(0, store + 1))
+      stopped = true // the operator presses Stop between the sequence's two EditRecipe commands
+      return { success: false, sent: store + 1, error: 'Stopped.' }
+    }
+    console_.io.send = async (command) => { if (delivered) wire.push(command); return { success: delivered } }
+    console_.io.sendOff = async () => { wire.push('Preview Off') }
+    const result = await sendInParts(commands, console_.io)
+    assert.equal(result.success, false)
+    assert.equal(wire.filter((c) => c === 'EditRecipe').length % 2, delivered ? 0 : 1, 'edit recipe mode balanced when the toggle went out')
+    assert.match(result.error, delivered ? /EditRecipe was sent once more/ : /could not be sent/)
+  }
 })
 
 test('a sequence bigger than the part limit is one part, and the plan warns', () => {

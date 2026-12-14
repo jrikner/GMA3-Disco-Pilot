@@ -216,7 +216,8 @@ export function verifyPart(part, before, after) {
 
 /**
  * Send a build in parts. `readConsole(commands)` resolves `{ success, dump, error }` for the
- * whole block; `run`, `inPreview`, `sendOff` go to runBuild; `pause(ms)` waits.
+ * whole block; `run`, `inPreview`, `sendOff` go to runBuild; `send(command)` sends one command even after a Stop
+ * (the edit recipe toggle a cut-short part needs); `pause(ms)` waits.
  * `passed`: the segment keys an earlier attempt at these same commands saw pass (resume); [] sends all.
  * Returns `{ success, sent, error, preview?, parts, done, passed }`: `preview` when the console
  * is in Preview before anything was sent (the operator leaves it, then sends again); `passed` for the next attempt.
@@ -243,18 +244,19 @@ export async function sendInParts(commands, { readConsole, pause = async () => {
     }
     onPart(i, parts.length, sent, part.commands.length)
     // EditRecipe is a toggle: a part cut short between the pair would leave edit recipe mode on.
-    let modeLeft = false
+    let mode = ''
     const sendOff = async (sentCount) => {
       if (part.commands.slice(0, sentCount).filter((c) => c === 'EditRecipe').length % 2) {
-        modeLeft = true
-        await io.run(['EditRecipe'], sentCount)
+        // Not through `run`: after a Stop it sends nothing more. `send` goes out regardless, as Preview Off does.
+        const left = (await io.send?.('EditRecipe'))?.success
+        mode = left ? ' It stopped in edit recipe mode, so EditRecipe was sent once more to leave it: check the console.'
+          : ' It stopped in edit recipe mode and EditRecipe could not be sent to leave it: leave edit recipe mode on the console before sending again.'
       }
       await io.sendOff?.()
     }
     const result = await runBuild(part.commands, { ...io, sendOff })
     sent += result.sent ?? 0
     if (!result.success) {
-      const mode = modeLeft ? ' It stopped in edit recipe mode, so EditRecipe was sent once more to leave it: check the console.' : ''
       return fail(`${name} failed: ${result.error}${mode} Parts before it are complete on the console; Send again resumes from the first incomplete sequence.`, { sent, parts: parts.length, done: i })
     }
     await pause(pauseMs)
