@@ -140,7 +140,8 @@ function recommendPosition(dump) {
     // ponytail: name-prefix heuristic; read real pan/tilt values from the presets if it picks badly.
     const name = String(hit.name).toLowerCase()
     const prefix = name.slice(0, name.indexOf(word))
-    const more = dump.pos.filter((p) => {
+    // A name that starts with the word ("Home") has no prefix: every other preset would match.
+    const more = !prefix.trim() ? [] : dump.pos.filter((p) => {
       const n = String(p.name ?? '').toLowerCase().trim()
       return p !== hit && n.startsWith(prefix) && !/blind|audience|\bup\b|release|remove/.test(n)
     }).slice(0, MAX_LOOK_POSITIONS - 1)
