@@ -157,17 +157,20 @@ export const STROBE = { id: 'strobe', label: 'Strobe', steps: [{ Dimmer: 100 }, 
  * over the fixtures. `matricks`: MAtricks properties set on the selection
  * (manual: keyword_matricks); `phase`: [from, to] degrees spread over the
  * selection, written as the effect's phase range.
+ * A label never ends in a digit: it names a MAtricks pool object, and grandMA3 renames a taken
+ * name ending in a number by counting it up ("Wings 2" became "Wings 3", onPC 2.5.1.1), so the
+ * copy would no longer read as the app's own.
  */
 export const MATRICKS_POOL = [
   { id: 'spread', label: 'Phase spread', matricks: {}, phase: [0, 360] },
   { id: 'unison', label: 'Unison', matricks: {}, phase: [0, 0] },
   { id: 'half', label: 'Half spread', matricks: {}, phase: [0, 180] },
   { id: 'reverse', label: 'Reverse spread', matricks: {}, phase: [360, 0] },
-  { id: 'wings2', label: 'Wings 2', matricks: { XWings: 2 }, phase: [0, 360] },
-  { id: 'blocks2', label: 'Blocks 2', matricks: { XBlock: 2 }, phase: [0, 360] },
-  { id: 'groups2', label: 'Groups 2', matricks: { XGroup: 2 }, phase: [0, 180] },
+  { id: 'wings2', label: 'Two wings', matricks: { XWings: 2 }, phase: [0, 360] },
+  { id: 'blocks2', label: 'Two blocks', matricks: { XBlock: 2 }, phase: [0, 360] },
+  { id: 'groups2', label: 'Two groups', matricks: { XGroup: 2 }, phase: [0, 180] },
   { id: 'shuffle', label: 'Shuffle', matricks: { XShuffle: 7 }, phase: [0, 360] },
-  { id: 'wings4', label: 'Wings 4', matricks: { XWings: 4 }, phase: [0, 360] },
+  { id: 'wings4', label: 'Four wings', matricks: { XWings: 4 }, phase: [0, 360] },
 ]
 
 /**
