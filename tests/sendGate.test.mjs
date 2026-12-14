@@ -11,7 +11,7 @@ import {
   consoleKey, createGatedSend, forgetChecks, gateStatus, getTrust, numbersKey, ownProblems, planTargets, recordPassed, setSendAnyway,
 } from '../src/ma3/sendGate.js'
 import { scriptTargets } from '../src/ma3/clobber.js'
-import { dashboardDecision } from '../src/ma3/sendGate.js'
+import { consoleHeader, dashboardDecision } from '../src/ma3/sendGate.js'
 import { statusCommand, tileStates } from '../src/ma3/liveLayout.js'
 import { parseScriptText, scriptToText } from '../src/ma3/showPlan.js'
 
@@ -149,4 +149,14 @@ test('the console layout\'s status lines pass the gate before any check', () => 
   const states = tileStates({ genre: 'techno', bpm: 128, section: 'drop', running: true })
   const line = statusCommand(states, [], { full: true, host: '192.168.1.20' })
   assert.equal(dashboardDecision(line, { targets, host: HOST }).send, true)
+})
+
+test('header: "Sending to" and the green dot only with the link up, the console answering and the gate open', () => {
+  const up = { ready: true, reachable: true, lastError: '', host: '10.0.0.50', port: 8000, sentCount: 23 }
+  assert.deepEqual(consoleHeader({ ...up, gateOk: true }), { dot: 'connected', text: 'Sending to 10.0.0.50:8000 · 23 sent' })
+  for (const s of [{ ...up, gateOk: false }, { ...up, gateOk: true, reachable: false, lastError: 'Console lost' }, { ...up, gateOk: true, ready: false }]) {
+    const h = consoleHeader(s)
+    assert.notEqual(h.dot, 'connected', JSON.stringify(s))
+    assert.ok(!/Sending to/.test(h.text), h.text)
+  }
 })

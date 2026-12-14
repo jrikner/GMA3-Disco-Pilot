@@ -90,6 +90,18 @@ export function gateStatus({ targets, host, passed = null, verified = null, over
   }
 }
 
+/**
+ * The dashboard header's console line, one source for its dot and words: "Sending to" with a green dot
+ * only when the link is up, the console answers and the send gate is open.
+ */
+export function consoleHeader({ ready, reachable, lastError, gateOk, host, port, sentCount = 0 }) {
+  if (!ready) return { dot: 'error', text: 'Console not connected' }
+  const at = `${host}:${port}`
+  if (reachable === false || lastError) return { dot: 'ready', text: `Console ${at}` }
+  if (!gateOk) return { dot: 'ready', text: `Not sending to ${at}` }
+  return { dot: 'connected', text: `Sending to ${at} · ${sentCount} sent` }
+}
+
 /** Should this one command go out? `{ send, via }`; commands that name none of the targets always go. */
 export function dashboardDecision(command, gate) {
   if (!touchesTargets(command, gate.targets)) return { send: true, via: 'free' }

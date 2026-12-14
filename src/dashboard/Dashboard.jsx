@@ -15,7 +15,7 @@ import { silentDefaultAlternative } from '../audio/capture.js'
 import { getProfile, TONIGHT_CONTEXTS } from '../profiles/genreProfiles.js'
 import { buildShowPlan } from '../ma3/showPlan.js'
 import { currentGate, engine, onShowEvent, setGateTargets } from '../engine/show.js'
-import { consoleKey, gateStatus, onTrustChange, ownProblems, planTargets, recordVerified, setSendAnyway } from '../ma3/sendGate.js'
+import { consoleHeader, consoleKey, gateStatus, onTrustChange, ownProblems, planTargets, recordVerified, setSendAnyway } from '../ma3/sendGate.js'
 import * as oscClient from '../osc/client.js'
 import useAudioPipeline, { MIN_INPUT_GAIN, MAX_INPUT_GAIN } from './useAudioPipeline.js'
 import ConsolePanel from './ConsolePanel.jsx'
@@ -298,9 +298,7 @@ export default function Dashboard() {
   const consoleStatus = oscClient.getStatus()
   const recentCommands = oscClient.getLog().slice(-7).reverse()
   const hasShow = plan.groups.length > 0 || Object.keys(session.actions || {}).length > 0
-  const dotClass = !consoleStatus.ready
-    ? styles.error
-    : (consoleStatus.lastError || osc.reachable === false ? styles.ready : styles.connected)
+  const header = consoleHeader({ ...consoleStatus, reachable: osc.reachable, lastError: consoleStatus.lastError || osc.lastError, gateOk: gate.ok, host: osc.host, port: osc.port })
 
   return (
     <div className={styles.dashboard}>
@@ -308,10 +306,8 @@ export default function Dashboard() {
         <span className={styles.appTitle}>{session.name || 'Disco Pilot'}</span>
 
         <button className={styles.oscStatus} onClick={() => setShowConsole(true)} title="Open console connection">
-          <span className={`${styles.oscDot} ${dotClass}`} />
-          {consoleStatus.ready
-            ? `Sending to ${osc.host}:${osc.port} · ${consoleStatus.sentCount} sent`
-            : 'Console not connected'}
+          <span className={`${styles.oscDot} ${styles[header.dot]}`} />
+          {header.text}
           {consoleStatus.ready && (osc.reachable === false || /reply port/i.test(osc.lastError || '')) && (
             <span style={{ color: 'var(--orange)', marginLeft: 6 }} role="status">
               {/reply port/i.test(osc.lastError || '') ? 'Reply port in use' : /lost/i.test(osc.lastError || '') ? 'Console lost, reconnecting…' : 'grandMA3 not answering'}
