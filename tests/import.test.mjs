@@ -103,6 +103,13 @@ test('numbers move off sequences and speed masters the show already uses', () =>
   assert.deepEqual([free.seqStart, free.beatSpeedMaster, free.moveSpeedMaster, free.seqConflict], [901, 1, 2, false])
 })
 
+test('a position preset named by the word alone ticks no other presets', () => {
+  const pos = ['Home', 'Crowd', 'Singer', 'Ceiling', 'Mirror ball', 'FOH'].map((name, i) => ({ no: i + 1, name }))
+  const { position } = recommend({ ...dump, pos })
+  assert.equal(position.name, 'Home')
+  assert.deepEqual(position.more, [])
+})
+
 test('apply builds session rows only for what was ticked', () => {
   const rec = recommend(dump)
   const patch = buildPatch(rec, { groupNos: [1, 2], useColors: true, usePosition: false, useNumbers: true })

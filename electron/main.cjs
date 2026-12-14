@@ -348,9 +348,10 @@ ipcMain.handle('osc:startReceive', (_, { port }) => {
     oscServer = new Server(port, '0.0.0.0', () => {
       console.log(`OSC server listening on port ${port}`)
     })
-    oscServer.on('message', (msg) => {
+    oscServer.on('message', (msg, rinfo) => {
       if (mainWindow && !mainWindow.isDestroyed()) {
-        mainWindow.webContents.send('osc:received', { address: msg[0], args: msg.slice(1) })
+        // `from` lets the app drop live-layout presses that do not come from the console.
+        mainWindow.webContents.send('osc:received', { address: msg[0], args: msg.slice(1), from: rinfo?.address || '' })
       }
     })
     return { success: true }

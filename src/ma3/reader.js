@@ -190,7 +190,11 @@ local function read()
   for i = 1, 16 do
     pcall(function()
       local m = ShowData().Masters.Speed[i]
-      if m then push(speed, { no = i, name = m.Name, refs = rawlen(m:GetReferences() or {}), fader = m:GetFader({}) }) end
+      if m then
+        local okLevel, level = pcall(function() return m:GetFader({}) end)
+        if not okLevel or type(level) ~= 'number' then level = nil end
+        push(speed, { no = i, name = m.Name, refs = rawlen(m:GetReferences() or {}), fader = level })
+      end
     end)
   end
   local show, preview = '', false

@@ -23,7 +23,7 @@ const DEFAULT_SPEED_LEVEL = 50
 
 /** Unused as far as the console shows: default name, no references, level never moved. */
 export function speedMasterUntouched(master) {
-  return master.refs === 0 && DEFAULT_SPEED_NAME.test(master.name) && Math.abs(master.fader - DEFAULT_SPEED_LEVEL) < 0.01
+  return master.refs === 0 && DEFAULT_SPEED_NAME.test(master.name) && typeof master.fader === 'number' && Math.abs(master.fader - DEFAULT_SPEED_LEVEL) < 0.01
 }
 
 /** The app's label, or that label with the `#2` grandMA3 adds when another object already has the name. */
@@ -130,8 +130,8 @@ export function checkTargets(dump, targets) {
     if (!master) unknown.push(`Speed master ${no} could not be read.`)
     else if (isOwnName(master.name, label)) continue
     else if (!(master.refs === 0 && DEFAULT_SPEED_NAME.test(master.name))) failed.push(`Speed master ${no} is in use (${master.name}, used ${master.refs} times).`)
-    else if (typeof master.fader !== 'number') unknown.push(`The level of speed master ${no} was not read.`)
-    else if (!speedMasterUntouched(master)) failed.push(`Speed master ${no} has been moved (level ${master.fader}), so something may use it.`)
+    else if (typeof master.fader !== 'number') unknown.push(`The level of speed master ${no} (${master.name}) was not read.`)
+    else if (!speedMasterUntouched(master)) failed.push(`Speed master ${no} (${master.name}) has been moved (level ${master.fader}), so something may use it.`)
   }
   const status = failed.length ? 'failed' : unknown.length ? 'not-checked' : 'passed'
   return { status, problems: [...failed, ...unknown] }
@@ -164,29 +164,80 @@ export function buildGate({ commands = [], check = null, host = '' }) {
   return { ok: true, reason: '' }
 }
 
+/** The live connection a check belongs to: a reconnect makes an older check "not run". */
+export function connectionKey(status = {}) {
+  return `${status.host}:${status.port}#${status.connectionId}`
+}
+
+/**
+ * Why a fresh console read forbids sending these commands, or [] when it allows
+ * them. A build must pass the clobber check again; a removal must be exactly
+ * what `allowedRemoval(dump)` (the names on the console now) allows.
+ */
+export function freshProblems(commands, dump, allowedRemoval = () => []) {
+  if (commands[0] === 'Preview On') {
+    const result = checkTargets(dump, scriptTargets(commands))
+    return result.status === 'passed' ? [] : result.problems
+  }
+  const allowed = allowedRemoval(dump)
+  const same = allowed.length === commands.length && allowed.every((c, i) => c === commands[i])
+  return same ? [] : ['The sequences to remove are no longer all labelled by Disco Pilot. Check the console again.']
+}
+
+/**
+ * Send a build or a removal only on a console read taken just now, so a check
+ * made before the operator stored or loaded something cannot let it through.
+ * `readConsole(commands)` resolves `{ success, dump, error }`; the rest go to runBuild.
+ */
+export async function sendChecked(commands, { readConsole, allowedRemoval, ...io }) {
+  const read = await readConsole(commands)
+  if (!read?.success) {
+    return { success: false, sent: 0, error: `The console could not be read just before sending, so nothing was sent.${read?.error ? ` ${read.error}` : ''}` }
+  }
+  const problems = freshProblems(commands, read.dump, allowedRemoval)
+  if (problems.length) return { success: false, sent: 0, error: `Nothing was sent: the console changed since the check. ${problems.join(' ')}` }
+  return runBuild(commands, io)
+}
+
+// The build asks the console again after this many commands: about 3 s of sending.
+export const PREVIEW_RECHECK_EVERY = 40
+
 /**
  * Send a build: refuse if the operator is in Preview now (the check may be old),
  * then Preview On, then the rest only once the console says it is in Preview, so
  * a lost or refused Preview On never lets the stores reach the live programmer.
  * Lists that do not start with Preview On (removal) are sent as they are.
- * `run(list, offset)` sends commands; `inPreview()` asks the console.
+ * `run(list, offset)` sends commands; `inPreview()` asks the console; `sendOff()`
+ * sends Preview Off when a build stops after Preview On went out.
  */
-export async function runBuild(commands, { run, inPreview }) {
+export async function runBuild(commands, { run, inPreview, sendOff = async () => {} }) {
   if (commands[0] !== 'Preview On') return run(commands, 0)
   if (await inPreview() !== false) {
     return { success: false, sent: 0, error: 'The console is in Preview or did not answer, so nothing was sent. Leave Preview on the console and send again.' }
   }
   const first = await run(commands.slice(0, 1), 0)
   if (!first.success) return first
+  // A build cut short must not leave the console in Preview.
+  const rescue = async (sent, error) => { await sendOff(); return { success: false, sent, error } }
   if (await inPreview() !== true) {
-    return { success: false, sent: 1, error: 'The console did not confirm Preview, so nothing was stored. Check the console and send again.' }
+    return rescue(1, 'The console did not confirm Preview, so nothing was stored. Check the console and send again.')
   }
-  const rest = await run(commands.slice(1), 1)
-  if (!rest.success) return { ...rest, sent: 1 + rest.sent }
-  // UDP sends succeed into a closed port: only an answer after Preview Off says the console took the build
-  // (onPC 2.5.1.1 quit 3.5 minutes into a build and the remaining commands still "sent").
+  // If the operator leaves Preview mid-build, the rest would reach the live programmer: stop.
+  let sent = 1
+  while (sent < commands.length) {
+    // One lost answer is not a reason to stop half way: ask once more before giving up.
+    if (sent > 1 && await inPreview() !== true && await inPreview() !== true) {
+      return rescue(sent, `The console left Preview during the build, so it stopped after ${sent} of ${commands.length} commands and sent Preview Off. Check the console before sending again.`)
+    }
+    const part = await run(commands.slice(sent, sent + PREVIEW_RECHECK_EVERY), sent)
+    sent += part.sent
+    if (!part.success) return rescue(sent, part.error)
+  }
+  // A lost Preview Off would leave the console in Preview while the app says it is done.
   if (await inPreview() !== false) {
-    return { success: false, sent: 1 + rest.sent, error: 'The console did not answer after the build, or is still in Preview. Check that grandMA3 is running and read the show again.' }
+    // UDP sends succeed into a closed port: only an answer after Preview Off says the console took the build
+    // (onPC 2.5.1.1 quit 3.5 minutes into a build and the remaining commands still "sent").
+    return rescue(commands.length, `All ${commands.length} commands were sent, but the console did not answer after the build or did not confirm it left Preview. Preview Off was sent again: check that grandMA3 is running, that Preview is off, and read the show again.`)
   }
-  return { ...rest, sent: 1 + rest.sent }
+  return { success: true, sent }
 }

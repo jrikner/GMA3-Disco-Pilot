@@ -148,6 +148,8 @@ function recommendPosition(dump) {
     // ponytail: name-prefix heuristic; read real pan/tilt values from the presets if it picks badly.
     const name = String(hit.name).toLowerCase()
     const prefix = name.slice(0, name.indexOf(word))
+    // A name that starts with the word ("Home") has no prefix, which every preset would match: then only
+    // presets that are themselves named by a position word join, never "Crowd" or "Mirror ball".
     const more = dump.pos.filter((p) => {
       const n = String(p.name ?? '').toLowerCase().trim()
       const family = prefix ? n.startsWith(prefix) : POSITION_WORDS.some((w) => n.includes(w))
@@ -205,7 +207,9 @@ function recommendNumbers(dump, show) {
 
   const describe = (no) => {
     const m = (dump.speed || []).find((x) => x.no === no)
-    return m ? `${m.name}, used ${m.refs} times` : 'unknown'
+    if (!m) return 'unknown'
+    if (m.refs === 0 && /^speed\s*\d+$/i.test(m.name)) return typeof m.fader === 'number' ? `${m.name}, level moved to ${m.fader}` : `${m.name}, level not read`
+    return `${m.name}, used ${m.refs} times`
   }
   return {
     seqStart,

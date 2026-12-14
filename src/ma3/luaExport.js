@@ -28,7 +28,7 @@ export function generateLuaPlugin(commands = []) {
     `-- Generated ${new Date().toISOString()}`,
     '',
     '-- Same rule as the app: a sequence or MAtricks must be empty or carry our label; a speed',
-    '-- master must be unused with its default name, or carry our label.',
+    '-- master must be unused with its default name and level, or carry our label.',
     "-- Our label, or our label with the '#2' grandMA3 adds when the name is taken.",
     'local function own(name, label)',
     "  return label ~= nil and (name == label or (string.sub(name, 1, #label + 1) == label .. '#' and string.match(string.sub(name, #label + 2), '^%d+$') ~= nil))",
@@ -55,7 +55,8 @@ export function generateLuaPlugin(commands = []) {
     `  for _, t in ipairs(${luaTargets(targets.speedMasters)}) do`,
     '    local m = ShowData().Masters.Speed[t[1]]',
     "    local refs = m and rawlen(m:GetReferences() or {}) or 0",
-    "    local default = m and string.match(string.lower(m.Name), '^speed%s*%d+$') and refs == 0 and math.abs(m:GetFader({}) - 50) < 0.01",
+    '    local _, level = pcall(function() return m:GetFader({}) end)',
+    "    local default = m and string.match(string.lower(m.Name), '^speed%s*%d+$') and refs == 0 and type(level) == 'number' and math.abs(level - 50) < 0.01",
     "    if not m then found[#found + 1] = 'Speed master ' .. t[1] .. ' not found'",
     "    elseif not own(m.Name, t[2]) and not default then found[#found + 1] = 'Speed master ' .. t[1] .. ' is in use (' .. m.Name .. ')' end",
     '  end',
@@ -94,7 +95,11 @@ function escapeXml(value = '') {
 }
 
 /** Import wrapper: put the .xml and the .lua together in the plugins folder. */
-export function generatePluginXml({ pluginName = 'Disco Pilot Build', luaFileName = 'DiscoPilot.lua' } = {}) {
+// The build export's files. The live layout plugin is "DiscoPilot" (liveLayout.js): the two must
+// never share a file name, or one replaces the other and importing the wrong one runs a build.
+export const BUILD_PLUGIN_FILE = 'DiscoPilotBuild'
+
+export function generatePluginXml({ pluginName = 'Disco Pilot Build', luaFileName = `${BUILD_PLUGIN_FILE}.lua` } = {}) {
   return [
     '<?xml version="1.0" encoding="UTF-8"?>',
     '<GMA3 DataVersion="2.0.0.0">',

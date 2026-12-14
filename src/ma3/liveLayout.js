@@ -26,6 +26,20 @@ import { GENRES } from './commands.js'
 
 export const LIVE_PORT = 9124 // shared with the show import (reader.js)
 export const PRESS_ADDRESS = '/dp/press'
+
+const plainAddress = (a) => String(a ?? '').trim().toLowerCase().replace(/^::ffff:/, '')
+
+/**
+ * May a press from this sender address be carried out? Only the connected
+ * console and this machine may press: anyone else on the network could
+ * otherwise black out the show.
+ */
+export function pressFromAllowed(from, { consoleHost = '', localAddresses = [] } = {}) {
+  const sender = plainAddress(from)
+  if (!sender) return false
+  if (sender === '::1' || sender.startsWith('127.')) return true
+  return sender === plainAddress(consoleHost) || localAddresses.some((a) => plainAddress(a) === sender)
+}
 export const BUILT_ADDRESS = '/dp/built'
 export const PLUGIN_NAME = 'DiscoPilot'
 export const KEEPALIVE_MS = 10000
@@ -92,6 +106,14 @@ export const TILES = (() => {
 /** The console font is Latin-1 and the text travels inside a quoted command. */
 function tileText(text) {
   return String(text ?? '').replace(/[^\x20-\x7e\xa0-\xff]/g, '').replace(/["|\\]/g, '').trim().slice(0, 24)
+}
+
+/**
+ * What the layout shows: the engine state with the tempo last sent to the
+ * console, not the detector's median, so the tempo hold also holds the tile.
+ */
+export function layoutView(engineState = {}, extras = {}) {
+  return { ...engineState, ...extras, bpm: engineState.bpmSent ?? 0 }
 }
 
 /**

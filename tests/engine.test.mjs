@@ -4,6 +4,7 @@ import { createLightingEngine, listActions, lookHoldBeats, movementBpm } from '.
 import { buildShowPlan } from '../src/ma3/showPlan.js'
 import { getProfile } from '../src/profiles/genreProfiles.js'
 import { sectionRow } from '../src/engine/looks.js'
+import { TILES, layoutView, statusCommand, tileStates } from '../src/ma3/liveLayout.js'
 
 // The old 24-cue layout, kept as the fallback (`looks: 'cues'`); the layered engine is tested below.
 const plan = buildShowPlan({
@@ -199,6 +200,11 @@ test('blackout turns everything off and nothing leaks until restore', () => {
   engine.triggerDrop()
   engine.nextLook()
   assert.deepEqual(take().filter((c) => !c.startsWith('Off')), [])
+  // A console that returns during blackout is told again to stay dark, and nothing else.
+  engine.resync()
+  const again = take()
+  for (const n of [901, 902, 903, 906, 907]) assert.ok(again.includes(`Off Sequence ${n}`), `resync: Off ${n}`)
+  assert.deepEqual(again.filter((c) => !c.startsWith('Off')), [])
   engine.setBlackout(false)
   const on = take()
   assert.ok(on.some((c) => c.startsWith('Goto Sequence 901 Cue 2'))) // edm was remembered
@@ -896,4 +902,56 @@ test('drops: the manual Drop button is a full, confirmed drop', () => {
   assert.equal(cmds[0], 'On Sequence 908', 'hit')
   assert.ok(cmds.includes('On Sequence 907'), 'strobe')
   assert.equal(engine.getState().dropConfirmed, true)
+})
+
+test('the layout BPM tile follows the tempo sent, so a wobbling detector does not flood the console', () => {
+  const { engine, sent, advance } = rig()
+  engine.start()
+  const bpmTile = TILES.findIndex((t) => t.id === 'bpm')
+  let shown = tileStates(layoutView(engine.getState()))
+  let tileUpdates = 0
+  // 60 s of detector output wobbling between 127 and 129.9, ten frames a second; the layout ticks once a second.
+  for (let i = 1; i <= 600; i += 1) {
+    advance(100)
+    engine.onFrame(frame({ bpm: 127 + ((i * 7919) % 30) / 10 }))
+    if (i % 10 === 0) {
+      const states = tileStates(layoutView(engine.getState()))
+      if (statusCommand(states, shown) && states[bpmTile] !== shown[bpmTile]) tileUpdates += 1
+      shown = states
+    }
+  }
+  const tempoCommands = sent.filter((s) => s.action === 'bpm').length - 1 // after the one at start
+  assert.ok(tempoCommands <= 5, `${tempoCommands} tempo commands`)
+  assert.ok(tileUpdates <= tempoCommands, `${tileUpdates} tile updates for ${tempoCommands} tempo commands`)
+  assert.match(shown[bpmTile], new RegExp(`${engine.getState().bpmSent} BPM`))
+})
+
+test('tempo: a detector flipping between a tempo and its half sends no command per flip', () => {
+  const { engine, sent, advance } = rig()
+  engine.start()
+  engine.onFrame(frame({ bpm: 128 }))
+  advance(6000)
+  engine.onFrame(frame({ bpm: 128 }))
+  sent.splice(0)
+  // 128 and 64 swap every 1.5 s for a minute.
+  for (let i = 1; i <= 600; i += 1) {
+    advance(100)
+    engine.onFrame(frame({ bpm: Math.floor(i / 15) % 2 ? 64 : 128 }))
+  }
+  const beats = sent.filter((s) => s.action === 'bpm').map((s) => s.command)
+  assert.ok(beats.length <= 5, `${beats.length} beat commands`)
+  assert.ok(beats.every((c) => c.endsWith('BPM 128')), beats.join(', '))
+  // Half time that holds is a real change: sent once it has lasted 8 s, not before. (2 s of the
+  // full tempo first, so the minute's last stretch of half time is out of the median window.)
+  for (let i = 1; i <= 20; i += 1) { advance(100); engine.onFrame(frame({ bpm: 128 })) }
+  sent.splice(0)
+  const start = sent.length
+  let firstAt = null
+  for (let i = 1; i <= 120; i += 1) {
+    advance(100)
+    engine.onFrame(frame({ bpm: 64 }))
+    if (firstAt == null && sent.some((s) => s.command.endsWith('BPM 64'))) firstAt = i * 100
+  }
+  assert.ok(sent.length > start)
+  assert.ok(firstAt >= 8000 && firstAt <= 10500, `half time sent after ${firstAt} ms`)
 })

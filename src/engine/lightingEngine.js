@@ -44,6 +44,7 @@ const BPM_HOLD_MS = 5000 // small changes are sent at most this often
 const BPM_JUMP = 8 // a change this big is a new track: send it at once
 const BPM_WINDOW_MS = 2000 // the tempo sent is the median of this much detector output
 const BPM_RESYNC_MS = 15000
+const BPM_OCTAVE_HOLD_MS = 8000 // half or double the tempo sent counts as new only after this long
 const DROP_PULSE_BEATS = 16
 const HIT_MIN_MS = 180
 // ponytail: guessed, not tuned. The bar tracker's downbeat confidence (0.25 is chance) above which
@@ -109,6 +110,7 @@ export function createLightingEngine({
     lastBpmSent: null,
     lastMoveBpmSent: null,
     lastBpmSentAt: 0,
+    octaveSince: null, // when the tempo first read as half or double the one sent
     active: {}, // sequence key → on?
     moverMode: 'circle',
     lastMoverRotateAt: 0,
@@ -182,9 +184,20 @@ export function createLightingEngine({
 
   function sendBpm({ force = false } = {}) {
     const profile = getProfile(state.genre || fallbackGenre)
-    const bpm = effectiveBpm()
+    let bpm = effectiveBpm()
     if (!Number.isFinite(bpm) || bpm <= 0) return
     const t = now()
+    // Detectors flip between a tempo and its half or double (128 and 64): that is the same
+    // music, so hold the tempo sent unless the other reading lasts. Also when a layer's rate
+    // change forces a send; a tapped tempo is never held.
+    let held = false
+    const last = state.lastBpmSent
+    const octave = state.manualBpm == null && last != null && [0.5, 2].some((r) => Math.abs(bpm / (last * r) - 1) < 0.04)
+    if (!octave) state.octaveSince = null
+    else {
+      state.octaveSince ??= t
+      if (t - state.octaveSince < BPM_OCTAVE_HOLD_MS) { bpm = last; held = true }
+    }
     if (!force) {
       const change = state.lastBpmSent == null ? Infinity : Math.abs(bpm - state.lastBpmSent)
       const since = t - state.lastBpmSentAt
@@ -204,12 +217,30 @@ export function createLightingEngine({
       emit('bpm:move', plan ? speedMasterBpm(plan.speedMasters.move, move) : '', { bpm: move })
     }
     state.lastBpmSent = bpm
+    if (!held) state.octaveSince = null
     state.lastMoveBpmSent = move
     state.lastBpmSentAt = t
   }
 
   function layered() {
     return plan?.mode === 'layers'
+  }
+
+  // Everything the app switches, off, in either layout. The operator's extra "blackout" command is
+  // not part of it: it may be a toggle, so it goes out only when blackout starts.
+  function sendDark() {
+    if (layered()) {
+      state.layerSent = {}
+      for (const key of ['hit', 'strobe', 'beam', 'dimmer', 'movement', 'position', 'colour', 'base']) {
+        setSequence(key, false, { force: true })
+      }
+      return
+    }
+    for (const key of ['hit', 'pulse', 'circle', 'pan', 'tilt', 'base']) {
+      setSequence(key, false, { force: true })
+    }
+    const looks = sequenceNumber('looks')
+    emit('off:looks', looks == null ? '' : sequenceOff(looks))
   }
 
   function effectiveBpm() {
@@ -461,7 +492,9 @@ export function createLightingEngine({
 
     /** Re-assert the complete state — after a console restart or a lost packet. */
     resync() {
-      if (!state.running || state.blackout) return
+      if (!state.running) return
+      // A console that comes back during blackout must stay dark.
+      if (state.blackout) { sendDark(); return }
       const genre = state.lockedGenre ?? state.genre ?? fallbackGenre
       state.genre = GENRES.includes(genre) ? genre : fallbackGenre
       state.lastBpmSent = null
@@ -618,18 +651,7 @@ export function createLightingEngine({
       if (next) {
         state.blackout = true
         if (hitTimer) { clearTimer(hitTimer); hitTimer = null }
-        if (layered()) {
-          state.layerSent = {}
-          for (const key of ['hit', 'strobe', 'beam', 'dimmer', 'movement', 'position', 'colour', 'base']) {
-            setSequence(key, false, { force: true })
-          }
-        } else {
-          for (const key of ['hit', 'pulse', 'circle', 'pan', 'tilt', 'base']) {
-            setSequence(key, false, { force: true })
-          }
-          const looks = sequenceNumber('looks')
-          emit('off:looks', looks == null ? '' : sequenceOff(looks))
-        }
+        sendDark()
         emit('blackout', '')
       } else {
         state.blackout = false
@@ -646,6 +668,8 @@ export function createLightingEngine({
         lockedGenre: state.lockedGenre,
         variant: state.variant,
         bpm: effectiveBpm(),
+        // The tempo last sent to the console: the held value, steady while the detector wobbles.
+        bpmSent: state.lastBpmSent == null ? null : Math.round(state.lastBpmSent),
         moverMode: state.moverMode,
         active: { ...state.active },
         blackout: state.blackout,
