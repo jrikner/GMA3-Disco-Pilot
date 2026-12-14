@@ -1241,6 +1241,20 @@ test('stop during a strobe switches it off once; stop with no strobe sends nothi
   assert.deepEqual(sent, [])
 })
 
+test('stop from a verse sends nothing; a resync after the strobe bars re-sends the strobe Off', () => {
+  const verse = quietRig()
+  verse.engine.stop()
+  verse.advance(60_000)
+  assert.deepEqual(verse.sent, [])
+  const { engine, sent, run } = quietRig([{ until: 5000, section: 'verse' }, { until: Infinity, section: 'drop' }])
+  run(1000)
+  run(20_000) // the strobe bars run out (its Off may have been dropped by a shut gate or a lost console)
+  assert.equal(engine.getState().active.strobe, false)
+  sent.length = 0
+  engine.resync() // the dashboard does this when the gate reopens or the console answers again
+  assert.ok(sent.some((s) => s.action === 'off:strobe'), sent.map((s) => s.command).join(' · '))
+})
+
 test('a new plan while a strobe runs switches it off through the old plan', () => {
   const { engine, sent, run } = quietRig([{ until: 5000, section: 'verse' }, { until: Infinity, section: 'drop' }])
   run(1000)
