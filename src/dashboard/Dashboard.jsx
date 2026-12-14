@@ -336,7 +336,7 @@ export default function Dashboard() {
               Tempo
               {dropFlash && <span className={`${styles.badge} ${styles.badgeOrange}`} style={{ marginLeft: 8 }}>Drop</span>}
             </h2>
-            <span className={styles.footnote} aria-live="polite">{stage.section && `Section: ${stage.section}`}</span>
+            <span className={styles.footnote} aria-live="polite">{stage.section && `Section: ${stage.section === 'drop' && !stage.dropConfirmed ? 'drop (unsure)' : stage.section}`}</span>
           </div>
           <button
             className={`${styles.btnSmall} ${live.isCapturing ? styles.btnOn : styles.btnAccent}`}

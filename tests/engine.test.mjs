@@ -854,6 +854,8 @@ test('drops: a confirmed drop strobes for the genre\'s strobe bars and fires the
   assert.equal(off.at(-1) - on[0], sectionRow('edm', 'drop').strobeBars * 2000, `strobe off at ${off}`)
   const hits = sent.filter((s) => s.action === 'on:hit').map(at)
   assert.deepEqual(hits, [16000], `hits at ${hits}`)
+  assert.ok(seen.filter((f) => f.ms >= 16000 && f.ms < 30000).every((f) => f.state.dropConfirmed), 'the state says the drop is confirmed')
+  assert.equal(seen.find((f) => f.ms === 32000).state.dropConfirmed, false, 'and not after it')
   const verseAfter = seen.find((f) => f.ms === 32000).state.layers
   assert.equal(verseAfter.movement.rate, sectionRow('edm', 'verse', 1).movement.rate, 'the verse steps up after the confirmed drop')
 })
