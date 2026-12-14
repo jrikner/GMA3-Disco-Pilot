@@ -16,13 +16,16 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
+import net from 'node:net'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const wav = path.join(root, 'public/test-audio/bpm125-drop-validation.wav')
 const shots = process.env.E2E_SHOTS || ''
 const listenSeconds = Number(process.env.E2E_LISTEN_SECONDS || 50)
 
-const server = await preview({ root, preview: { port: 4179, strictPort: true }, logLevel: 'error' })
+// A free port, so another tool on the old fixed one cannot stop the test.
+const port = await new Promise((resolve) => { const s = net.createServer().listen(0, () => { const p = s.address().port; s.close(() => resolve(p)) }) })
+const server = await preview({ root, preview: { port, strictPort: true }, logLevel: 'error' })
 const browser = await chromium.launch({
   headless: true,
   executablePath: process.env.E2E_CHROMIUM || undefined,
@@ -110,7 +113,7 @@ const osc = () => page.evaluate(() => window.__osc.map((m) => ({ address: m.addr
 
 try {
   // ── Setup flow ────────────────────────────────────────────────────────────
-  await page.goto('http://localhost:4179/')
+  await page.goto(`http://localhost:${port}/`)
   await page.getByRole('button', { name: 'Get Started' }).click()
   await page.getByPlaceholder('192.168.1.100').fill('192.168.1.50')
   await page.getByRole('button', { name: 'Test Connection' }).click()
