@@ -350,7 +350,7 @@ export const PREVIEW_RECHECK_EVERY = 40
  * `run(list, offset)` sends commands; `inPreview()` asks the console; `sendOff()`
  * sends Preview Off when a build stops after Preview On went out.
  */
-export async function runBuild(commands, { run: execute, inPreview: query, sendOff = async () => {} }) {
+export async function runBuild(commands, { run: execute, inPreview: query, sendOff = async () => false }) {
   const run = async (part, offset) => {
     try { return await execute(part, offset) }
     catch (error) { return { success: false, sent: 0, error: error.message } }
@@ -365,9 +365,13 @@ export async function runBuild(commands, { run: execute, inPreview: query, sendO
   const first = await run(commands.slice(0, 1), 0)
   // A build cut short must not leave the console in Preview.
   const rescue = async (sent, error) => {
-    try { await sendOff(sent) }
-    catch { return { success: false, sent, error: `${error || 'Stopped.'} Check Preview and EditRecipe on the console. Cleanup failed.` } }
-    return { success: false, sent, error }
+    let result
+    try { result = await sendOff(sent) }
+    catch { result = false }
+    if (result === false || result?.success === false) {
+      return { success: false, sent, cleanupFailed: true, error: `${error || 'Stopped.'} Preview Off could not be sent. Check Preview and EditRecipe on the original console before continuing.` }
+    }
+    return { success: false, sent, error: error || 'Stopped.' }
   }
   if (!first.success) return first.sent ? rescue(first.sent, first.error) : first
   if (await inPreview() !== true) {
@@ -378,7 +382,7 @@ export async function runBuild(commands, { run: execute, inPreview: query, sendO
   while (sent < commands.length) {
     // One lost answer is not a reason to stop half way: ask once more before giving up.
     if (sent > 1 && await inPreview() !== true && await inPreview() !== true) {
-      return rescue(sent, `The console left Preview during the build, so it stopped after ${sent} of ${commands.length} commands and sent Preview Off. Check the console before sending again.`)
+      return rescue(sent, `The console left Preview during the build or stopped responding. Stopped after ${sent} of ${commands.length} commands. Check the console before sending again.`)
     }
     const part = await run(commands.slice(sent, sent + PREVIEW_RECHECK_EVERY), sent)
     sent += part.sent
@@ -388,7 +392,7 @@ export async function runBuild(commands, { run: execute, inPreview: query, sendO
   if (await inPreview() !== false) {
     // UDP sends succeed into a closed port: only an answer after Preview Off says the console took the build
     // (onPC 2.5.1.1 quit 3.5 minutes into a build and the remaining commands still "sent").
-    return rescue(commands.length, `All ${commands.length} commands were sent, but the console did not answer after the build or did not confirm it left Preview. Preview Off was sent again: check that grandMA3 is running, that Preview is off, and read the show again.`)
+    return rescue(commands.length, `All ${commands.length} commands were sent, but the console did not answer after the build or did not confirm it left Preview. Check that grandMA3 is running, that Preview is off, and read the show again.`)
   }
   return { success: true, sent }
 }

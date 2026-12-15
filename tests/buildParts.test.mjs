@@ -258,6 +258,20 @@ test('Stop inside an edit recipe pair still sends the toggle, past the stopped r
   }
 })
 
+test('Stop after Preview On reports a rejected Preview Off without suggesting a retry', async () => {
+  for (const reject of [() => false, () => ({ success: false }), () => { throw Error('offline') }]) {
+    const { io } = fakeConsole()
+    let attempts = 0
+    io.run = async () => ({ success: false, sent: 1 })
+    io.sendOff = async () => { attempts++; return reject() }
+    const result = await sendInParts(commandsOf(session), io)
+    assert.equal(attempts, 1)
+    assert.equal(result.success, false)
+    assert.match(result.error, /Preview Off could not be sent/)
+    assert.doesNotMatch(result.error, /undefined|Send again|Parts before/)
+  }
+})
+
 test('a sequence bigger than the part limit is one part, and the plan warns', () => {
   const big = splitParts(commandsOf(session), { max: 500 })
   assert.ok(big.warnings.some((w) => /^Sequence \d+ alone is \d+ commands, more than the 500/.test(w)), big.warnings.join(' '))

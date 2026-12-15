@@ -263,16 +263,19 @@ export async function sendInParts(commands, { readConsole, pause = async () => {
     const sendOff = async (sentCount) => {
       if (part.commands.slice(0, sentCount).filter((c) => c === 'EditRecipe').length % 2) {
         // Not through `run`: after a Stop it sends nothing more. `send` goes out regardless, as Preview Off does.
-        const left = (await io.send?.('EditRecipe'))?.success
+        let left = false
+        try { left = (await io.send?.('EditRecipe'))?.success }
+        catch { /* Still attempt Preview Off through the guarded transport. */ }
         mode = left ? ' It stopped in edit recipe mode, so EditRecipe was sent once more to leave it: check the console.'
           : ' It stopped in edit recipe mode and EditRecipe could not be sent to leave it: leave edit recipe mode on the console before sending again.'
       }
-      await io.sendOff?.()
+      return io.sendOff ? io.sendOff() : false
     }
     const result = await runBuild(part.commands, { ...io, sendOff })
     sent += result.sent ?? 0
     if (!result.success) {
-      return fail(`${name} failed: ${result.error}${mode} Parts before it are complete on the console; Send again resumes from the first incomplete sequence.`, { sent, parts: parts.length, done: i })
+      const resume = result.cleanupFailed || mode ? '' : ' Send again resumes from the first incomplete sequence.'
+      return fail(`${name} failed: ${result.error || 'Stopped.'}${mode}${resume}`, { sent, parts: parts.length, done: i })
     }
     await pause(pauseMs)
     const after = await readConsole(commands)
