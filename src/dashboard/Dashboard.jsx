@@ -244,6 +244,15 @@ export default function Dashboard() {
 
   // ── Keyboard ──────────────────────────────────────────────────────────────
 
+  // Ignoring repeated shortcuts still allows Chromium to click a focused
+  // button on every Enter keydown. Keep Blackout and other actions latched
+  // until a new press, including buttons in the operator tools portal.
+  function preventRepeatedActivation(event) {
+    if (event.repeat && event.key === 'Enter' && event.target.tagName === 'BUTTON') {
+      event.preventDefault()
+    }
+  }
+
   const keyHandlerRef = useRef(null)
   keyHandlerRef.current = (event) => {
     if (!acceptsShortcut(event)) return
@@ -280,7 +289,7 @@ export default function Dashboard() {
   const header = listening ? { text:'Manual · Output disarmed', dot:'offline' } : rehearsal ? { text: 'Rehearsal · Offline', dot: 'offline' } : consoleHeader({ ...consoleStatus, reachable: osc.reachable, lastError: consoleStatus.lastError || osc.lastError, gateOk: armed })
 
   return (
-    <div className={styles.dashboard} data-compact={compact}>
+    <div className={styles.dashboard} data-compact={compact} onKeyDownCapture={preventRepeatedActivation}>
       <header className={styles.topBar}>
         <span className={styles.appTitle}>{session.name || 'Disco Pilot'}</span>
 
