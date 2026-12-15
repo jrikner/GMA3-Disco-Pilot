@@ -37,7 +37,8 @@ try {
     const reply = (address, args) => setTimeout(() => {
       for (const listener of listeners) listener({ address, args, from: '127.0.0.1' })
     }, 10)
-    const dump = JSON.stringify(fixture.dump)
+    // Match the Lua reader's chunk size, including preset reference lists.
+    const chunks = JSON.stringify(fixture.dump).match(/.{1,1200}/g)
     window.electronAPI = {
       oscConnect: async () => ({ success: true, localAddresses: ['127.0.0.1'] }),
       oscStartReceive: async () => ({ success: true }),
@@ -49,7 +50,8 @@ try {
         const read = cmd.match(/f\('[^']+',\d+,'(\w+)'/)
         if (ping) reply('/dp/ping', [ping[1], '2.5.1.1', 'false', 'rehearsal'])
         if (read) {
-          const respond = () => reply('/dp/import', [read[1], 1, 1, dump])
+          const respond = () => chunks.forEach((chunk, i) =>
+            reply('/dp/import', [read[1], i + 1, chunks.length, chunk]))
           if (window.delayRead) window.lateReply = respond
           else respond()
         }
