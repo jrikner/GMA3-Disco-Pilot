@@ -19,7 +19,7 @@ export function recipeFixture(session,show) {
     v:1,show,preview:false,seqRange:[901,1200],seqUsed:seq.map(s=>s.no),seq,
     speed:names(targets.speedMasters).map(m=>({...m,refs:0,fader:50})),
     mat:names(targets.matricks),matSize:1000,presetPools:[1,2,3,4,21],
-    presets:names(targets.presets).map(p=>{const [pool,no]=p.no.split('.').map(Number);return {pool,no,name:p.name,d:1}}),
+    presets:names(targets.presets).map(p=>{const [pool,no]=p.no.split('.').map(Number);return {pool,no,name:p.name,d:1,users:[]}}),
     groups:plan.groups.map((name,i)=>({name,no:i+1,n:1,t:[[1,1]]})),
     types:[{name:'Wash',attrs:['Dimmer','Pan','Tilt','ColorRGB_R','ColorRGB_G','ColorRGB_B']}],pos:[],color:[],
   }

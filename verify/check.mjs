@@ -71,7 +71,7 @@ function dumpOf(c, [lo, hi]) {
     seqUsed: inBlock(c.seq), seq: inBlock(c.seq).map((no) => ({ no, name: c.seq[no], cues: 1, lines: 1, mats: 0 })),
     mat: inBlock(c.mat).map((no) => ({ no, name: c.mat[no] })), matSize: 1000,
     // the preset pools Build stores in, each read over the same block; the group the recipes select
-    presets: Object.entries(c.pre).map(([ref, name]) => ({ pool: Number(ref.split('.')[0]), no: Number(ref.split('.')[1]), name, d: 1 }))
+    presets: Object.entries(c.pre).map(([ref, name]) => ({ pool: Number(ref.split('.')[0]), no: Number(ref.split('.')[1]), name, d: 1, users: [] }))
       .filter((p) => p.no >= lo && p.no <= hi), presetPools: Object.values(PRESET_POOLS),
     groups: GROUPS.map((g, i) => ({ no: i + 1, name: g.maGroupName })),
     speed: Array.from({ length: 16 }, (_, i) => {

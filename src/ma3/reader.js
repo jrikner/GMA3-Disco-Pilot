@@ -27,7 +27,35 @@ export const IMPORT_PORT = 9124
 export const PING_ADDRESS = '/dp/ping'
 const SOURCE_PIECE = 900
 
+// Shared with the exported plugin. Do not equate an unreadable reference
+// list, an unknown owner or another data pool with an unused preset.
+export const PRESET_USERS_LUA = String.raw`
+local function presetUsers(p)
+  local ok, users = pcall(function()
+    local refs = p:GetReferences()
+    if refs == nil then return {} end
+    if type(refs) ~= 'table' then return nil end
+    local owners, seen = {}, {}
+    local sequences = DataPool().Sequences
+    for _, ref in pairs(refs) do
+      local obj = ref
+      for depth = 1, 8 do
+        if obj:GetClass() == 'Sequence' then break end
+        obj = obj:Parent()
+      end
+      local n = obj.No
+      if type(n) ~= 'number' or n < 1 or n ~= math.floor(n) or sequences[n] ~= obj then return nil end
+      if not seen[n] then owners[#owners + 1] = n seen[n] = true end
+    end
+    table.sort(owners)
+    return owners
+  end)
+  if ok then return users end
+end
+`
+
 const READER_LUA = String.raw`
+${PRESET_USERS_LUA}
 local host, port, token, seqFrom, seqTo = ...
 local seqLo, seqHi = math.min(901, seqFrom or 901), math.max(1200, seqTo or 1200)
 local socket = require('socket')
@@ -259,7 +287,9 @@ local function read()
         if p then
           local d = nil
           pcall(function() d = GetPresetData(p, false, false).count end)
-          push(presets, { pool = k, no = i, name = p.Name, d = d })
+          local users
+          if k == 2 or k == 4 then users = presetUsers(p) end
+          push(presets, { pool = k, no = i, name = p.Name, d = d, users = users })
         end
       end
       push(presetPools, k)

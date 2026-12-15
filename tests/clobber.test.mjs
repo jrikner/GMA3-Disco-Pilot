@@ -508,7 +508,7 @@ test('the Lua plugin runs the same check and refuses on a clash', { skip: !hasLu
   // A changed palette: the app's own RGB preset with an old label is rebuilt over; anything else is refused, as in checkTargets.
   const rgb = scriptTargets(commandsOf(free)).presets.find((p) => /^DP RGB /.test(p.label))
   const [rgbPool, rgbNo] = rgb.no.split('.')
-  const atRgb = (name) => run([], defaults, { presets: `{ [1] = {}, [2] = {}, [4] = {}, [21] = {}, [${rgbPool}] = { [${rgbNo}] = { Name = '${name}' } } }` })
+  const atRgb = (name) => run([], defaults, { presets: `{ [1] = {}, [2] = {}, [4] = {}, [21] = {}, [${rgbPool}] = { [${rgbNo}] = { Name = '${name}', GetReferences = function() return nil end } } }` })
   for (const name of ['DP RGB 11/41/100 mix', 'DP RGB 11/41/100 mix#2', 'DP Full']) assert.match(atRgb(name), /SENT [1-9]\d*/, name)
   for (const name of ['Operator red', 'DP', 'dp x', 'DPX 1', 'DP RGB 1/2 mix', 'DP RGB 1/2/3 mixer', 'DP Fullish']) {
     assert.equal(isOwnPresetName(name), false, name)

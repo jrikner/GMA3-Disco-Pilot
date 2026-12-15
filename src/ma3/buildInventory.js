@@ -1,4 +1,4 @@
-import { isOwnName, readProblems, speedMasterUntouched } from './clobber.js'
+import { isOwnName, isOwnPresetName, privatePreset, readProblems, speedMasterUntouched } from './clobber.js'
 
 const pools = { sequences: 'seq', speedMasters: 'speed', matricks: 'mat', presets: 'presets' }
 const kinds = Object.keys(pools)
@@ -17,6 +17,7 @@ function presetReferenceSnapshot(dump, ref) {
   const matches = Array.isArray(rows) ? rows.filter(row => row?.no === no) : []
   if (matches.length !== 1 || typeof matches[0].name !== 'string') return null
   const { name, m, ty, gr, c } = matches[0]
+  if (isOwnPresetName(name)) return null
   if ([ty, gr, c].some(values => values != null && !Array.isArray(values))) return null
   return JSON.stringify([name, m, ty?.slice().sort(), gr?.slice().sort(), c?.slice().sort()])
 }
@@ -98,11 +99,14 @@ export function inventoryRemoval(inventory, endpoint, dump) {
   // Never delete dependencies of a changed sequence or reset its masters.
   if (unowned(inventory, endpoint, dump, inventory.targets).length) return []
   const seq = present('sequences', sequences)
+  const owners = new Set(seq.map(row => row.no))
+  const deleting = present('presets', presets)
+  if (deleting.some(({ no }) => !privatePreset(lookup(dump, 'presets', no), owners))) return []
   return [
     ...seq.map(({ no }) => `Off Sequence ${no}`),
     ...seq.map(({ no }) => `Delete Sequence ${no} /NoConfirmation`),
     ...present('matricks', matricks).map(({ no }) => `Delete MAtricks ${no} /NoConfirmation`),
-    ...present('presets', presets).map(({ no }) => `Delete Preset ${no} /NoConfirmation`),
+    ...deleting.map(({ no }) => `Delete Preset ${no} /NoConfirmation`),
     ...present('speedMasters', speedMasters).flatMap(({ no }) => [`Label Master 3.${no} "Speed${no}"`, `Master 3.${no} At BPM 60`]),
   ]
 }

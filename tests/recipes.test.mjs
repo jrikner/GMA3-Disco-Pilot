@@ -186,7 +186,7 @@ test('an earlier build\'s presets (another palette, another slot) are the app\'s
   const targets = scriptTargets(commandsOf(sessions[0]))
   const colour = targets.presets.find((p) => p.no.startsWith('4.'))
   const [pool, no] = colour.no.split('.').map(Number)
-  const older = { ...dump, presets: [{ pool, no, name: 'DP RGB 1/2/3 mix' }, { pool: 1, no: 999, name: 'DP Strobe' }] }
+  const older = { ...dump, presets: [{ pool, no, name: 'DP RGB 1/2/3 mix', users: [] }, { pool: 1, no: 999, name: 'DP Strobe' }] }
   assert.equal(checkTargets(older, targets).status, 'passed')
   const removal = removalCommands(plan, older)
   assert.ok(removal.includes(`Delete Preset ${colour.no} /NoConfirmation`))

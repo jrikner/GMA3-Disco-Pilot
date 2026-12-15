@@ -253,7 +253,8 @@ export async function sendInParts(commands, { readConsole, pause = async () => {
   let sent = 0
   for (const [i, part] of parts.entries()) {
     const name = parts.length > 1 ? `Part ${i + 1} of ${parts.length}` : 'The build'
-    const check = checkTargets(read.dump, scriptTargets(part.commands))
+    // Repeated definitions can still be in use by another part of this build.
+    const check = checkTargets(read.dump, { ...scriptTargets(part.commands), sequences: targets.sequences })
     if (check.status !== 'passed') {
       return fail(`${name} was not sent: the console changed since the check. ${check.problems.join(' ')}`, { sent, parts: parts.length, done: i })
     }

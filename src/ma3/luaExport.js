@@ -8,6 +8,7 @@
  * refuses to build if anything of the operator's is in the way.
  */
 
+import { PRESET_USERS_LUA } from './reader.js'
 import { PRESET_LABELS, isOwnPresetName, scriptProblems, scriptTargets } from './clobber.js'
 
 function luaString(text) {
@@ -45,10 +46,13 @@ export function generateLuaPlugin(commands = []) {
     '',
     "local function inPreview() return Programmer():Parent().Name == 'Preview' end",
     '',
+    PRESET_USERS_LUA,
     'local function clashes()',
+    '  local replacing = {}',
     '  local found = {}',
     `  for _, t in ipairs(${luaTargets(targets.sequences)}) do`,
     '    local s = DataPool().Sequences[t[1]]',
+    '    if s and own(s.Name, t[2]) then replacing[t[1]] = true end',
     "    if s and not own(s.Name, t[2]) then found[#found + 1] = 'Sequence ' .. t[1] .. ' holds ' .. tostring(s.Name) end",
     '  end',
     ...(targets.matricks.length ? [
@@ -61,9 +65,20 @@ export function generateLuaPlugin(commands = []) {
       '    end',
       '  end',
     ] : []),
+    ...targets.presetRefs.map(ref => {
+      const [pool, no] = ref.split('.')
+      return `  do local pools = DataPool().PresetPools local pool = pools and pools[${pool}] local p = pool and pool[${no}] if not p or type(p.Name) ~= 'string' or ownPreset(p.Name) then found[#found + 1] = 'Preset ${ref} must be an operator preset' end end`
+    }),
+    '  local function privatePreset(p)',
+    '    local users = presetUsers(p)',
+    '    if not users then return false end',
+    '    for _, n in ipairs(users) do if not replacing[n] then return false end end',
+    '    return true',
+    '  end',
     ...targets.presets.map((t) => {
       const [pool, no] = t.no.split('.')
-      return `  do local pools = DataPool().PresetPools local pool = pools and pools[${pool}] local p = pool and pool[${no}] if not pool then found[#found + 1] = 'preset pool ${pool} could not be read' elseif p and not (own(p.Name, ${t.label == null ? 'nil' : luaString(t.label)})${t.label != null && isOwnPresetName(t.label) ? ' or ownPreset(p.Name)' : ''}) then found[#found + 1] = 'Preset ${t.no} holds ' .. tostring(p.Name) end end`
+      const users = pool === '2' || pool === '4' ? ` elseif p and not privatePreset(p) then found[#found + 1] = 'Preset ${t.no} has shared or unreadable references'` : ''
+      return `  do local pools = DataPool().PresetPools local pool = pools and pools[${pool}] local p = pool and pool[${no}] if not pool then found[#found + 1] = 'preset pool ${pool} could not be read' elseif p and not (own(p.Name, ${t.label == null ? 'nil' : luaString(t.label)})${t.label != null && isOwnPresetName(t.label) ? ' or ownPreset(p.Name)' : ''}) then found[#found + 1] = 'Preset ${t.no} holds ' .. tostring(p.Name)${users} end end`
     }),
     `  for _, t in ipairs(${luaTargets(targets.speedMasters)}) do`,
     '    local m = ShowData().Masters.Speed[t[1]]',

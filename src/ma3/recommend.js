@@ -257,7 +257,7 @@ export function uncoveredGroups(rec, groupNos) {
 }
 
 export function recommend(dump, show = DEFAULT_SHOW_CONFIG) {
-  const colors = recommendColors(dump)
+  const colors = recommendColors({ ...dump, color: (dump.color || []).filter(p => !isOwnPresetName(p.name)) })
   const groups = recommendGroups(dump)
   const ticked = groups.filter((g) => g.recommended).map((g) => g.no)
   // Never the app's own presets as positions: its movement presets are relative phasers.

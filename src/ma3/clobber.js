@@ -47,6 +47,16 @@ export function isOwnPresetName(name) {
   return PRESET_LABELS.some((label) => isOwnName(name, label)) || (rgb ? isOwnName(name, rgb) : false)
 }
 
+// Only colour and position can be mapped as inputs from another setup.
+// The current console read must resolve every reference to a sequence we
+// will replace or remove, never just a matching label or an old inventory.
+export function privatePreset(preset, sequences) {
+  if (preset.pool !== 2 && preset.pool !== 4) return true
+  const { users } = preset
+  return Array.isArray(users) && new Set(users).size === users.length &&
+    users.every(no => Number.isSafeInteger(no) && no > 0 && sequences.has(no))
+}
+
 const NAME = '"[^"]*"'
 const NUMBER = '-?\\d+(?:\\.\\d+)?'
 // Every command shape buildShowPlan writes between Preview On and Preview Off.
@@ -229,6 +239,7 @@ export function checkTargets(dump, targets) {
     else if (typeof master.fader !== 'number') unknown.push(`The level of speed master ${no} (${master.name}) was not read.`)
     else if (!speedMasterUntouched(master)) failed.push(`Speed master ${no} (${master.name}) has been moved (level ${master.fader}), so something may use it.`)
   }
+  const owned = new Set(targets.sequences.filter(({ no, label }) => isOwnName(names.get(no), label)).map(row => row.no))
   // The app's own presets: an empty slot or the app's label, in pools the reader read (`presets`).
   for (const { no, label } of targets.presets || []) {
     const [pool, index] = no.split('.').map(Number)
@@ -239,6 +250,8 @@ export function checkTargets(dump, targets) {
       const there = dump.presets.find((p) => p.pool === pool && p.no === index)
       if (there && !(isOwnName(there.name, label) || (label != null && isOwnPresetName(label) && isOwnPresetName(there.name)))) {
         failed.push(`Preset ${no} already holds "${there.name}".`)
+      } else if (there && !privatePreset(there, owned)) {
+        unknown.push(`Preset ${no} has shared or unreadable references. Choose another start number or check the preset on the console.`)
       }
     }
   }
@@ -250,7 +263,12 @@ export function checkTargets(dump, targets) {
     const [pool, index] = ref.split('.').map(Number)
     if (!known[pool]) unknown.push(`Preset ${ref} is not one the reader lists.`)
     else if (cut[pool] && !known[pool].some((p) => p.no === index)) unknown.push(`Could not read preset ${ref}: the console has more presets than the reader lists.`)
-    else if (!known[pool].some((p) => p.no === index)) failed.push(`Preset ${ref} is used but does not exist on the console.`)
+    else {
+      const matches = known[pool].filter(p => p.no === index)
+      if (!matches.length) failed.push(`Preset ${ref} is used but does not exist on the console.`)
+      else if (matches.length !== 1 || typeof matches[0].name !== 'string') unknown.push(`Preset ${ref} could not be identified.`)
+      else if (isOwnPresetName(matches[0].name)) failed.push(`Preset ${ref} belongs to a Disco Pilot build. Map an operator preset instead.`)
+    }
   }
   if (dump.groups) {
     for (const ref of targets.groups || []) {

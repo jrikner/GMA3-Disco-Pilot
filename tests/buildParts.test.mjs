@@ -45,7 +45,7 @@ function after(dump, commands) {
     if ((m = c.match(/^Label Master 3\.(\d+) "([^"]*)"$/))) speed.find((s) => s.no === Number(m[1])).name = m[2]
     if ((m = c.match(/^Store Preset (\d+)\.(\d+) /))) {
       const [pool, no] = [Number(m[1]), Number(m[2])]
-      if (!presets.some((p) => p.pool === pool && p.no === no)) presets.push({ pool, no, name: `Preset ${pool}.${no}`, d: 1 })
+      if (!presets.some((p) => p.pool === pool && p.no === no)) presets.push({ pool, no, name: `Preset ${pool}.${no}`, d: 1, users: [] })
     }
     if ((m = c.match(/^Label Preset (\d+)\.(\d+) "([^"]*)"$/))) presets.find((p) => p.pool === Number(m[1]) && p.no === Number(m[2])).name = m[3]
   }
@@ -361,4 +361,27 @@ test('a cut-short build resumes its passed parts only on the same connection', (
   assert.deepEqual(resumablePassed(record, record.script, 'b:8000#2'), [])
   assert.deepEqual(resumablePassed(record, 'Preview On\nX\nPreview Off', 'a:8000#1'), [])
   assert.deepEqual(resumablePassed(null, record.script, 'a:8000#1'), [])
+})
+
+test('multi-part rebuild accepts sibling dependencies and stops before overwriting a newly shared preset', async () => {
+  const commands = commandsOf(session)
+  const { state, io } = fakeConsole()
+  const first = await sendInParts(commands, io)
+  assert.ok(first.success, first.error)
+  assert.ok(first.parts > 1)
+  const targets = scriptTargets(commands)
+  const owner = targets.sequences.find(s => s.label === 'DP Colour').no
+  const colours = state.dump.presets.filter(p => p.pool === 4)
+  assert.ok(colours.length)
+  for (const p of colours) p.users = [owner]
+  const second = await sendInParts(commands, io)
+  assert.ok(second.success, second.error)
+  const total = state.parts
+  const colour = state.dump.presets.find(p => p.pool === 4)
+  colour.users = [owner, 999]
+  const blocked = await sendInParts(commands, io)
+  assert.equal(blocked.success, false)
+  assert.match(blocked.error, /shared or unreadable/)
+  assert.equal(state.parts, total)
+  assert.deepEqual(state.sent, [])
 })

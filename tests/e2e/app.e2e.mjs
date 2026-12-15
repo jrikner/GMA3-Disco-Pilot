@@ -99,7 +99,7 @@ await page.addInitScript(() => {
         ], groups: [{ no: 1, name: 'Movers', n:10, t:window.__hazard ? [[1,9],[2,1]] : [[1,10]] }, { no: 2, name: 'Pars', n:4, t:[[1,4]] }],
         color: [{ no: 3, name: 'Red' }], pos: [{ no: 1, name: 'Centre' }],
         seqUsed: [...seq.keys()], seq: [...seq.values()].map((x) => ({ no: x.no, name: x.name, cues: x.cueSet.size, mats: x.mats, lines: x.lines })),
-        mat: window.__missing ? [] : [...mat.values()], matSize: 1000, presets: [...presets.values()], presetPools: [1, 2, 3, 4, 21],
+        mat: window.__missing ? [] : [...mat.values()], matSize: 1000, presets: [...presets.values()].map(p => ({ ...p, users: [] })), presetPools: [1, 2, 3, 4, 21],
         speed: Array.from({ length: 16 }, (_, i) => ({ no: i + 1, name: masters.get(i + 1) ?? `Speed${i + 1}`, refs: 0, fader: 50 })),
       })
       if (cmd === 'Preview On') preview = true

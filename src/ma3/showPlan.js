@@ -26,7 +26,7 @@ import { programGroups } from '../engine/composition.js'
 import { colourEntryColors, colourIndex, genrePalette, NAMED_COLORS, nearestNamedColor } from './colourPlan.js'
 export { colourEntryColors, colourIndex, genrePalette, NAMED_COLORS, nearestNamedColor }
 import { groupRef, quote } from './commands.js'
-import { isOwnName, isOwnPresetName } from './clobber.js'
+import { isOwnName, isOwnPresetName, privatePreset } from './clobber.js'
 import {
   BEAM_DEFAULTS, BEAM_FLAGS, BEAM_POOL, COLOUR_POOL, COMPACT_MATRICKS, DIMMER_POOL, MATRICKS_POOL, MOVEMENT_POOL, STROBE, effectCue, poolCue,
 } from '../engine/looks.js'
@@ -517,7 +517,7 @@ export function removalCommands(plan, dump) {
   // The reader can include other setups further up the pool. Never scan to the end of its block.
   const refs = new Set(plan.presets.map((p) => p.ref))
   const presets = (dump?.presets || [])
-    .filter((p) => refs.has(`${p.pool}.${p.no}`) && isOwnPresetName(p.name))
+    .filter((p) => refs.has(`${p.pool}.${p.no}`) && isOwnPresetName(p.name) && privatePreset(p, sequences))
     .map((p) => `${p.pool}.${p.no}`)
   // A speed master Build claimed was default-named at its default level (the clobber check allows no other),
   // so it goes back to exactly that: "Speed n" at 60 BPM.
