@@ -22,6 +22,23 @@ Older direct-cue setups require a new Build. The app drops custom playback comma
 4. Save the setup again after building. Build ownership uses local records plus fresh show evidence. Another computer or a legacy setup may need a new verified build. Review replacements carefully. Uncertain and shared objects can be retained during removal. Existing layout plugin files need manual review before reinstallation.
 5. On the dashboard choose **Verify Console**. Verify the show and destination, then **ARM** sends the current look. A failed or timed-out read keeps playback disarmed. Resolve the cause and verify again.
 
+### Keep shared presets safe
+
+Map colours and positions to presets you maintain independently. If another setup uses a generated Disco Pilot preset, preserve the original until you have moved that dependency and checked the result. If the reader cannot identify the users of a preset, keep the occupied range intact. Choose a free range or inspect the references on the desk before continuing.
+
+After **Stop**, check the original console for Preview and EditRecipe mode. If Preview Off failed, resolve both states there before trying the build again. Check for partially stored objects even if the app sent the final command.
+
+### Export the two plugins
+
+In the Mac app, each export creates a new folder in Downloads. Check the folder shown beside the button you used. Keep each Lua file together with its matching XML file.
+
+| Action in Build | Files | Purpose |
+| --- | --- | --- |
+| **Export Lua Plugin to Downloads** | `DiscoPilotBuild.lua` and `DiscoPilotBuild.xml` | Build the recipe program |
+| **Export Plugin Files to Downloads** in the layout settings | `DiscoPilotDinner.lua` and `DiscoPilotDinner.xml` | Create the **Disco Pilot Dinner** layout |
+
+Export only saves files. If installation times out, check console history and the Plugins pool for `DiscoPilotDinner` before retrying. Leave an existing `DiscoPilot` installation in place until you have checked which setup uses it.
+
 ## Run and recover
 
 - **Blackout** clears superseded work and prioritises shutdown. Press B once. Press again to restore. Shortcuts ignore key repeats and text entry. The dashboard panic buttons remain available when shortcuts are suppressed.
