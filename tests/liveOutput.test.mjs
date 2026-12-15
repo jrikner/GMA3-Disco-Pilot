@@ -692,3 +692,34 @@ test('a late successful release cannot clear a newer pending release for the sam
   assert.deepEqual(output.getState().pending, [])
   output.disarm()
 })
+
+test('interrupted blackout lists the first dequeued release and the remaining shutdown without replay', async () => {
+  for (const cause of ['socket', 'pause', 'owner']) {
+    const storage = profile()
+    const r = rig({ storage })
+    r.arm()
+    r.output.clearQueue()
+    r.output.enqueue('Off Sequence 908', 'off:hit')
+    r.output.enqueue('Off Sequence 907', 'off:strobe')
+    r.output.enqueue('Off Sequence 905', 'off:dimmer')
+    r.output.enqueue('Off Sequence 904', 'off:movement')
+    r.output.enqueue('FaderMaster Sequence 905 At 0', 'level:dimmer')
+    r.output.enqueue('FaderTemp Sequence 904 At 0', 'size:movement')
+    await settle() // The two urgent releases left before the paced queue ran.
+    if (cause === 'socket') r.device.connectionId++
+    if (cause === 'pause') r.advance(30000)
+    if (cause === 'owner') storage.setItem(null, 'replacement')
+    const marker = storage.getItem()
+    r.drain()
+    await settle()
+    const state = r.output.getState()
+    assert.equal(state.interrupted, true, cause)
+    assert.equal(state.draining, false, cause)
+    assert.deepEqual(state.pending, ['dimmer', 'movement', 'level:dimmer', 'size:movement'], cause)
+    r.output.disarm()
+    r.drain()
+    assert.equal(r.verify(), false, cause)
+    assert.deepEqual(r.sent, ['Off Sequence 908', 'Off Sequence 907'], cause)
+    assert.equal(storage.getItem(), marker, cause)
+  }
+})

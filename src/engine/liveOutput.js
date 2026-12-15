@@ -186,6 +186,10 @@ export function createLiveOutput({
   function dispatch(command, action, shutdown = false) {
     if (state.mode === 'rehearsal') { event(command, action, 'rehearsal'); return }
     const effect = action.replace(/^off:/, '')
+    // The queue already removed this authorised shutdown. If dispatch loses
+    // the socket, verification or ownership, disarm can only collect the tail.
+    // Keep this release visible too, until delivery replaces and settles it.
+    if (shutdown && state.mode === 'armed') pending.set(effect, { command, action })
     const cleanup = effect && pending.get(effect)
     const finishing = state.mode === 'disarmed' && cleanup && cleanup.command === command
     if (!finishing && state.mode === 'armed' && !fresh()) return
