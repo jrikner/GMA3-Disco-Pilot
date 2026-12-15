@@ -262,10 +262,34 @@ try {
   assertRecipeCues(exported, ['4.3', '2.1'])
   const layoutSettings = page.getByText(/Advanced: numbers, plugin files/)
   await layoutSettings.click()
-  await page.getByRole('button', { name: /Export Plugin Files/ }).click()
+  const exportLayout = page.getByRole('button', { name: /Export Plugin Files/ })
+  await exportLayout.click()
   await page.waitForFunction(() => window.__exports.length === 4)
   assert.deepEqual(await page.evaluate(() => window.__exports.slice(2).map(f => f.defaultName)),
     ['DiscoPilotDinner.lua', 'DiscoPilotDinner.xml'])
+
+  // The native paired export reports a folder or error only beside the requesting plugin.
+  await page.evaluate(() => {
+    window.electronAPI.exportPlugin = async ({ name }) => {
+      if (name === 'DiscoPilotDinner' && !window.__retryLayout) throw Error('Layout export denied')
+      return '/Downloads/' + name + '-test'
+    }
+  })
+  const buildPanel = page.locator('details').filter({ has: exportBuild })
+  const layoutPanel = page.locator('details').filter({ has: exportLayout })
+  const buildSaved = /Saved both plugin files in .*DiscoPilotBuild-test/
+  await exportBuild.click()
+  await buildPanel.getByText(buildSaved).waitFor()
+  assert.equal(await layoutPanel.getByText(buildSaved).count(), 0)
+  await exportLayout.click()
+  await layoutPanel.getByRole('alert').filter({ hasText: 'Layout export denied' }).waitFor()
+  assert.equal(await buildPanel.getByText('Layout export denied').count(), 0)
+  assert.ok(await buildPanel.getByText(buildSaved).isVisible())
+  await page.evaluate(() => { window.__retryLayout = true })
+  await exportLayout.click()
+  await layoutPanel.getByText(/Saved both plugin files in .*DiscoPilotDinner-test/).waitFor()
+  assert.equal(await layoutPanel.getByText('Layout export denied').count(), 0)
+  assert.ok(await buildPanel.getByText(buildSaved).isVisible())
   await layoutSettings.click()
   await position.fill('')
   await generated.check()

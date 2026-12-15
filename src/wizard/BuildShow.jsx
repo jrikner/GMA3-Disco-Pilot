@@ -42,7 +42,6 @@ export default function BuildShow({ busy, setBusy }) {
   const [check, setCheckState] = useState(null) // { host, key, result, dump }
   const [checking, setChecking] = useState(false)
   const [checkError, setCheckError] = useState('')
-  const [exportError, setExportError] = useState('')
 
   const stage = session.performance?.stage
   const setStageProgram = stageProgram => {
@@ -235,22 +234,22 @@ export default function BuildShow({ busy, setBusy }) {
   }
 
   const [exporting, setExporting] = useState(false)
-  const [savedFolder, setSavedFolder] = useState('')
+  const [exportResults, setExportResults] = useState({})
   const exportPair = async (name, generate) => {
+    const report = result => setExportResults(previous => ({ ...previous, [name]: result }))
     setExporting(true)
-    setExportError('')
-    setSavedFolder('')
+    report(null)
     try {
       const [lua, xml] = generate()
       if (window.electronAPI?.exportPlugin) {
         const folder = await window.electronAPI.exportPlugin({ name, lua, xml })
-        setSavedFolder(folder)
+        report({ folder })
       } else {
         await saveFile(name + '.lua', lua, 'lua')
         await saveFile(name + '.xml', xml, 'xml')
       }
     } catch (error) {
-      setExportError(error.message || String(error))
+      report({ error: error.message || String(error) })
     } finally { setExporting(false) }
   }
 
@@ -311,9 +310,13 @@ export default function BuildShow({ busy, setBusy }) {
   const exportLayoutPlugin = () => exportPair(PLUGIN_NAME, () => [
     pluginSource({ host: replyHost(), config: liveConfig(show, plan) }), pluginXml(),
   ])
-  const exportFeedback = exportError
-    ? <p role="alert" style={{ color: 'var(--red)' }}>{exportError}</p>
-    : savedFolder && <p role="status">Saved both plugin files in {savedFolder}</p>
+  const exportFeedback = name => {
+    const result = exportResults[name]
+    if (!result) return null
+    return result.error
+      ? <p role="alert" style={{ color: 'var(--red)', overflowWrap: 'anywhere' }}>{result.error}</p>
+      : <p role="status" style={{ overflowWrap: 'anywhere' }}>Saved both plugin files in {result.folder}</p>
+  }
 
   const layoutConfig = liveConfig(show, plan)
   const pressTiles = layoutTiles(layoutConfig.available).filter((tile) => tile.action).length
@@ -471,7 +474,7 @@ export default function BuildShow({ busy, setBusy }) {
               Remove from Console…
             </button>
           </div>
-          {exportFeedback}
+          {exportFeedback(BUILD_PLUGIN_FILE)}
           <p className={styles.hint}>
             Adjust the settings above to regenerate the script. Sending and Lua export use the same recipes.
           </p>
@@ -618,7 +621,6 @@ export default function BuildShow({ busy, setBusy }) {
           </p>
           <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
             <button className={styles.btnSecondary} disabled={exporting} onClick={exportLayoutPlugin}>Export Plugin Files to Downloads</button>
-            {exportFeedback}
             <button
               className={`${styles.btnSecondary} ${styles.btnDestructive}`}
               disabled={!session.layoutInventory || !ready}
@@ -629,6 +631,7 @@ export default function BuildShow({ busy, setBusy }) {
               Remove from Console…
             </button>
           </div>
+          {exportFeedback(PLUGIN_NAME)}
           <p className={styles.hint}>
             Console not reachable from here? Export the two files into the console’s plugin folder
             (<code>gma3_library/datapools/plugins</code>), import the .xml into the Plugins pool, then
