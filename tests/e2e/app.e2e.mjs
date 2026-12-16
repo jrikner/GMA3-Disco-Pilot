@@ -199,7 +199,6 @@ try {
   console.log(cmds.map((c, i) => `  +${((live[i].t - t0) / 1000).toFixed(1)}s ${c}`).join('\n'))
 
   // Layered layout: colour 901, base 902, movement 904, dimmer 905, strobe 907, hit 908 (showPlan.js LAYER_SLOTS).
-  const at = (re) => live.findIndex((m) => re.test(m.cmd))
   assert.ok(cmds.includes('On Sequence 902'), 'base intensity on')
   assert.ok(cmds.some((c) => /^Goto Sequence 901 Cue \d+/.test(c)), 'a colour layer started')
   assert.ok(cmds.some((c) => /^Goto Sequence 904 Cue \d+/.test(c)), 'a movement layer started')
@@ -215,7 +214,11 @@ try {
   assert.ok(perSecond < 3, `command rate stays low (${perSecond.toFixed(2)}/s)`)
 
   // The planted breakdown reaches the console as the movement fading out on its temp; no strobe in it.
-  const breakdown = at(/^FaderTemp Sequence 904 At 0 Fade [1-9]/)
+  // Startup can also fade movement to zero while the detector warms up.
+  // Match the planted passage on the track clock, before the build begins.
+  const breakdown = live.findIndex(({ t, cmd }) =>
+    t - t0 >= AT.breakdown * 1000 && t - t0 < AT.build * 1000 &&
+    /^FaderTemp Sequence 904 At 0 Fade [1-9]/.test(cmd))
   assert.ok(breakdown >= 0, 'the breakdown faded the movement out')
   const drop = live.findIndex((m, i) => i > breakdown && m.cmd === 'On Sequence 908')
   assert.ok(drop > breakdown, 'the planted drop flashed the hit')
