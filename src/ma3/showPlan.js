@@ -269,7 +269,9 @@ export function buildShowPlan(session = {}) {
   const seqStart = Math.max(1, Math.floor(Number(config.seqStart) || DEFAULT_SHOW_CONFIG.seqStart))
   // The app's own movement presets (Position pool, from seqStart) are relative phasers, never a position:
   // a list saved from an import of an earlier Disco Pilot build may still name them.
+  const storesMovement = mode === 'layers' && movers.length > 0 && config.buildPhasers
   const notOwnMove = (ref) => {
+    if (!storesMovement) return true
     const [pool, no] = ref.split('.').map(Number)
     return !(pool === PRESET_POOLS.position && no >= seqStart && no < seqStart + MOVEMENT_POOL.length)
   }
@@ -297,7 +299,7 @@ export function buildShowPlan(session = {}) {
     const white = { h: 0, s: 0, l: 100 }
     if (!colorGroups.some((g) => colorCommands(g, white, config))) sequences.colour = null
     if (!positionCount) sequences.position = null
-    if (!movers.length || !config.buildPhasers) sequences.movement = null
+    if (!storesMovement) sequences.movement = null
     if (!config.buildPhasers) { sequences.dimmer = null; sequences.strobe = null }
     if (!groups.some(hasBeam)) sequences.beam = null
     if (sequences.movement != null || sequences.dimmer != null) {
