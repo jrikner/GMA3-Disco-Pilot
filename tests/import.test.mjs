@@ -135,7 +135,7 @@ test('a sequence start outside the checked block is "not checked", never free', 
   const reader = buildReaderCommands({ host: '192.168.1.20', token: 'abc', seqFrom: 1301, seqTo: 1308 })
   assert.match(reader.at(-1), /f\('192\.168\.1\.20',9124,'abc',1301,1308\)/)
   assert.throws(() => buildReaderCommands({ host: '1.2.3.4', token: 'abc', seqFrom: '1); os.exit(' }))
-  const checked = { ...dump, seqRange: [901, 1310] } // room for the 9 MAtricks from 1301
+  const checked = { ...dump, seqRange: [901, 1500] } // covers every preset from 1301, isolating the MAtricks limit
   assert.equal(recommend({ ...checked, seqRange: [800, 1200] }, { seqStart: 801 }).numbers.seqConflict, false)
   assert.equal(recommend({ ...checked, seqRange: [800, 1200], seqUsed: [...dump.seqUsed, 803] }, { seqStart: 801 }).numbers.seqConflict, true)
   // The MAtricks pool ends at 1000 (onPC 2.5.1.1): a checked, empty block past it is still not free.
@@ -209,4 +209,15 @@ test('positions: never the app\'s own movement presets, from an import or from s
   const show = { groupPositions: { Movers: '2.1, 2.901, 2.902' }, positionPreset: '2.901, 2.1' }
   const plan = buildShowPlan({ fixtureGroups: [{ maGroupName: 'Movers', attributes: { pt: true, rgb: true } }], show })
   assert.equal(plan.positions, 1)
+})
+
+test('number suggestions cover each preset pool through its last generated slot', () => {
+  const empty = { ...dump, seqUsed: [], mat: [], presets: [] }
+  const occupied = { ...empty, presets: [{ pool: 4, no: 920, name: 'Operator' }] }
+  const rec = recommend(occupied)
+  assert.equal(rec.numbers.seqConflict, true)
+  assert.equal(rec.numbers.seqStart, 921)
+  assert.equal(recommend({ ...occupied, seqRange: [901, 920] }).numbers.seqStart, null)
+  assert.equal(recommend({ ...empty, presets: [{ pool: 2, no: 920 }] }).numbers.seqStart, 901)
+  assert.equal(recommend(occupied, { looks: 'cues' }).numbers.seqStart, 921, 'legacy settings still build recipes')
 })

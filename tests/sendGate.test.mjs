@@ -195,3 +195,15 @@ test('gate catches descending sequence ranges and whitespace in speed master com
     assert.equal(dashboardDecision(command, gate).send, false, command)
   }
 })
+
+test('shared speed master matches the build and carries only the beat label', () => {
+  const shared = buildShowPlan({
+    fixtureGroups: [{ maGroupName: 'Movers', attributes: { pt: true, rgb: true } }],
+    show: { beatSpeedMaster: 3, moveSpeedMaster: 3 },
+  })
+  const dashboard = planTargets(shared)
+  assert.deepEqual(dashboard.speedMasters, [{ no: 3, label: 'DP Beat' }])
+  // The UI can inspect legacy targets, but new recipe builds require separate masters.
+  assert.equal(shared.script.length, 0)
+  assert.match(shared.warnings.join(' '), /different speed masters/)
+})

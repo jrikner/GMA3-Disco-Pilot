@@ -22,7 +22,7 @@ import { execFile, execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { startOfflineBPMDetector, feedBPMDetector, stopBPMDetector } from '../../src/audio/bpmDetector.js'
 import { createDropDetector } from '../../src/audio/dropDetector.js'
-import { createSectionDetector } from '../../src/audio/sectionDetector.js'
+import { createSectionDetector, QUIET_TO_BREAKDOWN_MS } from '../../src/audio/sectionDetector.js'
 import { analyzeOfflineTempo } from '../../src/audio/tempoAnalysis.js'
 
 export const DIR = process.env.DP_EVAL_DIR || path.join(os.homedir(), 'DiscoPilotEval')
@@ -45,13 +45,25 @@ export function runDetectors(samples, { old = process.env.DP_EVAL_OLD === '1' } 
   const drops = []
   const bars = new Set(), phrases = new Set() // start times, s
   const dropDetector = createDropDetector()
-  const sectionDetector = createSectionDetector() // no genre: live it is often unknown or wrong
+  let silentSince = null
+  let sectionDetector = createSectionDetector() // no genre: live it is often unknown or wrong
   const sections = [], sectionDrops = [], dropInfo = []
   startOfflineBPMDetector(SR, (f) => {
     const t = fed / SR
     frames.push({ t, bpm: f.bpm, rms: f.rms, low: f.lowBandEnergy })
     if (f.barStartMs != null) bars.add(Math.round(f.barStartMs / 10) / 100)
     if (f.phraseStartMs != null) phrases.add(Math.round(f.phraseStartMs / 10) / 100)
+    if (f.isSilent) {
+      dropDetector.reset()
+      silentSince ??= t
+      if (sectionDetector && (t - silentSince) * 1000 >= QUIET_TO_BREAKDOWN_MS) {
+        sectionDetector = null
+        if (sections.at(-1)?.section !== 'breakdown') sections.push({ t: sections.length ? t : 0, section: 'breakdown' })
+      }
+      return
+    }
+    silentSince = null
+    sectionDetector ??= createSectionDetector()
     const r = dropDetector.update({
       nowMs: t * 1000, bpm: f.bpm, energy: f.energy, lowBandEnergy: f.lowBandEnergy ?? 0, isOnset: f.isOnset ?? false,
       onsetStrength: f.onsetStrength ?? 0, onsetThreshold: f.onsetThreshold ?? 0,

@@ -1317,3 +1317,56 @@ test('layered: the console effect tiles switch the layers they stand for and sho
   assert.equal(engine.getState().active.strobe, false)
   assert.match(tile('layer:strobe'), / OFF$/)
 })
+
+test('resync restores latched white, respects blackout and drops transient flashes', () => {
+  const { engine, take, advance } = rig()
+  const on = `On Sequence ${plan.sequences.hit}`
+  const off = `Off Sequence ${plan.sequences.hit}`
+  engine.start()
+  engine.setHit(true)
+  take()
+  engine.resync()
+  assert.ok(take().includes(on))
+  assert.equal(engine.triggerAccent(), false)
+  advance(2000)
+  assert.ok(!take().includes(off))
+  engine.setBlackout(true)
+  engine.resync()
+  assert.ok(!take().includes(on))
+  engine.setBlackout(false)
+  assert.ok(take().includes(on))
+  engine.setHit(false)
+  engine.triggerDrop()
+  take()
+  engine.resync()
+  assert.ok(take().includes(off))
+})
+
+test('rebuilding an equivalent dashboard plan keeps white latched', () => {
+  const { engine, take } = rig()
+  engine.start()
+  engine.setHit(true)
+  take()
+  engine.configure({ plan: { ...plan, sequences: { ...plan.sequences } } })
+  assert.ok(!take().includes(`Off Sequence ${plan.sequences.hit}`))
+  assert.equal(engine.getState().active.hit, true)
+  engine.configure({ plan: { ...plan, sequences: { ...plan.sequences, hit: 50 } } })
+  assert.ok(take().includes(`Off Sequence ${plan.sequences.hit}`))
+})
+
+test('releasing, disabling or handing over White in blackout prevents relighting it', () => {
+  for (const release of [e => e.setHit(false), e => e.setDisabled('hit', true), e => e.setListening(true)]) {
+    const { engine, take, advance } = rig()
+    engine.start()
+    engine.setHit(true)
+    advance(200)
+    engine.setBlackout(true)
+    take()
+    advance(500)
+    release(engine)
+    engine.setBlackout(false)
+    assert.equal(engine.getState().white, false)
+    assert.equal(engine.getState().restraintStats.exposureMs.white, 200)
+    assert.ok(!take().includes('On Sequence ' + plan.sequences.hit))
+  }
+})

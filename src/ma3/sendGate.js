@@ -18,6 +18,8 @@ export function planTargets(plan) {
   const speedMasters = Object.entries(SPEED_MASTER_LABELS)
     .filter(([key]) => plan?.speedMasters?.[key] != null)
     .map(([key, label]) => ({ no: plan.speedMasters[key], label }))
+    // Build labels a shared master DP Beat, the first entry.
+    .filter(({ no }, i, all) => all.findIndex((master) => master.no === no) === i)
   return { sequences, speedMasters }
 }
 

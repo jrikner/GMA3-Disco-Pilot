@@ -86,7 +86,9 @@ export default function BuildShow({ busy, setBusy }) {
   }, [busy])
   useEffect(() => () => { stopRef.current = true }, [])
 
+  const consoleBusy = busy || checking || running || layoutState?.busy
   const exclusive = async (operation) => {
+    if (consoleBusy) return
     const release = current() && oscClient.beginBuild()
     if (!release) { setCheckError('Connect to the selected destination and wait for any active operation.'); return }
     setBusy(true)
@@ -350,7 +352,7 @@ export default function BuildShow({ busy, setBusy }) {
         {running ? `Sending ${progress.sent} of ${progress.total}… ` : 'Waiting for console… '}
         {(running || layoutState?.busy) && <button className={styles.btnSecondary} onClick={() => { stopRef.current = true }}>Stop</button>}
       </div>}
-      <fieldset disabled={busy} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
+      <fieldset disabled={consoleBusy} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
       <h2 className={styles.stepTitle}>Build the show</h2>
       {needsGroups ? <div className={styles.card}>
         <div className={styles.missing}>

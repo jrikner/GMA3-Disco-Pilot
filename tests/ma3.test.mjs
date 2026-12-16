@@ -160,3 +160,10 @@ test('a sequence master moves with an optional fade', () => {
   assert.equal(sequenceLevel(905, 0, 2.25), 'FaderMaster Sequence 905 At 0 Fade 2.25')
   assert.equal(sequenceLevel(905, 140, -1), 'FaderMaster Sequence 905 At 100 Fade 0')
 })
+
+test('only generated movement presets displace positions in the build range', () => {
+  const build = (options) => buildShowPlan({ ...rig, show: { positionPreset: '2.901', ...options } })
+  assert.equal(build({ buildPhasers: false }).positions, 1)
+  assert.equal(build({ presetStarts: { 2: 960 } }).positions, 1)
+  assert.equal(build({ looks: 'layers', buildPhasers: true }).positions, 0)
+})

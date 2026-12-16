@@ -39,7 +39,11 @@ export default function ImportFromConsole() {
   const [applied, setApplied] = useState(false)
 
   const remember = (next) => { last = next; setState(next) }
-  const setPicks = (patch) => remember({ ...state, picks: { ...state.picks, ...patch } })
+  const setPicks = (patch) => {
+    const picks = { ...state.picks, ...patch }
+    const rec = recommend(state.dump, session.show, picks, session)
+    remember({ ...state, picks, rec })
+  }
 
   const run = async () => {
     setBusy(true)
@@ -48,7 +52,7 @@ export default function ImportFromConsole() {
     const result = await importShow({ replyHost, seqFrom: session.show.seqStart, seqTo: session.show.seqStart + SEQUENCE_SLOTS.length - 1 })
     setBusy(false)
     if (!result.success) { setError(result.error); return }
-    const rec = recommend(result.dump, session.show)
+    const rec = recommend(result.dump, session.show, {}, session)
     remember({ dump: result.dump, rec, picks: startPicks(rec) })
   }
 

@@ -141,7 +141,7 @@ test('white latch, timed flashes and manual drop lifetimes are independent acros
   clock.advance(1000)
   assert.equal(engine.getState().white, true)
   engine.resync()
-  assert.equal(engine.getState().white, false)
+  assert.equal(engine.getState().white, true)
   engine.setBlackout(true)
   assert.equal(engine.setHit(true), false)
   engine.resetSession()

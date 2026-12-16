@@ -219,8 +219,12 @@ export function createLightingEngine({
     hitTimer = null
   }
 
-  function setSequence(key, on, { force = false } = {}) {
-    if (key === 'hit' && !on) cancelHit()
+  function setSequence(key, on, { force = false, blackout = false } = {}) {
+    // Blackout suspends manual white. Stop, disarm and mute still release it.
+    if (key === 'hit' && !on) {
+      if (blackout && state.white) exposure('white', false)
+      else cancelHit()
+    }
     const number = sequenceNumber(key)
     if (number == null) return
     if (!force && Boolean(state.active[key]) === on) return
@@ -342,7 +346,7 @@ export function createLightingEngine({
     onShutdown()
     state.layerSent = {}
     for (const key of ['hit', 'strobe', 'beam', 'dimmer', 'movement', 'position', 'colour', 'base']) {
-      setSequence(key, false, { force: true })
+      setSequence(key, false, { force: true, blackout: true })
     }
     // A master still fading up could start its sequence again after the Off: set it to 0 at once. Read back
     // on onPC 2.5.1.1: Off then master 0 stopped a rising fade for good and the next Goto ran at 0 (master 0
@@ -628,7 +632,7 @@ export function createLightingEngine({
 
   function triggerDrop({ auto = false } = {}) {
     if (!plan || state.blackout || !state.running) return
-    if (state.listening) return
+    if (state.listening || (auto && state.white)) return
     const { restraint: level, noFlash, noStrobe } = state.performance
     const bandAuto = auto && state.performance.type === 'band'
     const phaseAllows = !bandAuto && state.performance.night[state.phase]?.effects !== false
@@ -700,7 +704,9 @@ export function createLightingEngine({
         cancelDrop()
         // Off through the old plan's numbers: the new plan may number the strobe and hit differently.
         setSequence('strobe', false)
-        setSequence('hit', false)
+        if (!state.white || plan?.sequences?.hit !== config.plan?.sequences?.hit || config.plan?.mode !== 'layers') {
+          setSequence('hit', false)
+        }
         state.program = state.alternateFor = state.colourChoice = null
         state.calibration = null
         state.held = {}
@@ -822,7 +828,9 @@ export function createLightingEngine({
       state.lastBpmSent = null
       state.lastMoveBpmSent = null
       applyLayers({ force: true })
-      setSequence('hit', false, { force: true })
+      const restoreWhite = state.white && !state.listening && canStart('hit')
+      setSequence('hit', restoreWhite, { force: true })
+      if (restoreWhite) exposure('white', true)
       sendBpm({ force: true })
     },
 
@@ -1007,7 +1015,8 @@ export function createLightingEngine({
 
     /** Latch the full-white hit look (panic "all white"). */
     setHit(on) {
-      if (!state.running || state.blackout || (on && (state.listening || !canStart('hit')))) return false
+      if (!state.running || (on && (state.blackout || state.listening || !canStart('hit')))) return false
+      if (state.blackout) { cancelHit(); return false }
       cancelHit()
       exposure('hit', false)
       setSequence('hit', Boolean(on), { force: true })
