@@ -85,27 +85,34 @@ async function ask({ address, timeoutMs, replyHost, send, onMessage, onTimeout }
   return { ...result, replyHost: host }
 }
 
-/** Does grandMA3 itself answer? Resolves `{ success, version }` within `timeoutMs`. */
-export function pingConsole({ timeoutMs = 2000, replyHost } = {}) {
+/** A console that says nothing may be listening on another prefix: name the address in use. */
+function noAnswer() {
+  return `grandMA3 did not answer: no answer to ${oscClient.cmdAddress()}. Check the OSC prefix on the console's OSC line matches.`
+}
+
+/** Does grandMA3 itself answer? Resolves `{ success, version, preview }` within `timeoutMs`. */
+export function pingConsole({ timeoutMs = 2000, replyHost, action = 'test' } = {}) {
   return ask({
     address: PING_ADDRESS,
     timeoutMs,
     replyHost,
-    send: (host, token) => oscClient.sendCmd(buildPingCommand({ host, token }), { action: 'test' }),
-    onMessage: (args) => ({ success: true, version: String(args[1] ?? '') }),
-    onTimeout: () => 'grandMA3 did not answer.',
+    send: (host, token) => oscClient.sendCmd(buildPingCommand({ host, token }), { action }),
+    onMessage: (args) => ({ success: true, version: String(args[1] ?? ''), preview: args[2] === 'true' }),
+    onTimeout: () => noAnswer(),
   })
 }
 
-export function importShow({ timeoutMs = 8000, replyHost } = {}) {
+/** Read the show. `seqFrom`–`seqTo`: a block to check besides 901–1200 (the one Build will write). */
+export function importShow({ timeoutMs = 8000, replyHost, seqFrom, seqTo } = {}) {
   let assembler
+  const block = Number.isInteger(seqFrom) && seqFrom >= 1 && Number.isInteger(seqTo) && seqTo >= seqFrom ? { seqFrom, seqTo } : {}
   return ask({
     address: IMPORT_ADDRESS,
     timeoutMs,
     replyHost,
     send: (host, token) => {
       assembler = createAssembler(token)
-      return oscClient.runScript(buildReaderCommands({ host, token }), { intervalMs: 60 })
+      return oscClient.runScript(buildReaderCommands({ host, token, ...block }), { intervalMs: 60 })
     },
     onMessage: (args) => {
       const state = assembler.add(args)
@@ -113,6 +120,7 @@ export function importShow({ timeoutMs = 8000, replyHost } = {}) {
       return state.done ? { success: true, dump: state.dump } : null
     },
     onTimeout: (host) => `No complete answer from the console (${assembler?.progress() || 'nothing arrived'}). `
-      + `It was asked to answer to ${host}:${IMPORT_PORT}; check that address and any firewall, then run the import again.`,
+      + `It was asked to answer to ${host}:${IMPORT_PORT}; check that address and any firewall, then run the import again.`
+      + (!assembler || assembler.progress() === 'nothing arrived' ? ` ${noAnswer()}` : ''),
   })
 }

@@ -11,17 +11,26 @@
 import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import useStore from '../store/appState.js'
 import { setContextWeights } from '../audio/genreDetector.js'
+import { silentDefaultAlternative } from '../audio/capture.js'
 import { getProfile, TONIGHT_CONTEXTS } from '../profiles/genreProfiles.js'
 import { buildShowPlan } from '../ma3/showPlan.js'
-import { engine, onShowEvent } from '../engine/show.js'
+import { COLOUR_POOL, MOVEMENT_POOL } from '../engine/looks.js'
+import { currentGate, engine, onShowEvent, setGateTargets } from '../engine/show.js'
+import { consoleHeader, consoleKey, recentLines, gateStatus, onTrustChange, ownProblems, planTargets, recordVerified, setSendAnyway } from '../ma3/sendGate.js'
 import * as oscClient from '../osc/client.js'
 import useAudioPipeline, { MIN_INPUT_GAIN, MAX_INPUT_GAIN } from './useAudioPipeline.js'
 import ConsolePanel from './ConsolePanel.jsx'
 import useLiveLayout from './useLiveLayout.js'
-import { pingConsole } from '../ma3/importShow.js'
+import { importShow, pingConsole } from '../ma3/importShow.js'
+import { createConsoleWatch, PING_TIMEOUT_MS } from '../osc/heartbeat.js'
 import styles from './Dashboard.module.css'
 
+// Layered and 24-cue layouts have different effect sequences; only the plan's own are shown.
 const EFFECTS = [
+  { key: 'movement', label: 'Movement' },
+  { key: 'dimmer', label: 'Dimmer effect' },
+  { key: 'strobe', label: 'Strobe' },
+  { key: 'beam', label: 'Beam' },
   { key: 'pulse', label: 'Dimmer pulse' },
   { key: 'circle', label: 'Movers: circle' },
   { key: 'pan', label: 'Movers: pan' },
@@ -42,6 +51,8 @@ function useConsoleLog() {
   )
 }
 
+const poolLabel = (pool, id) => pool.find((e) => e.id === id)?.label ?? id
+
 export default function Dashboard() {
   const {
     live, osc, updateOsc,
@@ -55,6 +66,8 @@ export default function Dashboard() {
   const {
     isStarting, audioDevices, autoGainStatus, startAudio, stopAudio, setGain, autoGainTargetRef, audioDeviceId,
   } = useAudioPipeline()
+  // A silent system default (often a virtual device): offer a real input, never over a chosen one.
+  const fallbackInput = silentDefaultAlternative(audioDevices, audioDeviceId)
 
   useConsoleLog()
   const [tapTimes, setTapTimes] = useState([])
@@ -67,11 +80,13 @@ export default function Dashboard() {
   const [dropDetection, setDropDetection] = useState(true)
   const [, forceRender] = useState(0)
 
-  const plan = useMemo(() => buildShowPlan(session), [session])
+  // The library size the show was built with, so the engine never picks a cue that was not stored.
+  const plan = useMemo(() => buildShowPlan(session.builtLibrary ? { ...session, show: { ...session.show, library: session.builtLibrary } } : session), [session])
 
   // ── Engine lifecycle ──────────────────────────────────────────────────────
 
   useEffect(() => {
+    setGateTargets(planTargets(plan))
     engine.configure({
       plan,
       actions: session.actions || {},
@@ -89,14 +104,36 @@ export default function Dashboard() {
         updateOsc({
           ready: Boolean(result?.success),
           reachable: ping ? ping.success : null,
-          lastError: result?.success ? (ping.success ? null : 'grandMA3 did not answer') : (result?.error || 'Not connected'),
+          lastError: result?.success ? (ping.success ? null : /reply port/i.test(ping.error || '') ? ping.error : 'grandMA3 did not answer') : (result?.error || 'Not connected'),
         })
       }
       if (!cancelled) engine.start()
+      // Build may have run in an earlier session: a read of the app's own labels opens the gate.
+      if (!cancelled) autoVerify.current?.()
     }
     boot()
+    // Keep asking the console to answer; when it comes back, put the show back on it.
+    const watch = createConsoleWatch({
+      ping: async () => {
+        const { osc: link } = useStore.getState()
+        if (!link.host) return false
+        if (!oscClient.isReady()) {
+          const result = await oscClient.connect({ host: link.host, port: link.port, prefix: link.prefix })
+          if (!result?.success) return false
+        }
+        return (await pingConsole({ timeoutMs: PING_TIMEOUT_MS, action: 'ping' })).success
+      },
+      onLost: () => updateOsc({ reachable: false, lastError: 'Console lost: grandMA3 stopped answering' }),
+      onFound: () => {
+        updateOsc({ ready: true, reachable: true, lastError: null })
+        engine.resync()
+        autoVerify.current?.()
+      },
+    })
+    watch.start()
     return () => {
       cancelled = true
+      watch.stop()
       engine.stop()
     }
     // Boot once per dashboard visit.
@@ -159,6 +196,7 @@ export default function Dashboard() {
   useLiveLayout({
     enabled: Boolean(session.show?.liveLayout),
     white: whiteOn,
+    layered: plan.mode === 'layers',
     controls: {
       lockGenre: setLockedGenre,
       unlockGenre: clearLockedGenre,
@@ -216,6 +254,45 @@ export default function Dashboard() {
     return () => window.removeEventListener('keydown', handler)
   }, [])
 
+  // ── Send gate: the app's sequences and speed masters only after a check ──
+
+  const [, setTrustVersion] = useState(0)
+  const [verifying, setVerifying] = useState(false)
+  const [verifyError, setVerifyError] = useState('')
+  useEffect(() => onTrustChange(() => setTrustVersion((v) => v + 1)), [])
+  const gate = gateStatus(currentGate())
+  const gateWasOk = useRef(gate.ok)
+  useEffect(() => {
+    // Commands held back while the gate was shut: put the whole show on the console now.
+    if (gate.ok && !gateWasOk.current) engine.resync()
+    gateWasOk.current = gate.ok
+  }, [gate.ok])
+
+  const verifyConsole = async () => {
+    setVerifying(true)
+    setVerifyError('')
+    const targets = planTargets(plan)
+    const numbers = targets.sequences.map((t) => t.no)
+    const result = await importShow(numbers.length ? { seqFrom: Math.min(...numbers), seqTo: Math.max(...numbers) } : {})
+    setVerifying(false)
+    if (!result.success) { setVerifyError(result.error || 'The console could not be read.'); return }
+    const problems = ownProblems(result.dump, targets)
+    if (problems.length) {
+      const more = problems.length > 1 ? ` (and ${problems.length - 1} more)` : ''
+      setVerifyError(`Disco Pilot's show is not on this console: ${problems[0].replace(/\.$/, '')}${more}. Build the show in Setup first.`)
+      return
+    }
+    recordVerified(consoleKey(oscClient.getStatus()), targets)
+  }
+  // The boot and the console watch run once per visit: they reach the latest verify through this.
+  const autoVerify = useRef(null)
+  autoVerify.current = () => { if (!gateStatus(currentGate()).ok && oscClient.isReady()) void verifyConsole() }
+
+  const toggleSendAnyway = (on) => {
+    setSendAnyway(on)
+    oscClient.note(on ? 'Send anyway switched on by the operator: no console check' : 'Send anyway switched off')
+  }
+
   // ── Derived ───────────────────────────────────────────────────────────────
 
   const stage = engine.getState()
@@ -223,11 +300,9 @@ export default function Dashboard() {
   const profile = getProfile(displayGenre)
   const stageProfile = getProfile(stage.genre || 'unknown')
   const consoleStatus = oscClient.getStatus()
-  const recentCommands = oscClient.getLog().slice(-7).reverse()
+  const recentCommands = recentLines(oscClient.getLog())
   const hasShow = plan.groups.length > 0 || Object.keys(session.actions || {}).length > 0
-  const dotClass = !consoleStatus.ready
-    ? styles.error
-    : (consoleStatus.lastError || osc.reachable === false ? styles.ready : styles.connected)
+  const header = consoleHeader({ ...consoleStatus, reachable: osc.reachable, lastError: consoleStatus.lastError || osc.lastError, gateOk: gate.ok, host: osc.host, port: osc.port })
 
   return (
     <div className={styles.dashboard}>
@@ -235,12 +310,12 @@ export default function Dashboard() {
         <span className={styles.appTitle}>{session.name || 'Disco Pilot'}</span>
 
         <button className={styles.oscStatus} onClick={() => setShowConsole(true)} title="Open console connection">
-          <span className={`${styles.oscDot} ${dotClass}`} />
-          {consoleStatus.ready
-            ? `Sending to ${osc.host}:${osc.port} · ${consoleStatus.sentCount} sent`
-            : 'Console not connected'}
-          {consoleStatus.ready && osc.reachable === false && (
-            <span style={{ color: 'var(--orange)', marginLeft: 6 }}>grandMA3 not answering</span>
+          <span className={`${styles.oscDot} ${styles[header.dot]}`} />
+          {header.text}
+          {consoleStatus.ready && (osc.reachable === false || /reply port/i.test(osc.lastError || '')) && (
+            <span style={{ color: 'var(--orange)', marginLeft: 6 }} role="status">
+              {/reply port/i.test(osc.lastError || '') ? 'Reply port in use' : /lost/i.test(osc.lastError || '') ? 'Console lost, reconnecting…' : 'grandMA3 not answering'}
+            </span>
           )}
         </button>
 
@@ -301,10 +376,13 @@ export default function Dashboard() {
         style={dropFlash ? { boxShadow: 'inset 0 0 0 2px var(--orange)' } : {}}
       >
         <div className={styles.panelHead}>
-          <h2 className={styles.panelTitle}>
-            Tempo
-            {dropFlash && <span className={`${styles.badge} ${styles.badgeOrange}`} style={{ marginLeft: 8 }}>Drop</span>}
-          </h2>
+          <div style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
+            <h2 className={styles.panelTitle}>
+              Tempo
+              {dropFlash && <span className={`${styles.badge} ${styles.badgeOrange}`} style={{ marginLeft: 8 }}>Drop</span>}
+            </h2>
+            <span className={styles.footnote} aria-live="polite">{stage.inDrop ? 'Section: drop' : stage.section && `Section: ${stage.section === 'drop' && !stage.dropConfirmed ? 'drop (unsure)' : stage.section}`}</span>
+          </div>
           <button
             className={`${styles.btnSmall} ${live.isCapturing ? styles.btnOn : styles.btnAccent}`}
             onClick={() => (live.isCapturing
@@ -323,9 +401,31 @@ export default function Dashboard() {
           </div>
         )}
 
+        {live.isCapturing && live.noSignal && (
+          <div className={styles.footnote} style={{ color: 'var(--orange)', marginBottom: 8 }} role="status" aria-live="polite">
+            No signal from {audioDeviceId
+              ? (audioDevices.find((d) => d.deviceId === audioDeviceId)?.label || 'the chosen input')
+              : 'the system default input'}. Pick the input that carries the music in the Audio input picker below.
+            {fallbackInput && (
+              <button
+                className={styles.btnSmall} style={{ marginLeft: 8 }}
+                onClick={async () => {
+                  setAudioDeviceId(fallbackInput.deviceId) // remembered, like a pick in the picker
+                  await stopAudio()
+                  await startAudio(fallbackInput.deviceId, { userInitiated: true })
+                }}
+              >
+                Use {fallbackInput.label || 'the built-in microphone'}
+              </button>
+            )}
+          </div>
+        )}
+
         <div className={styles.bpmRow}>
-          <div className={styles.bpmDisplay}>{overrides.manualBpm ?? (live.bpm || '–')}</div>
-          <div className={styles.bpmLabel}>BPM{overrides.manualBpm ? ' · tapped' : ''}</div>
+          {overrides.manualBpm ?? live.bpm
+            ? <div className={styles.bpmDisplay}>{overrides.manualBpm ?? live.bpm}</div>
+            : <div className={`${styles.bpmDisplay} ${styles.bpmEmpty}`} role="img" aria-label="no tempo yet">No tempo yet</div>}
+          {(overrides.manualBpm ?? live.bpm) ? <div className={styles.bpmLabel}>BPM{overrides.manualBpm ? ' · tapped' : ''}</div> : null}
         </div>
 
         <div className={styles.meterLabel}><span>Input level</span></div>
@@ -398,18 +498,20 @@ export default function Dashboard() {
           </div>
         )}
         <div className={styles.stageLook} style={{ color: stage.blackout ? 'var(--red)' : (genreColors[stage.genre] || 'var(--label-2)') }}>
-          {stage.blackout ? 'Blackout' : stage.genre ? `${stageProfile.label} · look ${stage.variant + 1}` : '—'}
+          {stage.blackout ? 'Blackout'
+            : stage.identity ? `${stageProfile.label} · ${poolLabel(COLOUR_POOL, stage.identity.colour)} · ${poolLabel(MOVEMENT_POOL, stage.identity.movement)}`
+              : stage.genre ? `${stageProfile.label} · look ${stage.variant + 1}` : '—'}
         </div>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, margin: '10px 0 16px' }}>
-          {[{ key: 'base', label: 'Base' }, ...EFFECTS, { key: 'hit', label: 'Flash' }].map((item) => (
-            <span key={item.key} className={`${styles.pill} ${stage.active[item.key] ? styles.pillOn : ''}`}>
+          {[{ key: 'base', label: 'Base' }, ...EFFECTS.filter((e) => plan.sequences[e.key] != null), { key: 'hit', label: 'Flash' }].map((item) => (
+            <span key={item.key} className={`${styles.pill} ${stage.active[item.key] && gate.ok ? styles.pillOn : ''}`}>
               {item.label}
             </span>
           ))}
         </div>
         <div className={styles.meterLabel}><span>Last commands</span></div>
         <div className={styles.commandLog}>
-          {recentCommands.length === 0 && <div style={{ color: 'var(--label-2)' }}>Nothing sent yet.</div>}
+          {recentCommands.length === 0 && <div style={{ color: 'var(--label-2)' }}>{consoleStatus.sentCount ? `${consoleStatus.sentCount} sent: console status only so far.` : 'Nothing sent yet.'}</div>}
           {recentCommands.map((entry, i) => (
             <div
               key={`${entry.ts}-${i}`}
@@ -425,6 +527,21 @@ export default function Dashboard() {
       {/* Live controls */}
       <section className={`${styles.panel} ${styles.controlsPanel}`}>
         <h2 className={styles.panelTitle}>Live Controls</h2>
+        {(!gate.ok || gate.via === 'override') && (
+          <div className={styles.footnote} style={{ color: 'var(--orange)', marginBottom: 10 }} role="alert">
+            {gate.ok ? 'Sending anyway: the console was not checked for these numbers.' : gate.reason}
+            <div style={{ display: 'flex', gap: 10, alignItems: 'center', marginTop: 6, flexWrap: 'wrap' }}>
+              <button className={styles.btnSmall} disabled={verifying || !consoleStatus.ready} onClick={verifyConsole}>
+                {verifying ? 'Reading console…' : 'Verify Console'}
+              </button>
+              <label>
+                <input type="checkbox" checked={gate.via === 'override'} onChange={(e) => toggleSendAnyway(e.target.checked)} />
+                {' '}Send anyway
+              </label>
+            </div>
+            {verifyError && <div style={{ color: 'var(--red)', marginTop: 6 }}>{verifyError}</div>}
+          </div>
+        )}
         <div className={styles.overrideGrid}>
           <button className={`${styles.overrideBtn} ${overrides.manualBpm ? styles.active : ''}`} onClick={tap}>
             <span>{overrides.manualBpm ? `Tapped ${overrides.manualBpm} BPM` : 'Tap Tempo'}</span><kbd>Space</kbd>
@@ -542,7 +659,7 @@ export default function Dashboard() {
             <div key={effect.key} className={styles.phaserRow}>
               <span>
                 {effect.label}
-                {stage.active[effect.key] && <span style={{ marginLeft: 8, color: 'var(--green)', fontSize: 11 }}>● on</span>}
+                {stage.active[effect.key] && gate.ok && <span style={{ marginLeft: 8, color: 'var(--green)', fontSize: 11 }}>● on</span>}
               </span>
               <label className={styles.toggleSwitch}>
                 <input

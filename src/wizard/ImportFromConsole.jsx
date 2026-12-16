@@ -39,13 +39,17 @@ export default function ImportFromConsole() {
   const [applied, setApplied] = useState(false)
 
   const remember = (next) => { last = next; setState(next) }
-  const setPicks = (patch) => remember({ ...state, picks: { ...state.picks, ...patch } })
+  const setPicks = (patch) => {
+    const picks = { ...state.picks, ...patch }
+    const rec = recommend(state.dump, session.show, picks)
+    remember({ ...state, picks, rec })
+  }
 
   const run = async () => {
     setBusy(true)
     setError('')
     setApplied(false)
-    const result = await importShow({ replyHost })
+    const result = await importShow({ replyHost, seqFrom: session.show.seqStart, seqTo: session.show.seqStart + SEQUENCE_SLOTS.length - 1 })
     setBusy(false)
     if (!result.success) { setError(result.error); return }
     const rec = recommend(result.dump, session.show)
@@ -159,7 +163,10 @@ export default function ImportFromConsole() {
             </label>
             {numbers.seqConflict && (
               <p className={styles.hint} style={{ color: 'var(--red)' }}>
-                Sequences {session.show.seqStart}–{session.show.seqStart + SEQUENCE_SLOTS.length - 1} already hold something in this show. Building there would overwrite it.
+                Sequences {session.show.seqStart}–{session.show.seqStart + SEQUENCE_SLOTS.length - 1}
+                {numbers.seqConflict === 'not-checked'
+                  ? ' were not checked, so Build will not write there. Use the suggested numbers or run the import again.'
+                  : ' already hold something in this show. Building there would overwrite it.'}
               </p>
             )}
             {(numbers.beatConflict || numbers.moveConflict) && (

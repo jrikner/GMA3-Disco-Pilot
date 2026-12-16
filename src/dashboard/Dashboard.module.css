@@ -101,8 +101,8 @@
 .genrePanel { grid-column: 1; grid-row: 2; }
 .audioPanel { grid-column: 2; grid-row: 2; }
 .profilePanel { grid-column: 3; grid-row: 2; }
-.controlsPanel { grid-column: 1; grid-row: 3; }
-.genreSelectorPanel { grid-column: 2; grid-row: 3; }
+.controlsPanel { grid-column: 1; grid-row: 3; overflow-y: auto; }
+.genreSelectorPanel { grid-column: 2; grid-row: 3; overflow-y: auto; }
 .phasersPanel { grid-column: 3; grid-row: 3; }
 
 /* Genre */
@@ -144,6 +144,13 @@
   letter-spacing: -0.03em;
   line-height: 1;
   font-variant-numeric: tabular-nums;
+}
+
+.bpmEmpty {
+  font-size: 28px;
+  font-weight: 400;
+  letter-spacing: 0;
+  color: var(--label-2);
 }
 
 .bpmLabel { font-size: 15px; color: var(--label-2); }
@@ -270,7 +277,9 @@
   margin-top: auto;
   padding-top: 12px;
   border-top: 1px solid var(--separator);
+  flex-shrink: 0; /* Blackout never scrolls out of view; the genre chips scroll instead */
 }
+.genreSelectorPanel .genreChips { min-height: 0; overflow-y: auto; }
 
 .panicBtn {
   display: flex;

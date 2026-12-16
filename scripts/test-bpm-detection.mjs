@@ -2,6 +2,10 @@ import { analyzeOfflineTempo } from '../src/audio/tempoAnalysis.js'
 
 const SAMPLE_RATE = 44100
 
+// a seeded random, so every run hears the same noise
+let seed = 1
+const random = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32)
+
 function sineBurst(length, frequency, amplitude = 1) {
   const out = new Float32Array(length)
   for (let i = 0; i < length; i++) {
@@ -15,7 +19,7 @@ function noiseBurst(length, amplitude = 1) {
   const out = new Float32Array(length)
   for (let i = 0; i < length; i++) {
     const env = Math.exp(-8 * i / length)
-    out[i] = (Math.random() * 2 - 1) * amplitude * env
+    out[i] = (random() * 2 - 1) * amplitude * env
   }
   return out
 }

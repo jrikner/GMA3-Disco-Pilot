@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Disco Pilot demo</title>
+<style>
+  body { margin: 0; background: #0b0c10; color: #e8e8ea; font: 14px/1.4 system-ui, sans-serif; }
+  header { display: flex; gap: 12px; align-items: center; padding: 10px 14px; flex-wrap: wrap; }
+  select, button, label { font: inherit; }
+  select, button { background: #1b1d24; color: inherit; border: 1px solid #333744; border-radius: 6px; padding: 6px 10px; }
+  #stage { display: block; width: 100%; height: 52vh; background: #000; }
+  #bar { display: block; width: 100%; height: 96px; cursor: pointer; }
+  #now { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; padding: 10px 14px; }
+  #now div { background: #15171d; border-radius: 6px; padding: 8px 10px; }
+  #now b { display: block; font-size: 11px; font-weight: 500; color: #9aa0ad; text-transform: uppercase; letter-spacing: .04em; }
+  #sec { font-size: 22px; font-weight: 600; }
+  small { color: #9aa0ad; padding: 0 14px 12px; display: block; }
+  audio { width: 100%; }
+</style>
+<header>
+  <select id="track" aria-label="Track"></select>
+  <label><input type="checkbox" id="strobe" checked> Show strobe</label>
+  <span id="sec" aria-live="polite">–</span>
+</header>
+<canvas id="stage" aria-label="Simulated rig"></canvas>
+<canvas id="bar" aria-label="Sections: detected on top, your marks below. Click to seek."></canvas>
+<audio id="audio" controls></audio>
+<div id="now"></div>
+<small>Simulation of what the look engine would ask the console for, from sections detected live. Top strip: detected sections and drops (white ticks: confirmed, out of a build; grey: unsure, played as a strong verse with no strobe). Bottom strip: your marks. The build ramp here uses the build's full length, known only in hindsight.</small>
+<script>
+const COL = { verse: '#3a6ea5', build: '#d9a441', drop: '#d94f4f', breakdown: '#5b5f6b' }
+const N = 12
+const $ = (id) => document.getElementById(id)
+const audio = $('audio'), stage = $('stage'), bar = $('bar')
+let data, tr
+
+const css = (c, a) => `hsla(${c.h},${c.s}%,${c.l}%,${a})`
+
+/** Phase (0..1) of fixture i under a MAtricks variant: the spread, reshaped by wings, blocks, groups or shuffle. */
+function phaseOf(i, m) {
+  let k = i, n = N
+  const x = m.matricks || {}
+  if (x.XShuffle) k = (i * 7 + 3) % N
+  if (x.XBlock) { k = Math.floor(k / x.XBlock); n = Math.ceil(N / x.XBlock) }
+  if (x.XGroup) { k = k % x.XGroup; n = x.XGroup }
+  if (x.XWings) { const half = n / x.XWings; k = k < half ? k : n - 1 - k; n = half }
+  const f = n > 1 ? k / (n - 1) : 0
+  return (m.phase[0] + (m.phase[1] - m.phase[0]) * f) / 360
+}
+
+function sectionAt(t) { return tr.sections.find((s) => t >= s.t && t < s.end) ?? tr.sections[tr.sections.length - 1] }
+
+/** What each fixture does in section s at time t: { level, pan, tilt, spread } per fixture. */
+function render(s, t, beat) {
+  const bars = (t - s.t) / (beat * 4)
+  const prog = s.section === 'build' ? Math.min(1, Math.max(0, (t - s.t) / Math.max(1, s.end - s.t))) : 0
+  const st = s.ramp[Math.round(prog * 10)]
+  const strobing = s.strobe && bars >= 0 && bars < s.strobeBars
+  const m = data.matricks.find((x) => x.id === s.matricks)
+  const beats = t / beat
+  const dim = st.dimmer && data.dimmers.find((d) => d.id === st.dimmer.effect)
+  const f = tr.identity.movement
+  const span = (k) => { const v = (f?.steps ?? []).map((x) => x[k] ?? 0); return v.length ? (Math.max(...v) - Math.min(...v)) / 2 : 0 }
+  const out = []
+  for (let i = 0; i < N; i++) {
+    const ph = phaseOf(i, m)
+    let level = 1
+    if (dim) {
+      const v = dim.steps.map((x) => x.Dimmer / 100), hi = Math.max(...v), lo = Math.min(...v)
+      const cyc = (beats * st.dimmer.rate / dim.measure + ph) % 1
+      level = (lo + (hi - lo) * (0.5 + 0.5 * Math.cos(cyc * 2 * Math.PI))) * st.dimmer.intensity / 100
+    }
+    if (strobing && $('strobe').checked) level = (beats / data.strobe.measure) % 1 < 0.5 ? 1 : 0
+    let pan = 0, tilt = 0
+    if (st.movement && f) {
+      const c = (beats * st.movement.rate / 8 + ph) * 2 * Math.PI // rate 1 = one cycle per 2 bars
+      pan = span('Pan') * Math.sin(c)
+      tilt = span('Tilt') * Math.sin(c + ((f.phase?.Tilt ?? 0) * Math.PI / 180))
+    }
+    const spread = /tight|narrow|iris/.test(st.beam ?? '') ? 0.035 : /wide|frost/.test(st.beam ?? '') ? 0.11 : 0.065
+    out.push({ level, pan, tilt, spread })
+  }
+  return { out, st, strobing, m, dim, prog }
+}
+
+function draw() {
+  requestAnimationFrame(draw)
+  if (!tr) return
+  const t = audio.currentTime
+  const s = sectionAt(t)
+  const beat = 60 / tr.bpm
+  const cur = render(s, t, beat)
+  // short fades between looks, a snap only onto a drop (the engine's FADE_BEATS)
+  const prev = tr.sections[tr.sections.indexOf(s) - 1]
+  const fb = s.section === 'drop' && !s.unsure ? data.fadeBeats.drop : s.section === 'breakdown' ? data.fadeBeats.breakdown : data.fadeBeats.effect
+  const k = prev && fb > 0 ? Math.min(1, (t - s.t) / (fb * beat)) : 1
+  const old = k < 1 ? render({ ...prev, end: s.t }, t, beat).out : null
+  const { st, strobing, m, dim, prog } = cur
+
+  const w = stage.width = stage.clientWidth * devicePixelRatio, h = stage.height = stage.clientHeight * devicePixelRatio
+  const g = stage.getContext('2d')
+  g.fillStyle = '#000'; g.fillRect(0, 0, w, h)
+  g.globalCompositeOperation = 'lighter'
+  cur.out.forEach((now, i) => {
+    const mix = (key) => (old ? old[i][key] + (now[key] - old[i][key]) * k : now[key])
+    const level = mix('level'), pan = mix('pan'), tilt = mix('tilt'), spread = mix('spread') * w
+    const x0 = w * (i + 0.5) / N, y0 = h * 0.06
+    const len = h * (0.78 + tilt / 100)
+    const x1 = x0 + Math.tan(pan * Math.PI / 180) * len
+    const c = tr.identity.colors[i % tr.identity.colors.length]
+    const grad = g.createLinearGradient(x0, y0, x1, y0 + len)
+    grad.addColorStop(0, css(c, 0.9 * level)); grad.addColorStop(1, css(c, 0.05 * level))
+    g.fillStyle = grad
+    g.beginPath(); g.moveTo(x0 - 4, y0); g.lineTo(x0 + 4, y0); g.lineTo(x1 + spread, y0 + len); g.lineTo(x1 - spread, y0 + len); g.fill()
+    g.fillStyle = css(c, 0.25 + 0.75 * level); g.beginPath(); g.arc(x0, y0, 7 * devicePixelRatio, 0, 7); g.fill()
+  })
+  g.globalCompositeOperation = 'source-over'
+
+  $('sec').textContent = (s.unsure ? 'drop (unsure)' : s.section) + (strobing ? ' · strobe' : '')
+  $('sec').style.color = COL[s.section]
+  const row = (key, v) => `<div><b>${key}</b>${v}</div>`
+  $('now').innerHTML = row('Genre', tr.genre) + row('Tempo', Math.round(tr.bpm) + ' BPM') + row('Palette (held for the song)', tr.identity.colour)
+    + row('Form (held for the song)', tr.identity.movement?.label ?? 'none') + row('Movement now', st.movement ? `one cycle per ${2 / st.movement.rate} bars` : 'off')
+    + row('Dimmer effect now', st.dimmer ? `${dim.label}, ×${st.dimmer.rate}, ${st.dimmer.intensity}%` : 'off')
+    + row('Beam', st.beam ?? 'normal') + row('MAtricks variant', m.label) + row('Build progress', s.section === 'build' ? Math.round(prog * 100) + '%' : '–')
+  drawBar(t)
+}
+
+function drawBar(t) {
+  const w = bar.width = bar.clientWidth * devicePixelRatio, h = bar.height = bar.clientHeight * devicePixelRatio
+  const g = bar.getContext('2d'), X = (s) => s / tr.duration * w
+  g.fillStyle = '#111'; g.fillRect(0, 0, w, h)
+  for (const s of tr.sections) { g.fillStyle = COL[s.section]; g.fillRect(X(s.t), 0, X(s.end) - X(s.t), h * 0.38) }
+  if (tr.marks) {
+    const ms = [...tr.marks].sort((a, b) => a.t - b.t)
+    ms.forEach((k, i) => { g.fillStyle = COL[k.section ?? k.type] ?? '#333'; g.fillRect(X(k.t), h * 0.62, X(ms[i + 1]?.t ?? tr.duration) - X(k.t), h * 0.38) })
+  }
+  g.fillStyle = '#9aa0ad'
+  for (let i = 0; i < tr.rms.length; i += 4) { const v = tr.rms[i] * h * 0.6; g.fillRect(X(i * tr.dt), h * 0.5 - v / 2, 1, Math.max(1, v)) }
+  for (const d of tr.drops) { g.fillStyle = d.confirmed ? '#fff' : '#777'; g.fillRect(X(d.t ?? d), 0, 2, h * 0.38) }
+  g.fillStyle = '#fff'
+  g.fillRect(X(t), 0, 2, h)
+}
+
+function pick(id) {
+  tr = data.tracks.find((x) => x.id === id)
+  audio.src = `/data/audio/${id}.m4a`
+}
+
+bar.onclick = (e) => { audio.currentTime = e.offsetX / bar.clientWidth * tr.duration; audio.play() }
+$('track').onchange = (e) => pick(e.target.value)
+fetch('/data/demo.json').then((r) => r.json()).then((d) => {
+  data = d
+  $('track').innerHTML = d.tracks.map((x) => `<option value="${x.id}">${x.id} · ${x.genre} · ${x.name}</option>`).join('')
+  pick(d.tracks[0].id)
+  draw()
+})
+</script>
+</html>

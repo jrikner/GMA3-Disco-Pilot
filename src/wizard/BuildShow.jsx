@@ -2,15 +2,24 @@ import React, { useEffect, useMemo, useRef, useState } from 'react'
 import useStore from '../store/appState.js'
 import * as oscClient from '../osc/client.js'
 import {
-  buildShowPlan, NAMED_COLORS, SEQUENCE_SLOTS, parseScriptText, removalCommands, scriptToText,
+  buildShowPlan, NAMED_COLORS, parseScriptText, REMOVAL_INTERVAL_MS, removalCommands, scriptToText,
 } from '../ma3/showPlan.js'
 import { BUILD_PLUGIN_FILE, generateLuaPlugin, generatePluginXml } from '../ma3/luaExport.js'
-import { pickReplyAddress } from '../ma3/importShow.js'
+import { importShow, pickReplyAddress, pingConsole } from '../ma3/importShow.js'
+import { buildGate, checkTargets, connectionKey, keepCheck, readRange, scriptTargets, sendChecked, targetsKey } from '../ma3/clobber.js'
+import { resumablePassed, sendInParts, splitParts } from '../ma3/buildParts.js'
+import { consoleKey, forgetChecks, recordPassed } from '../ma3/sendGate.js'
 import {
   BUILT_ADDRESS, LIVE_PORT, PLUGIN_NAME, TILES, buildCommand, installCommands, liveConfig, parseBuilt,
   pluginSource, pluginXml, removeCommand,
 } from '../ma3/liveLayout.js'
 import styles from './Wizard.module.css'
+
+// The last clobber check this session: kept across steps, never persisted.
+let lastCheck = null
+// The build script that was cut short this session, with the segments that passed their read-back:
+// sending exactly it again on the same connection skips only those. Never persisted.
+let interrupted = null // { script, host, passed }
 
 export default function BuildShow() {
   const { session, updateShow, updateSession, osc } = useStore()
@@ -19,27 +28,95 @@ export default function BuildShow() {
   const generated = useMemo(() => scriptToText(plan.script), [plan])
   const [text, setText] = useState(generated)
   const [edited, setEdited] = useState(false)
-  const [progress, setProgress] = useState(null) // { sent, total, done, error }
+  const [progress, setProgress] = useState(null) // { sent, total, done, error, part, parts }
+  const [inPreviewNow, setInPreviewNow] = useState(false) // the console said it is in Preview before a build
   const stopRef = useRef(false)
   const [layoutState, setLayoutState] = useState(null) // { busy } | { built } | { error }
+  const [check, setCheckState] = useState(lastCheck) // { host, key, result, dump }
+  const [checking, setChecking] = useState(false)
+  const [checkError, setCheckError] = useState('')
+  const [exportError, setExportError] = useState('')
 
   useEffect(() => {
     if (!edited) setText(generated)
   }, [generated, edited])
 
   const commands = parseScriptText(text)
-  const last = plan.sequences.looks + SEQUENCE_SLOTS.length - 1
+  // Other numbers or an edited script: the check no longer counts, even if they are changed back.
+  useEffect(() => {
+    const kept = keepCheck(lastCheck, commands)
+    if (kept !== lastCheck) { lastCheck = kept; setCheckState(kept) }
+  }, [text]) // eslint-disable-line react-hooks/exhaustive-deps
+  const warnings = [...plan.warnings, ...splitParts(commands).warnings]
+  const last = plan.seqStart + plan.slots.length - 1
+  const matricksNos = Object.values(plan.matricks)
   const running = progress && !progress.done
+  const consoleBusy = checking || running || layoutState?.busy
+  // The check belongs to the live connection, not to what the host field says now.
+  const consoleId = connectionKey(oscClient.getStatus())
+  const gate = buildGate({ commands, check, host: consoleId })
+  const removal = check?.host === consoleId ? removalCommands(plan, check.dump) : []
 
-  const push = async (list) => {
+  // Reads the console, covering the sequences, MAtricks and presets these commands name.
+  const readFor = (list) => importShow(readRange(scriptTargets(list)))
+
+  const checkConsole = async () => {
+    setChecking(true)
+    setCheckError('')
+    const targets = scriptTargets(commands)
+    const result = await readFor(commands)
+    setChecking(false)
+    if (!result.success) { setCheckError(result.error); return }
+    lastCheck = { host: consoleId, key: targetsKey(targets), result: checkTargets(result.dump, targets), dump: result.dump }
+    setCheckState(lastCheck)
+    // The dashboard may drive these numbers for the rest of the session (sendGate.js).
+    if (lastCheck.result.status === 'passed') recordPassed(consoleKey(oscClient.getStatus()), targets)
+  }
+
+  const push = async (list, { intervalMs } = {}) => {
     stopRef.current = false
     setProgress({ sent: 0, total: list.length, done: false })
-    const result = await oscClient.runScript(list, {
-      onProgress: (sent, total) => setProgress({ sent, total, done: false }),
+    let base = 0
+    let partLabel = null
+    // ponytail: test hook for the end-to-end test's instant fake console: no pacing between commands or
+    // parts. The read-back before and between parts is unchanged.
+    const fast = Boolean(window.__dpFastBuild)
+    const run = (part, offset) => oscClient.runScript(part, {
+      intervalMs: fast ? 1 : intervalMs,
+      onProgress: (sent) => setProgress({ sent: base + offset + sent, total: list.length, done: false, part: partLabel }),
       shouldStop: () => stopRef.current,
     })
-    setProgress({ sent: result.sent, total: list.length, done: true, error: result.error || (stopRef.current ? 'Stopped' : null) })
-    if (result.success) updateSession({ builtAt: Date.now() })
+    const inPreview = async () => { const ping = await pingConsole({ action: 'build' }); return ping.success ? ping.preview : null }
+    const send = (command) => oscClient.sendCmd(command, { action: 'build' }) // not cancelled by Stop
+    const io = { readConsole: readFor, run, inPreview, send, sendOff: () => send('Preview Off') }
+    // The console is read again right before sending (and between parts): a check from before the
+    // operator stored or loaded something must not let a build or removal through.
+    const result = list[0] === 'Preview On'
+      ? await sendInParts(list, {
+        ...io,
+        passed: resumablePassed(interrupted, list.join('\n'), consoleId),
+        pause: (ms) => new Promise((resolve) => setTimeout(resolve, fast ? 0 : ms)),
+        onPart: (i, n, sentSoFar) => { base = sentSoFar; partLabel = n > 1 ? `part ${i + 1} of ${n}` : null },
+      })
+      : await sendChecked(list, { ...io, allowedRemoval: (dump) => removalCommands(plan, dump) })
+    setInPreviewNow(Boolean(result.preview))
+    if (list[0] === 'Preview On' && !result.preview) interrupted = result.success ? null : { script: list.join('\n'), host: consoleId, passed: result.passed ?? [] }
+    // What was checked has now changed: the next send needs a new check. Once anything went out the
+    // dashboard reads the console again before it drives these numbers (a removal leaves them empty).
+    lastCheck = null
+    setCheckState(null)
+    if (result.sent > 0) forgetChecks()
+    setProgress({ sent: result.sent, total: Math.max(list.length, result.sent), done: true, error: result.error || (stopRef.current ? 'Stopped' : null), parts: result.parts })
+    // The engine picks only MAtricks variants that were built, so it follows the size sent, not the setting now.
+    if (result.success && list[0] === 'Preview On') updateSession({ builtAt: Date.now(), builtLibrary: show.library === 'compact' ? 'compact' : 'full' })
+  }
+
+  // One explicit operator action: a build cut short (or onPC back at an autosave) can leave the console in Preview.
+  const leavePreview = async () => {
+    await oscClient.sendCmd('Preview Off', { action: 'build' })
+    setInPreviewNow(false)
+    lastCheck = null
+    setCheckState(null)
   }
 
   const saveFile = async (defaultName, content, fileType) => {
@@ -54,7 +131,10 @@ export default function BuildShow() {
   }
 
   const exportPlugin = async () => {
-    await saveFile(`${BUILD_PLUGIN_FILE}.lua`, generateLuaPlugin(commands), 'lua')
+    let lua
+    try { lua = generateLuaPlugin(commands) } catch (error) { setExportError(error.message); return }
+    setExportError('')
+    await saveFile(`${BUILD_PLUGIN_FILE}.lua`, lua, 'lua')
     await saveFile(`${BUILD_PLUGIN_FILE}.xml`, generatePluginXml(), 'xml')
   }
 
@@ -69,7 +149,8 @@ export default function BuildShow() {
     const api = window.electronAPI
     if (!api?.oscStartReceive) return
     setLayoutState({ busy: true })
-    await api.oscStartReceive({ port: LIVE_PORT })
+    const listening = await api.oscStartReceive({ port: LIVE_PORT })
+    if (!listening?.success) { setLayoutState({ error: listening?.error || `Could not listen on port ${LIVE_PORT}.` }); return }
     let settle
     const answer = new Promise((resolve) => { settle = resolve })
     const stopListening = api.onOscReceived(({ address, args }) => {
@@ -110,8 +191,10 @@ export default function BuildShow() {
     <div>
       <h2 className={styles.stepTitle}>Build the show</h2>
       <p className={styles.stepDesc}>
-        Disco Pilot stores its looks on your console in sequences {plan.sequences.looks}–{last}.
-        It does not touch your executors, pages or other sequences.
+        Disco Pilot stores its looks on your console in sequences {plan.seqStart}–{last}
+        {matricksNos.length ? `, MAtricks ${Math.min(...matricksNos)}–${Math.max(...matricksNos)}` : ''}
+        {plan.presets.length ? ` and ${plan.presets.length} presets in your preset pools` : ''}.
+        {` It also sets speed masters ${Object.values(plan.speedMasters || {}).join(' and ')}, and the console layout below adds a plugin and macros when you build it. It does not touch your executors, pages or anything else in your show.`}
       </p>
 
       <div className={styles.card}>
@@ -154,6 +237,28 @@ export default function BuildShow() {
           <input type="checkbox" checked={show.buildPhasers} onChange={(e) => updateShow({ buildPhasers: e.target.checked })} />
           Add movement and a dimmer pulse that follow the beat
         </label>
+        <div className={styles.label} style={{ marginTop: 14 }}>How should looks be built?</div>
+        <label className={styles.checkboxLabel}>
+          <input type="radio" checked={show.looks !== 'cues'} onChange={() => updateShow({ looks: 'layers' })} />
+          In layers: colour, position, movement, dimmer effect and beam combine live, one palette per song
+        </label>
+        <label className={styles.checkboxLabel}>
+          <input type="radio" checked={show.looks === 'cues'} onChange={() => updateShow({ looks: 'cues' })} />
+          As 24 fixed look cues (the earlier build)
+        </label>
+        {show.looks !== 'cues' && (
+          <>
+            <div className={styles.label} style={{ marginTop: 14 }}>Library size</div>
+            <label className={styles.checkboxLabel}>
+              <input type="radio" checked={show.library !== 'compact'} onChange={() => updateShow({ library: 'full' })} />
+              Full: every effect in all 9 ways of spreading it over the fixtures
+            </label>
+            <label className={styles.checkboxLabel}>
+              <input type="radio" checked={show.library === 'compact'} onChange={() => updateShow({ library: 'compact' })} />
+              Compact: 4 of the 9 ways, a shorter build
+            </label>
+          </>
+        )}
       </div>
 
       <details className={styles.advanced}>
@@ -213,14 +318,17 @@ export default function BuildShow() {
             </button>
             <button
               className={`${styles.btnSecondary} ${styles.btnDestructive}`}
-              disabled={running || !oscClient.isReady()}
+              disabled={consoleBusy || !oscClient.isReady() || removal.length === 0}
+              title={removal.length ? '' : 'Check the console first: only sequences it names as Disco Pilot\'s are removed.'}
               onClick={() => {
-                if (window.confirm(`Delete sequences ${plan.sequences.looks}–${last} on the console?`)) push(removalCommands(plan))
+                const objects = removal.filter((c) => c.startsWith('Delete')).map((c) => c.split(' ').slice(1, 3).join(' '))
+                if (window.confirm(`Delete ${objects.join(', ')} on the console? Only objects labelled by Disco Pilot are removed.`)) push(removal, { intervalMs: REMOVAL_INTERVAL_MS })
               }}
             >
               Remove from Console…
             </button>
           </div>
+          {exportError && <p className={styles.hint} style={{ color: 'var(--red)' }} role="alert">{exportError}</p>}
           <p className={styles.hint}>
             Already have your own looks? Skip sending: in the dashboard, open <strong>Console → Commands</strong>
             {' '}and enter the command for each genre and effect.
@@ -228,24 +336,32 @@ export default function BuildShow() {
         </div>
       </details>
 
-      {plan.warnings.length > 0 && (
+      {warnings.length > 0 && (
         <div className={`${styles.notice} ${styles.warn}`} style={{ marginBottom: 12 }}>
-          {plan.warnings.map((warning) => <p key={warning}>{warning}</p>)}
+          {warnings.map((warning) => <p key={warning}>{warning}</p>)}
         </div>
       )}
 
       <div className={styles.card}>
         <p style={{ marginBottom: 12 }}>
-          Sending <strong>uses the programmer and lights the rig</strong> while each cue is stored.
-          Do it during setup, not during the show.
+          Sending stores the cues in <strong>Preview</strong>, so your programmer and the stage are left as they are.
+          Do it during setup, not during the show. Build first checks the console: it only writes to
+          numbers that are free or already Disco Pilot&apos;s.
         </p>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
           <button
-            className={`${styles.btnPrimary} ${styles.btnLarge}`}
-            disabled={running || !commands.length || !oscClient.isReady()}
-            onClick={() => push(commands)}
+            className={styles.btnSecondary}
+            disabled={consoleBusy || !oscClient.isReady()}
+            onClick={checkConsole}
           >
-            {running ? `Sending ${progress.sent} of ${progress.total}…` : `Send to Console (${osc.host})`}
+            {checking ? 'Checking…' : 'Check Console'}
+          </button>
+          <button
+            className={`${styles.btnPrimary} ${styles.btnLarge}`}
+            disabled={consoleBusy || !commands.length || !oscClient.isReady() || !gate.ok}
+            onClick={() => { if (buildGate({ commands, check, host: consoleId }).ok) push(commands) }}
+          >
+            {running ? `Sending ${progress.sent} of ${progress.total}${progress.part ? `, ${progress.part}` : ''}…` : `Send to Console (${osc.host})`}
           </button>
           {running && (
             <button className={styles.btnSecondary} onClick={() => { stopRef.current = true }}>Stop</button>
@@ -254,12 +370,27 @@ export default function BuildShow() {
             <span style={{ color: 'var(--orange)' }}>Connect to the console in step 1 first.</span>
           )}
         </div>
+        {oscClient.isReady() && (
+          <div className={`${styles.notice} ${gate.ok ? styles.ok : styles.warn}`} style={{ marginTop: 12 }} role="status">
+            {gate.ok ? 'Console checked: the numbers Build writes are free.' : gate.reason}
+          </div>
+        )}
+        {(inPreviewNow || check?.dump?.preview) && !running && (
+          <div className={`${styles.notice} ${styles.warn}`} style={{ marginTop: 12 }} role="alert">
+            The console is in Preview, perhaps left there by a build that was cut short or by onPC coming back at
+            an autosave. Nothing is sent while it is.{' '}
+            <button className={styles.btnSecondary} disabled={!oscClient.isReady()} onClick={leavePreview}>Leave Preview on the Console</button>
+          </div>
+        )}
+        {checkError && (
+          <div className={`${styles.notice} ${styles.bad}`} style={{ marginTop: 12 }} role="alert">{checkError}</div>
+        )}
         {running && <div className={styles.progress}><div style={{ width: `${pct}%` }} /></div>}
         {progress?.done && (
           <div className={`${styles.notice} ${progress.error ? styles.bad : styles.ok}`} style={{ marginTop: 12 }} role="status">
             {progress.error
-              ? `Stopped after ${progress.sent} of ${progress.total}: ${progress.error}`
-              : `Sent ${progress.sent} commands. Check the console's Command Line History for red lines, then open the dashboard.`}
+              ? (progress.sent === progress.total ? progress.error : `Stopped after ${progress.sent} of ${progress.total}: ${progress.error}`)
+              : `Sent ${progress.sent} commands${progress.parts > 1 ? ` in ${progress.parts} parts, each read back` : ''}. Check the console's Command Line History for red lines, then open the dashboard.`}
           </div>
         )}
       </div>
@@ -274,7 +405,7 @@ export default function BuildShow() {
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
           <button
             className={styles.btnPrimary}
-            disabled={layoutState?.busy || running || !oscClient.isReady()}
+            disabled={consoleBusy || !oscClient.isReady()}
             onClick={installLayout}
           >
             {layoutState?.busy ? 'Installing…' : 'Install Layout on Console'}
@@ -331,7 +462,7 @@ export default function BuildShow() {
             <button className={styles.btnSecondary} onClick={exportLayoutPlugin}>Export Plugin Files…</button>
             <button
               className={`${styles.btnSecondary} ${styles.btnDestructive}`}
-              disabled={layoutState?.busy || !oscClient.isReady()}
+              disabled={consoleBusy || !oscClient.isReady()}
               onClick={async () => {
                 if (!window.confirm('Delete the Disco Pilot layout, its macros and its appearances on the console?')) return
                 await oscClient.sendCmd(removeCommand(), { action: 'build' })

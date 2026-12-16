@@ -4,7 +4,8 @@
  * operator reviews before anything is applied.
  */
 
-import { DEFAULT_SHOW_CONFIG, NAMED_COLORS, SEQUENCE_SLOTS, hslToRgbPercent } from './showPlan.js'
+import { DEFAULT_SHOW_CONFIG, MATRICKS_POOL_SIZE, NAMED_COLORS, buildShowPlan, hslToRgbPercent } from './showPlan.js'
+import { DEFAULT_CHECKED_RANGE, isOwnPresetName, speedMasterUntouched } from './clobber.js'
 
 // Groups that are a slice of another group make poor default picks.
 const SUBSET_NAME = /\b(odd|even|left|right|inner|outer|every|half|sl|sr|mirror)\b|\d\s*\/\s*\d/i
@@ -28,6 +29,13 @@ const MAX_COLOR_DISTANCE = 60 // of ~173 possible; beyond this a preset is a dif
 const MAX_NAMED_DISTANCE = 100 // a preset the operator named exactly after the colour gets more room
 const NAME_ONLY_DISTANCE = 30 // a preset with no readable values but an exact colour name
 
+const OPEN_SET = /^(open|off|out|clear|no frost|frost off|none)\b/i
+function frostOpen(sets) {
+  if (!Array.isArray(sets)) return null
+  const i = sets.findIndex(([name]) => OPEN_SET.test(String(name ?? '').trim()))
+  return i < 0 ? null : { set: i + 1, low: Number(sets[i][1]) === 0 }
+}
+
 /** What a fixture type can do, in the app's terms, from its real attribute names. */
 export function classifyType(type) {
   const attrs = type.attrs || []
@@ -41,8 +49,14 @@ export function classifyType(type) {
     colorWheel: has('Color1') || has('Color2') || (cmy && !rgb),
     strobe: has('Shutter'),
     dimmer: attrs.includes('Dimmer'),
-    zoom: attrs.includes('Zoom') || attrs.includes('Iris'),
+    zoom: attrs.includes('Zoom'),
+    iris: attrs.includes('Iris'),
     gobo: has('Gobo'),
+    prism: has('Prism'),
+    frost: has('Frost'),
+    // Which Frost1 channel set is "open" (`fr`: the reader's [name, DMX from] list, counted across the
+    // channel's functions like `At ChannelSet n`); `low` when it starts at DMX 0. null: not known.
+    frostOpen: frostOpen(type.fr),
   }
   const name = `${type.name} ${type.mode}`
   let fixtureType = 'Other'
@@ -131,34 +145,85 @@ function recommendColors(dump) {
   return out
 }
 
+/** Position presets never offered: aimed at the crowd or the ceiling, or not a position at all. */
+export const UNSAFE_POSITION = /blind|audience|\bup\b|release|remove/
+
 function recommendPosition(dump) {
   for (const [rank, word] of POSITION_WORDS.entries()) {
-    const hit = dump.pos.find((p) => String(p.name ?? '').toLowerCase().includes(word))
+    const hit = dump.pos.find((p) => String(p.name ?? '').toLowerCase().includes(word) && !UNSAFE_POSITION.test(String(p.name).toLowerCase()))
     if (!hit) continue
     // Siblings for the looks to cycle through: same name prefix ("Group A …"), nothing aimed at the crowd or ceiling.
+    // With no prefix (the word starts the name) only presets that name a position word qualify.
     // ponytail: name-prefix heuristic; read real pan/tilt values from the presets if it picks badly.
     const name = String(hit.name).toLowerCase()
     const prefix = name.slice(0, name.indexOf(word))
+    // A name that starts with the word ("Home") has no prefix, which every preset would match: then only
+    // presets that are themselves named by a position word join, never "Crowd" or "Mirror ball".
     const more = dump.pos.filter((p) => {
       const n = String(p.name ?? '').toLowerCase().trim()
-      return p !== hit && n.startsWith(prefix) && !/blind|audience|\bup\b|release|remove/.test(n)
+      const family = prefix ? n.startsWith(prefix) : POSITION_WORDS.some((w) => n.includes(w))
+      return p !== hit && family && !UNSAFE_POSITION.test(n)
     }).slice(0, MAX_LOOK_POSITIONS - 1)
     return { preset: `2.${hit.no}`, name: hit.name, strong: rank < 3, more: more.map((p) => ({ preset: `2.${p.no}`, name: p.name })) }
   }
   return null
 }
 
-function recommendNumbers(dump, show) {
-  const used = new Set(dump.seqUsed || [])
-  const size = SEQUENCE_SLOTS.length
-  const free = (start) => Array.from({ length: size }, (_, i) => start + i).every((n) => !used.has(n))
-  // Past the block the reader checked (901–1200) nothing is known, so stay inside it.
-  let seqStart = null
-  for (const start of [show.seqStart, ...Array.from({ length: 300 - size }, (_, i) => 901 + i)]) {
-    if (start >= 901 && start + size - 1 <= 1200 && free(start)) { seqStart = start; break }
+/**
+ * Position presets per mover group: universal ones; global ones holding data for the group's
+ * fixture type (`ty`); others only when they hold values for the group's own fixtures (`gr`;
+ * an older reader: by type). Never an unsafe name; position words first. A selective preset
+ * stored for other fixtures of the same type does nothing to the group (onPC 2.5.1.1: such
+ * cues stored no values for it); a global one applies to every fixture of its types.
+ * Empty when the reader did not say which types a preset covers (an older reader).
+ */
+function recommendGroupPositions(dump, groups) {
+  if (!dump.pos.some((p) => Array.isArray(p.ty))) return {}
+  const rank = (p) => {
+    const n = String(p.name ?? '').toLowerCase()
+    const i = POSITION_WORDS.findIndex((w) => n.includes(w))
+    return i < 0 ? POSITION_WORDS.length : i
+  }
+  const out = {}
+  for (const g of groups.filter((row) => row.attributes.pt)) {
+    const list = dump.pos
+      .filter((p) => (/universal/i.test(p.m || '') || (Array.isArray(p.gr) ? p.gr.includes(g.no) || (/global/i.test(p.m || '') && (p.ty || []).includes(g.typeIndex)) : (p.ty || []).includes(g.typeIndex)))
+        && !UNSAFE_POSITION.test(String(p.name ?? '').toLowerCase()))
+      .sort((a, b) => rank(a) - rank(b) || a.no - b.no)
+      .slice(0, MAX_LOOK_POSITIONS)
+    if (list.length) out[g.no] = list.map((p) => ({ preset: `2.${p.no}`, name: p.name }))
+  }
+  return out
+}
+
+function recommendNumbers(dump, session) {
+  const { show } = session
+  // Build once at a known start. Each pool moves independently by the same offset.
+  const base = 901
+  const plan = buildShowPlan({ ...session, show: { ...show, seqStart: base } })
+  // Reserve the entire advertised sequence block, including optional layers.
+  const sequences = plan.slots.map(({ offset }) => base + offset)
+  const mats = Object.values(plan.matricks)
+  const presets = plan.presets.map(({ ref }) => ref.split('.').map(Number))
+  const usedSeq = new Set(dump.seqUsed || [])
+  const usedMat = new Set((dump.mat || []).map((m) => m.no))
+  const usedPreset = new Set((dump.presets || []).map((p) => `${p.pool}.${p.no}`))
+  const [first, last] = dump.seqRange || DEFAULT_CHECKED_RANGE
+  const span = Math.max(base, ...sequences, ...mats, ...presets.map(([, no]) => no)) - base
+  const checked = (start) => start >= first && start + span <= last
+  const free = (start) => {
+    const offset = start - base
+    return checked(start)
+      && sequences.every((no) => !usedSeq.has(no + offset))
+      && mats.every((no) => no + offset <= (dump.matSize ?? MATRICKS_POOL_SIZE) && !usedMat.has(no + offset))
+      && presets.every(([pool, no]) => !usedPreset.has(`${pool}.${no + offset}`))
+  }
+  let seqStart = free(show.seqStart) ? show.seqStart : null
+  for (let start = Math.max(base, first); seqStart == null && start + span <= last; start++) {
+    if (free(start)) seqStart = start
   }
 
-  const speedFree = (dump.speed || []).filter((m) => m.refs === 0 && /^speed\s*\d+$/i.test(m.name)).map((m) => m.no)
+  const speedFree = (dump.speed || []).filter(speedMasterUntouched).map((m) => m.no)
   const keep = (no) => speedFree.includes(no)
   const spare = speedFree.filter((no) => no !== show.beatSpeedMaster && no !== show.moveSpeedMaster)
   const beatSpeedMaster = keep(show.beatSpeedMaster) ? show.beatSpeedMaster : spare.shift() ?? null
@@ -166,11 +231,13 @@ function recommendNumbers(dump, show) {
 
   const describe = (no) => {
     const m = (dump.speed || []).find((x) => x.no === no)
-    return m ? `${m.name}, used ${m.refs} times` : 'unknown'
+    if (!m) return 'unknown'
+    if (m.refs === 0 && /^speed\s*\d+$/i.test(m.name)) return typeof m.fader === 'number' ? `${m.name}, level moved to ${m.fader}` : `${m.name}, level not read`
+    return `${m.name}, used ${m.refs} times`
   }
   return {
     seqStart,
-    seqConflict: !free(show.seqStart),
+    seqConflict: !checked(show.seqStart) ? 'not-checked' : !free(show.seqStart),
     beatSpeedMaster,
     moveSpeedMaster,
     beatConflict: keep(show.beatSpeedMaster) ? null : describe(show.beatSpeedMaster),
@@ -192,17 +259,27 @@ export function uncoveredGroups(rec, groupNos) {
   })
 }
 
-export function recommend(dump, show = DEFAULT_SHOW_CONFIG) {
+export function recommend(dump, show = DEFAULT_SHOW_CONFIG, picks = {}) {
   const colors = recommendColors(dump)
   const groups = recommendGroups(dump)
   const ticked = groups.filter((g) => g.recommended).map((g) => g.no)
-  return {
+  // Never the app's own presets as positions: its movement presets are relative phasers.
+  // ponytail: by label only; the reader does not say whether a preset holds a phaser or relative values.
+  const operatorPos = { ...dump, pos: (dump.pos || []).filter((p) => !isOwnPresetName(p.name)) }
+  const rec = {
     groups,
     colors,
     usePresets: Object.keys(colors).length >= 6 && uncoveredGroups({ groups, colors }, ticked).length === 0,
-    position: recommendPosition(dump),
-    numbers: recommendNumbers(dump, { ...DEFAULT_SHOW_CONFIG, ...show }),
+    position: recommendPosition(operatorPos),
+    groupPositions: recommendGroupPositions(operatorPos, groups),
   }
+  const trial = buildPatch(rec, {
+    groupNos: picks.groupNos ?? ticked,
+    useColors: picks.useColors ?? rec.usePresets,
+    usePosition: picks.usePosition ?? Boolean(rec.position?.strong),
+    useNumbers: false,
+  }, { ...DEFAULT_SHOW_CONFIG, ...show })
+  return { ...rec, numbers: recommendNumbers(dump, trial) }
 }
 
 /** The session changes for what the operator ticked in the review. */
@@ -215,6 +292,11 @@ export function buildPatch(rec, { groupNos, useColors, usePosition, useNumbers }
   }
   if (usePosition && rec.position) {
     next.positionPreset = [rec.position, ...(rec.position.more || [])].map((p) => p.preset).join(', ')
+  }
+  if (usePosition) {
+    // A mover group no preset reaches gets none, rather than the shared list that does not reach it either.
+    const own = Object.keys(rec.groupPositions || {}).length ? picked.filter((g) => g.attributes.pt) : []
+    next.groupPositions = Object.fromEntries(own.map((g) => [g.maGroupName, (rec.groupPositions[g.no] || []).map((p) => p.preset).join(', ')]))
   }
   if (useNumbers) {
     for (const key of ['seqStart', 'beatSpeedMaster', 'moveSpeedMaster']) {

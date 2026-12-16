@@ -8,12 +8,15 @@
  */
 
 const LOG_LIMIT = 200
+// The OSC line prefix the app, its connection screen and scripts/capture-show-dump.mjs start from.
+export const DEFAULT_OSC_PREFIX = 'gma3'
 
-let settings = { host: '', port: 8000, prefix: 'gma3' }
+let settings = { host: '', port: 8000, prefix: DEFAULT_OSC_PREFIX }
 let ready = false
 let sentCount = 0
 let lastError = null
 let localAddresses = []
+let connectionId = 0 // changes on every connect, so checks made on an older connection don't count
 const log = []
 const listeners = new Set()
 
@@ -38,9 +41,10 @@ export function cmdAddress(prefix = settings.prefix) {
   return clean ? `/${clean}/cmd` : '/cmd'
 }
 
-export async function connect({ host, port, prefix = 'gma3' }) {
+export async function connect({ host, port, prefix = DEFAULT_OSC_PREFIX }) {
   settings = { host: String(host || '').trim(), port: Number(port) || 8000, prefix }
   ready = false
+  connectionId += 1
   if (!api()?.oscConnect) {
     lastError = 'Console link needs the desktop app.'
     notify()
@@ -54,14 +58,13 @@ export async function connect({ host, port, prefix = 'gma3' }) {
   return result
 }
 
-export async function disconnect() {
-  ready = false
-  notify()
-  return api()?.oscDisconnect?.()
-}
-
 export function isReady() {
   return ready
+}
+
+/** A line in the log that is not a command, e.g. an automatic drop. */
+export function note(text) {
+  record({ ts: Date.now(), command: String(text), action: 'note', ok: true })
 }
 
 /**
@@ -86,9 +89,9 @@ export async function sendCmd(command, { action = null } = {}) {
   }
   if (entry.ok) sentCount += 1
   lastError = entry.ok ? null : entry.error
-  // Layout status goes out every few seconds; logging it would push the show's
-  // own commands out of the log. A failed one is still worth seeing.
-  if (entry.ok && action === 'layout') notify()
+  // Layout status and the console heartbeat go out every few seconds; logging
+  // them would push the show's own commands out of the log. A failed one is still worth seeing.
+  if (entry.ok && (action === 'layout' || action === 'ping')) notify()
   else record(entry)
   return { success: entry.ok, error: entry.error }
 }
@@ -115,7 +118,7 @@ export function getLog() {
 }
 
 export function getStatus() {
-  return { ready, sentCount, lastError, localAddresses, ...settings }
+  return { ready, sentCount, lastError, localAddresses, connectionId, ...settings }
 }
 
 export function subscribe(listener) {

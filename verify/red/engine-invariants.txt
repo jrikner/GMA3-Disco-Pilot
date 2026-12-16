@@ -1,0 +1,53 @@
+# Seeded by hand in a throwaway copy: BPM_HOLD_MS 5000 -> 0 and BPM_MIN_INTERVAL_MS 500 -> 0 in src/engine/lightingEngine.js
+$ node verify/engine.mjs
+pass  seed 1: the section is always one of the four
+FAIL  seed 1: beat tempo commands are at least 500 ms apart. Master 3.1 At BPM 65 at 107200 ms, then Master 3.1 At BPM 73 400 ms later
+pass  seed 2: the section is always one of the four
+FAIL  seed 2: beat tempo commands are at least 500 ms apart. Master 3.1 At BPM 71 at 3400 ms, then Master 3.1 At BPM 80 100 ms later
+pass  seed 3: the section is always one of the four
+FAIL  seed 3: beat tempo commands are at least 500 ms apart. Master 3.1 At BPM 81 at 21600 ms, then Master 3.1 At BPM 58 100 ms later
+pass  seed 4: the section is always one of the four
+FAIL  seed 4: beat tempo commands are at least 500 ms apart. Master 3.1 At BPM 53 at 0 ms, then Master 3.1 At BPM 51 100 ms later
+pass  seed 5: the section is always one of the four
+FAIL  seed 5: beat tempo commands are at least 500 ms apart. Master 3.1 At BPM 46 at 142900 ms, then Master 3.1 At BPM 41 400 ms later
+pass  seed 6: the section is always one of the four
+FAIL  seed 6: beat tempo commands are at least 500 ms apart. Master 3.1 At BPM 53 at 4600 ms, then Master 3.1 At BPM 78 100 ms later
+pass  seed 7: the section is always one of the four
+FAIL  seed 7: beat tempo commands are at least 500 ms apart. Master 3.1 At BPM 67 at 48500 ms, then Master 3.1 At BPM 45 400 ms later
+pass  seed 8: the section is always one of the four
+FAIL  seed 8: beat tempo commands are at least 500 ms apart. Master 3.1 At BPM 75 at 19400 ms, then Master 3.1 At BPM 79 200 ms later
+pass  seed 9: the section is always one of the four
+FAIL  seed 9: beat tempo commands are at least 500 ms apart. Master 3.1 At BPM 41 at 60000 ms, then Master 3.1 At BPM 37 100 ms later
+pass  seed 10: the section is always one of the four
+FAIL  seed 10: beat tempo commands are at least 500 ms apart. Master 3.1 At BPM 78 at 52600 ms, then Master 3.1 At BPM 75 300 ms later
+pass  seed 11: the section is always one of the four
+FAIL  seed 11: beat tempo commands are at least 500 ms apart. Master 3.1 At BPM 52 at 4700 ms, then Master 3.1 At BPM 39 200 ms later
+pass  seed 12: the section is always one of the four
+FAIL  seed 12: beat tempo commands are at least 500 ms apart. Master 3.1 At BPM 59 at 9900 ms, then Master 3.1 At BPM 61 100 ms later
+pass  seed 13: the section is always one of the four
+FAIL  seed 13: beat tempo commands are at least 500 ms apart. Master 3.1 At BPM 53 at 1200 ms, then Master 3.1 At BPM 73 400 ms later
+pass  seed 14: the section is always one of the four
+FAIL  seed 14: beat tempo commands are at least 500 ms apart. Master 3.1 At BPM 48 at 77600 ms, then Master 3.1 At BPM 41 300 ms later
+pass  seed 15: the section is always one of the four
+FAIL  seed 15: beat tempo commands are at least 500 ms apart. Master 3.1 At BPM 65 at 38500 ms, then Master 3.1 At BPM 50 300 ms later
+pass  seed 16: the section is always one of the four
+FAIL  seed 16: beat tempo commands are at least 500 ms apart. Master 3.1 At BPM 46 at 94500 ms, then Master 3.1 At BPM 37 400 ms later
+pass  seed 17: the section is always one of the four
+FAIL  seed 17: beat tempo commands are at least 500 ms apart. Master 3.1 At BPM 44 at 48100 ms, then Master 3.1 At BPM 77 100 ms later
+pass  seed 18: the section is always one of the four
+FAIL  seed 18: beat tempo commands are at least 500 ms apart. Master 3.1 At BPM 46 at 67900 ms, then Master 3.1 At BPM 45 400 ms later
+pass  seed 19: the section is always one of the four
+FAIL  seed 19: beat tempo commands are at least 500 ms apart. Master 3.1 At BPM 81 at 37100 ms, then Master 3.1 At BPM 80 300 ms later
+pass  seed 20: the section is always one of the four
+FAIL  seed 20: beat tempo commands are at least 500 ms apart. Master 3.1 At BPM 43 at 120000 ms, then Master 3.1 At BPM 42 100 ms later
+pass  wobble 1: a wobbling tempo is sent at most once per 5 s
+pass  wobble 2: a wobbling tempo is sent at most once per 5 s
+pass  wobble 3: a wobbling tempo is sent at most once per 5 s
+pass  wobble 4: a wobbling tempo is sent at most once per 5 s
+pass  wobble 5: a wobbling tempo is sent at most once per 5 s
+pass  wobble 6: a wobbling tempo is sent at most once per 5 s
+pass  wobble 7: a wobbling tempo is sent at most once per 5 s
+pass  wobble 8: a wobbling tempo is sent at most once per 5 s
+pass  wobble 9: a wobbling tempo is sent at most once per 5 s
+pass  wobble 10: a wobbling tempo is sent at most once per 5 s
+20 failed

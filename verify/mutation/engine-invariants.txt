@@ -1,0 +1,49 @@
+$ node verify/engine.mjs
+mutate engine-invariants
+files src/engine/lightingEngine.js
+planted 15 of 1720 possible edits (sampled, seed 1, at most 15).
+killed    0. The check failed on a planted defect.
+survived  15. The check passed with the defect in place.
+invalid   0. The edit left code that does not parse, so it was not run.
+score     0 of 15 caught of the defects that ran, 0%.
+
+survivors. Each is a defect the check did not notice.
+  src/engine/lightingEngine.js:163  boolean: false becomes true
+  src/engine/lightingEngine.js:237  word: 'bpm' becomes 'string'
+  src/engine/lightingEngine.js:294  word: 'looks' becomes '-'
+  src/engine/lightingEngine.js:334  compare: === becomes !==
+  src/engine/lightingEngine.js:346  condition: wanted[key] becomes true
+  src/engine/lightingEngine.js:386  boolean: true becomes false
+  src/engine/lightingEngine.js:496  word: 'beam' becomes 'looks'
+  src/engine/lightingEngine.js:517  condition: changed || !state.identity becomes true
+  src/engine/lightingEngine.js:517  operand: delete || !state.identity
+  src/engine/lightingEngine.js:634  number: 0 becomes 1
+  src/engine/lightingEngine.js:688  word: 'build' becomes 'look'
+  src/engine/lightingEngine.js:707  word: 'buildProgress' becomes 'edm'
+  src/engine/lightingEngine.js:786  word: 'blackout' becomes '-'
+  src/engine/lightingEngine.js:836  word: 'Movement' becomes 'string'
+  src/engine/lightingEngine.js:862  word: 'sectionChanged' becomes 'edm'
+
+next. Read each survivor: is it a gap in the check, or an edit that changes nothing? For a gap, add a case that fails with that defect in, then run this again. --min <percent> makes a lower score exit 1.
+
+What this cannot show. A survivor is a defect the check did not notice, or an edit that changes nothing a person could see (an equivalent defect). Only a reader can tell which.
+A count is about the defects planted and says nothing about the ones that were not.
+Edits are single and come from a fixed list, so a defect that needs two is not measured.
+The automatic edits read JavaScript and TypeScript. --edits takes a list of edits for any other language.
+
+every defect
+  survived  src/engine/lightingEngine.js:163  boolean: false becomes true
+  survived  src/engine/lightingEngine.js:237  word: 'bpm' becomes 'string'
+  survived  src/engine/lightingEngine.js:294  word: 'looks' becomes '-'
+  survived  src/engine/lightingEngine.js:334  compare: === becomes !==
+  survived  src/engine/lightingEngine.js:346  condition: wanted[key] becomes true
+  survived  src/engine/lightingEngine.js:386  boolean: true becomes false
+  survived  src/engine/lightingEngine.js:496  word: 'beam' becomes 'looks'
+  survived  src/engine/lightingEngine.js:517  condition: changed || !state.identity becomes true
+  survived  src/engine/lightingEngine.js:517  operand: delete || !state.identity
+  survived  src/engine/lightingEngine.js:634  number: 0 becomes 1
+  survived  src/engine/lightingEngine.js:688  word: 'build' becomes 'look'
+  survived  src/engine/lightingEngine.js:707  word: 'buildProgress' becomes 'edm'
+  survived  src/engine/lightingEngine.js:786  word: 'blackout' becomes '-'
+  survived  src/engine/lightingEngine.js:836  word: 'Movement' becomes 'string'
+  survived  src/engine/lightingEngine.js:862  word: 'sectionChanged' becomes 'edm'

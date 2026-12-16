@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  COLORS, TILES, applyPress, buildCommand, installCommands, parseBuilt, pluginSource, statusCommand, tileStates,
+  COLORS, TILES, applyPress, buildCommand, installCommands, parseBuilt, pluginSource, pressFromAllowed, statusCommand, tileStates,
 } from '../src/ma3/liveLayout.js'
 
 const index = (id) => TILES.findIndex((t) => t.id === id)
@@ -84,4 +84,19 @@ test('removal only touches objects with the exact names the plugin created', () 
   const source = pluginSource()
   assert.ok(source.includes('if names[o.Name] then'), 'matches whole names')
   assert.ok(!/o\.Name:sub\(/.test(source), 'never matches by name prefix')
+})
+
+test('layout presses are taken only from the console and this machine', () => {
+  const link = { consoleHost: '192.168.1.50', localAddresses: ['192.168.1.20'] }
+  assert.equal(pressFromAllowed('192.168.1.50', link), true)
+  assert.equal(pressFromAllowed('::ffff:192.168.1.50', link), true)
+  assert.equal(pressFromAllowed('127.0.0.1', link), true)
+  assert.equal(pressFromAllowed('::1', link), true)
+  assert.equal(pressFromAllowed('192.168.1.20', link), true)
+  // Anyone else on the network, or a sender the app cannot see, is dropped.
+  assert.equal(pressFromAllowed('192.168.1.77', link), false)
+  assert.equal(pressFromAllowed('10.0.0.5', link), false)
+  assert.equal(pressFromAllowed('', link), false)
+  assert.equal(pressFromAllowed(undefined, link), false)
+  assert.equal(pressFromAllowed('192.168.1.77', {}), false)
 })
