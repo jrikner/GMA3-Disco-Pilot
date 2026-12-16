@@ -1475,3 +1475,15 @@ test('resync restores latched white, respects blackout and drops transient flash
   engine.resync()
   assert.ok(take().includes(off))
 })
+
+test('rebuilding an equivalent dashboard plan keeps white latched', () => {
+  const { engine, take } = rig()
+  engine.start()
+  engine.setHit(true)
+  take()
+  engine.configure({ plan: { ...plan, sequences: { ...plan.sequences } } })
+  assert.ok(!take().includes(`Off Sequence ${plan.sequences.hit}`))
+  assert.equal(engine.getState().active.hit, true)
+  engine.configure({ plan: { ...plan, sequences: { ...plan.sequences, hit: 50 } } })
+  assert.ok(take().includes(`Off Sequence ${plan.sequences.hit}`))
+})

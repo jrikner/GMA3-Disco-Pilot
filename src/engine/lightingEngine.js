@@ -600,8 +600,9 @@ export function createLightingEngine({
     configure(config = {}) {
       if (config.plan !== undefined && config.plan !== plan) {
         // Off through the old plan's numbers: the new plan may number the strobe and hit differently.
-        setSequence('strobe', false)
-        setSequence('hit', false)
+        for (const key of ['strobe', 'hit']) {
+          if (plan?.sequences?.[key] !== config.plan?.sequences?.[key]) setSequence(key, false)
+        }
         plan = config.plan
         // stop() keeps the song's choices across a Setup visit; a plan built another way may lack them
         // (a compact library after a full one): pick again what it did not build before anything is sent.
