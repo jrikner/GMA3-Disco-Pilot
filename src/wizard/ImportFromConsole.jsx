@@ -39,7 +39,11 @@ export default function ImportFromConsole() {
   const [applied, setApplied] = useState(false)
 
   const remember = (next) => { last = next; setState(next) }
-  const setPicks = (patch) => remember({ ...state, picks: { ...state.picks, ...patch } })
+  const setPicks = (patch) => {
+    const picks = { ...state.picks, ...patch }
+    const rec = recommend(state.dump, session.show, picks)
+    remember({ ...state, picks, rec })
+  }
 
   const run = async () => {
     setBusy(true)

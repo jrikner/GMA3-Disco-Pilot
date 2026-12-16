@@ -4,9 +4,8 @@
  * operator reviews before anything is applied.
  */
 
-import { DEFAULT_SHOW_CONFIG, MATRICKS_POOL_SIZE, NAMED_COLORS, SEQUENCE_SLOTS, hslToRgbPercent } from './showPlan.js'
+import { DEFAULT_SHOW_CONFIG, MATRICKS_POOL_SIZE, NAMED_COLORS, buildShowPlan, hslToRgbPercent } from './showPlan.js'
 import { DEFAULT_CHECKED_RANGE, isOwnPresetName, speedMasterUntouched } from './clobber.js'
-import { MATRICKS_POOL } from '../engine/looks.js'
 
 // Groups that are a slice of another group make poor default picks.
 const SUBSET_NAME = /\b(odd|even|left|right|inner|outer|every|half|sl|sr|mirror)\b|\d\s*\/\s*\d/i
@@ -197,21 +196,31 @@ function recommendGroupPositions(dump, groups) {
   return out
 }
 
-function recommendNumbers(dump, show) {
-  // The layered build writes MAtricks of the same numbers as its sequences: either taken makes a block unfree.
-  // and, layered, its own presets from the same number in a few preset pools
-  const used = new Set([...(dump.seqUsed || []), ...(dump.mat || []).map((m) => m.no), ...(dump.presets || []).map((p) => p.no)])
-  // the block holds the sequences and, from the same start, one MAtricks per variant
-  const size = Math.max(SEQUENCE_SLOTS.length, MATRICKS_POOL.length)
-  // Past the block the reader checked nothing is known, so a start there is not free.
+function recommendNumbers(dump, session) {
+  const { show } = session
+  // Build once at a known start. Each pool moves independently by the same offset.
+  const base = 901
+  const plan = buildShowPlan({ ...session, show: { ...show, seqStart: base } })
+  // Reserve the entire advertised sequence block, including optional layers.
+  const sequences = plan.slots.map(({ offset }) => base + offset)
+  const mats = Object.values(plan.matricks)
+  const presets = plan.presets.map(({ ref }) => ref.split('.').map(Number))
+  const usedSeq = new Set(dump.seqUsed || [])
+  const usedMat = new Set((dump.mat || []).map((m) => m.no))
+  const usedPreset = new Set((dump.presets || []).map((p) => `${p.pool}.${p.no}`))
   const [first, last] = dump.seqRange || DEFAULT_CHECKED_RANGE
-  const checked = (start) => start >= first && start + size - 1 <= last
-  // The MAtricks pool ends long before the sequence pool: a block past its end is never free.
-  const fits = (start) => start + size - 1 <= (dump.matSize ?? MATRICKS_POOL_SIZE)
-  const free = (start) => checked(start) && fits(start) && Array.from({ length: size }, (_, i) => start + i).every((n) => !used.has(n))
-  let seqStart = null
-  for (const start of [show.seqStart, ...Array.from({ length: 300 - size }, (_, i) => 901 + i)]) {
-    if (free(start)) { seqStart = start; break }
+  const span = Math.max(base, ...sequences, ...mats, ...presets.map(([, no]) => no)) - base
+  const checked = (start) => start >= first && start + span <= last
+  const free = (start) => {
+    const offset = start - base
+    return checked(start)
+      && sequences.every((no) => !usedSeq.has(no + offset))
+      && mats.every((no) => no + offset <= (dump.matSize ?? MATRICKS_POOL_SIZE) && !usedMat.has(no + offset))
+      && presets.every(([pool, no]) => !usedPreset.has(`${pool}.${no + offset}`))
+  }
+  let seqStart = free(show.seqStart) ? show.seqStart : null
+  for (let start = Math.max(base, first); seqStart == null && start + span <= last; start++) {
+    if (free(start)) seqStart = start
   }
 
   const speedFree = (dump.speed || []).filter(speedMasterUntouched).map((m) => m.no)
@@ -250,21 +259,27 @@ export function uncoveredGroups(rec, groupNos) {
   })
 }
 
-export function recommend(dump, show = DEFAULT_SHOW_CONFIG) {
+export function recommend(dump, show = DEFAULT_SHOW_CONFIG, picks = {}) {
   const colors = recommendColors(dump)
   const groups = recommendGroups(dump)
   const ticked = groups.filter((g) => g.recommended).map((g) => g.no)
   // Never the app's own presets as positions: its movement presets are relative phasers.
   // ponytail: by label only; the reader does not say whether a preset holds a phaser or relative values.
   const operatorPos = { ...dump, pos: (dump.pos || []).filter((p) => !isOwnPresetName(p.name)) }
-  return {
+  const rec = {
     groups,
     colors,
     usePresets: Object.keys(colors).length >= 6 && uncoveredGroups({ groups, colors }, ticked).length === 0,
     position: recommendPosition(operatorPos),
     groupPositions: recommendGroupPositions(operatorPos, groups),
-    numbers: recommendNumbers(dump, { ...DEFAULT_SHOW_CONFIG, ...show }),
   }
+  const trial = buildPatch(rec, {
+    groupNos: picks.groupNos ?? ticked,
+    useColors: picks.useColors ?? rec.usePresets,
+    usePosition: picks.usePosition ?? Boolean(rec.position?.strong),
+    useNumbers: false,
+  }, { ...DEFAULT_SHOW_CONFIG, ...show })
+  return { ...rec, numbers: recommendNumbers(dump, trial) }
 }
 
 /** The session changes for what the operator ticked in the review. */
