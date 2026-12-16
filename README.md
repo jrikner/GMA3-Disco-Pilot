@@ -259,6 +259,14 @@ Expected status:
 
 ---
 
+### Why the app allows eval
+
+The packaged window's content security policy (`electron/csp.cjs`) has `script-src 'self' 'unsafe-eval'`. The Essentia runtime needs it. Its WebAssembly glue (`essentia-wasm.es.js`, Emscripten embind) builds functions with `new Function` while it loads. Under `'wasm-unsafe-eval'` alone it stops with an EvalError, and the genre model never loads. The app's own bundle, TensorFlow.js included, builds no code from strings.
+
+This is accepted because the window loads only the app's own files. Remote, inline and `data:` scripts stay blocked; `tests/csp.test.mjs` checks that. The relaxed policy could be confined to the genre model by running it in a worker with its own policy.
+
+---
+
 ## 10. Troubleshooting
 
 ### `npm run check:models` says TF.js graph is missing

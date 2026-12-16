@@ -7,30 +7,36 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createLightingEngine } from '../src/engine/lightingEngine.js'
 import { buildShowPlan } from '../src/ma3/showPlan.js'
-import { consoleKey, createGatedSend, gateStatus, numbersKey, ownProblems, planTargets } from '../src/ma3/sendGate.js'
+import {
+  consoleKey, createGatedSend, forgetChecks, gateStatus, getTrust, numbersKey, ownProblems, planTargets, recordPassed, setSendAnyway,
+} from '../src/ma3/sendGate.js'
 import { scriptTargets } from '../src/ma3/clobber.js'
+import { consoleHeader, dashboardDecision, recentLines } from '../src/ma3/sendGate.js'
+import { statusCommand, tileStates } from '../src/ma3/liveLayout.js'
 import { parseScriptText, scriptToText } from '../src/ma3/showPlan.js'
 
+// The old cue layout (`looks: 'cues'`); the layered layout is tested below.
 const plan = buildShowPlan({
   fixtureGroups: [
     { maGroupName: 'Movers', attributes: { pt: true, rgb: true } },
     { maGroupName: 'Pars', attributes: { rgb: true } },
   ],
+  show: { looks: 'cues' },
 })
 const targets = planTargets(plan)
 const HOST = '192.168.1.50:8000#1'
 
 /** A started engine whose commands go through the gate; returns what reached the console and the log. */
-function showWith(trust) {
+function showWith(trust, { p = plan, t = targets } = {}) {
   const sent = []
   const log = []
   const send = createGatedSend({
     send: (command) => sent.push(command),
     note: (text) => log.push(text),
-    getGate: () => ({ targets, host: HOST, ...trust }),
+    getGate: () => ({ targets: t, host: HOST, ...trust }),
   })
   const engine = createLightingEngine({ send, now: () => 1_000_000, setTimer: () => null, clearTimer: () => {} })
-  engine.configure({ plan, fallbackGenre: 'pop' })
+  engine.configure({ plan: p, fallbackGenre: 'pop' })
   engine.start()
   return { sent, log, send }
 }
@@ -97,11 +103,98 @@ test('a passed Build check opens the gate for the numbers the dashboard drives',
     { fixtureGroups: [pars] },
     { fixtureGroups: [movers, pars], show: { buildPhasers: false } },
     { fixtureGroups: [pars], show: { buildPhasers: false, seqStart: 950, beatSpeedMaster: 6, moveSpeedMaster: 7 } },
-  ]) {
+  ].flatMap((s) => [s, { ...s, show: { ...s.show, looks: 'cues' } }])) {
     const p = buildShowPlan(session)
     const checked = scriptTargets(parseScriptText(scriptToText(p.script)))
     assert.equal(numbersKey(checked), numbersKey(planTargets(p)), JSON.stringify(session))
   }
+})
+
+test('layered layout: no layer Goto, level, On/Off or tempo reaches the console before a check', () => {
+  const layered = buildShowPlan({
+    fixtureGroups: [
+      { maGroupName: 'Movers', attributes: { pt: true, rgb: true, zoom: true } },
+      { maGroupName: 'Pars', attributes: { rgb: true } },
+    ],
+    show: { positionPreset: '2.1, 2.2' },
+  })
+  assert.equal(layered.mode, 'layers')
+  const t = planTargets(layered)
+  assert.deepEqual(t.sequences.map((x) => x.no), [901, 902, 903, 904, 905, 906, 907, 908])
+  const none = showWith({}, { p: layered, t })
+  assert.deepEqual(none.sent, [])
+  const passed = showWith({ passed: { host: HOST, key: numbersKey(t) } }, { p: layered, t })
+  for (const shape of [/^On Sequence 902$/, /^Goto Sequence 901 Cue \d+/, /^Master 3\.1 At BPM/, /^Master 3\.2 At BPM/]) {
+    assert.ok(passed.sent.some((c) => shape.test(c)), `${shape} goes out with a check`)
+  }
+  const gate = createGatedSend({ send: () => {}, note: () => {}, getGate: () => ({ targets: t, host: HOST }) })
+  for (const command of ['Goto Sequence 904 Cue 12 Fade 1', 'FaderMaster Sequence 905 At 80', 'On Sequence 907', 'Off Sequence 908', 'Master 3.1 At BPM 128', 'Master 3.2 At BPM 32', 'FaderTemp Sequence 904 At 60 Fade 0.8']) {
+    assert.equal(gate(command, 'x'), false, command)
+  }
+})
+
+test('a Build or removal sent shuts the gate until the console is read again; Send anyway stays as set', () => {
+  const host = consoleKey({ host: '192.168.1.50', port: 8000 })
+  recordPassed(host, targets)
+  assert.equal(gateStatus({ targets, host, ...getTrust() }).ok, true)
+  forgetChecks()
+  assert.equal(gateStatus({ targets, host, ...getTrust() }).ok, false)
+  setSendAnyway(true)
+  forgetChecks()
+  assert.equal(gateStatus({ targets, host, ...getTrust() }).via, 'override')
+  setSendAnyway(false)
+})
+
+test('the console layout\'s status lines pass the gate before any check', () => {
+  const states = tileStates({ genre: 'techno', bpm: 128, section: 'drop', running: true })
+  const line = statusCommand(states, [], { full: true, host: '192.168.1.20' })
+  assert.equal(dashboardDecision(line, { targets, host: HOST }).send, true)
+})
+
+test('header: "Sending to" and the green dot only with the link up, the console answering and the gate open', () => {
+  const up = { ready: true, reachable: true, lastError: '', host: '10.0.0.50', port: 8000, sentCount: 23 }
+  assert.deepEqual(consoleHeader({ ...up, gateOk: true }), { dot: 'connected', text: 'Sending to 10.0.0.50:8000 · 23 sent' })
+  for (const s of [{ ...up, gateOk: false }, { ...up, gateOk: true, reachable: false, lastError: 'Console lost' }, { ...up, gateOk: true, ready: false }]) {
+    const h = consoleHeader(s)
+    assert.notEqual(h.dot, 'connected', JSON.stringify(s))
+    assert.ok(!/Sending to/.test(h.text), h.text)
+  }
+})
+
+test('header: a shut gate says the show\'s commands are held, never that nothing is sent, and keeps the count', () => {
+  const up = { ready: true, reachable: true, lastError: '', host: '10.0.0.50', port: 8000, sentCount: 13 }
+  assert.deepEqual(consoleHeader({ ...up, gateOk: false }), { dot: 'ready', text: 'Holding the show\'s commands · 10.0.0.50:8000 · 13 sent' })
+  assert.deepEqual(consoleHeader({ ...up, gateOk: true, reachable: null }), { dot: 'ready', text: 'Sending to 10.0.0.50:8000, no answer yet · 13 sent' })
+  assert.deepEqual(consoleHeader({ ...up, gateOk: true, lastError: 'send failed' }), { dot: 'ready', text: 'Console 10.0.0.50:8000: send failed · 13 sent' })
+  for (const gateOk of [true, false]) for (const reachable of [true, false, null]) for (const lastError of ['', 'x']) {
+    const h = consoleHeader({ ...up, gateOk, reachable, lastError })
+    assert.ok(!/^Not sending|Nothing sent/.test(h.text), h.text)
+    assert.match(h.text, /13 sent$/)
+  }
+})
+
+test('last commands: a run of Lua lines is one short line, everything else as sent, newest first', () => {
+  const e = (command, ok = true) => ({ ts: 1, command, ok })
+  const log = [
+    e('Lua "DP_SRC={}"'), e('Lua "DP_SRC[rawlen(DP_SRC)+1]=[==[x]==]"'), e('Lua "local s=table.concat(DP_SRC) DP_SRC=nil local f=assert(load(s)) f(\'h\',1,\'t\',1,2)"'),
+    e('Go+ Sequence 12'),
+    e('Lua "DP_SRC={}"'), e('Lua "local x=1"', false), e('Plugin DiscoPilot "build 1 1 1"'),
+    e('Lua "local u=require(\'socket\').udp()"'),
+  ]
+  const lines = recentLines(log)
+  assert.deepEqual(lines.map((l) => l.command), [
+    'Lua: console check', 'Plugin DiscoPilot "build 1 1 1"', 'Lua: plugin upload (2 lines)', 'Go+ Sequence 12', 'Lua: read show (3 lines)',
+  ])
+  assert.equal(lines[2].ok, false, 'a failed line marks its run')
+  assert.equal(recentLines(log, 2).length, 2)
+})
+
+test('gate: an abbreviated or ranged sequence in the operator\'s own command is held too', () => {
+  const gate = { targets: { sequences: [{ no: 901 }, { no: 907 }], speedMasters: [{ no: 1 }] }, host: HOST }
+  for (const command of ['Go+ Seq 901', 'Off Sequ 907', 'Off Sequence 900 Thru 910', 'go+ seq 907'])
+    assert.equal(dashboardDecision(command, gate).send, false, command)
+  for (const command of ['Go+ Seq 12', 'Off Sequence 1 Thru 10', 'Blackout On', 'Master 3.5 At BPM 100'])
+    assert.equal(dashboardDecision(command, gate).send, true, command)
 })
 
 test('shared speed master matches the build and carries only the beat label', () => {

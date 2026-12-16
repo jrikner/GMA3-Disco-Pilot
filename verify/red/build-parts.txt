@@ -1,0 +1,206 @@
+# made by 100x verify mutate
+# command: node --test tests/buildParts.test.mjs
+# defect: src/ma3/buildParts.js:36 number: 1 becomes 0
+# exit: 1
+# digest: 8562854f323e64da
+FAIL  build-parts. a planted defect made the check fail at src/ma3/buildParts.js:36: number: 1 becomes 0 (exit 1)
+  -   'Store Sequence 907 Cue 804 /Overwrite',
+  -   'Store Sequence 907 Cue 805 /Overwrite',
+  -   'Store Sequence 907 Cue 806 /Overwrite',
+  -   'Store Sequence 907 Cue 807 /Overwrite',
+  -   'Store Sequence 907 Cue 808 /Overwrite',
+  -   'Store Sequence 907 Cue 809 /Overwrite',
+  -   'Store Sequence 907 Cue 901 /Overwrite',
+  -   'Store Sequence 907 Cue 902 /Overwrite',
+  -   'Store Sequence 907 Cue 903 /Overwrite',
+  -   'Store Sequence 907 Cue 904 /Overwrite',
+  -   'Store Sequence 907 Cue 905 /Overwrite',
+  -   'Store Sequence 907 Cue 906 /Overwrite',
+  -   'Store Sequence 907 Cue 907 /Overwrite',
+  -   'Store Sequence 907 Cue 908 /Overwrite',
+  -   'Store Sequence 907 Cue 909 /Overwrite',
+  -   'Store Sequence 908 Cue 1 /Overwrite',
+  -   'Store Sequence 908 Cue 10 /Overwrite',
+  -   'Store Sequence 908 Cue 11 /Overwrite',
+  -   'Store Sequence 908 Cue 2 /Overwrite',
+  -   'Store Sequence 908 Cue 3 /Overwrite',
+  -   'Store Sequence 908 Cue 4 /Overwrite',
+  -   'Store Sequence 908 Cue 5 /Overwrite',
+  -   'Store Sequence 908 Cue 6 /Overwrite',
+  -   'Store Sequence 908 Cue 7 /Overwrite',
+  -   'Store Sequence 908 Cue 8 /Overwrite',
+  -   'Store Sequence 908 Cue 9 /Overwrite',
+  -   'Store Sequence 909 Cue 1 /Overwrite',
+  -   'Store Sequence 910 Cue 1 /Overwrite'
+    ]
+  
+      at TestContext.<anonymous> (file://<project>/tests/buildParts.test.mjs:76:10)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1201:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:831:18)
+      at Test.postRun (node:internal/test_runner/test:1330:19)
+      at Test.run (node:internal/test_runner/test:1258:12)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:385:3) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: [ 'Preview Off', 'Preview On' ],
+    expected: [
+      'Assign MAtricks 903 At Sequence 906 Cue 1001 Part 0.1', 'Assign MAtricks 903 At Sequence 906 Cue 1001 Part 0.2',
+      'Assign MAtricks 903 At Sequence 906 Cue 101 Part 0.1',  'Assign MAtricks 903 At Sequence 906 Cue 101 Part 0.2',
+      'Assign MAtricks 903 At Sequence 906 Cue 1101 Part 0.1', 'Assign MAtricks 903 At Sequence 906 Cue 1101 Part 0.2',
+      'Assign MAtricks 903 At Sequence 906 Cue 1201 Part 0.1', 'Assign MAtricks 903 At Sequence 906 Cue 1201 Part 0.2',
+      'Assign MAtricks 903 At Sequence 906 Cue 1301 Part 0.1', 'Assign MAtricks 903 At Sequence 906 Cue 1301 Part 0.2',
+      'Assign MAtricks 903 At Sequence 906 Cue 201 Part 0.1',  'Assign MAtricks 903 At Sequence 906 Cue 201 Part 0.2',
+      'Assign MAtricks 903 At Sequence 906 Cue 301 Part 0.1',  'Assign MAtricks 903 At Sequence 906 Cue 301 Part 0.2',
+      'Assign MAtricks 903 At Sequence 906 Cue 401 Part 0.1',  'Assign MAtricks 903 At Sequence 906 Cue 401 Part 0.2',
+      'Assign MAtricks 903 At Sequence 906 Cue 501 Part 0.1',  'Assign MAtricks 903 At Sequence 906 Cue 501 Part 0.2',
+      'Assign MAtricks 903 At Sequence 906 Cue 601 Part 0.1',  'Assign MAtricks 903 At Sequence 906 Cue 601 Part 0.2',
+      'Assign MAtricks 903 At Sequence 906 Cue 701 Part 0.1',  'Assign MAtricks 903 At Sequence 906 Cue 701 Part 0.2',
+      'Assign MAtricks 903 At Sequence 906 Cue 801 Part 0.1',  'Assign MAtricks 903 At Sequence 906 Cue 801 Part 0.2',
+      'Assign MAtricks 903 At Sequence 906 Cue 901 Part 0.1',  'Assign MAtricks 903 At Sequence 906 Cue 901 Part 0.2',
+      'Assign MAtricks 903 At Sequence 907 Cue 1001 Part 0.1', 'Assign MAtricks 903 At Sequence 907 Cue 1001 Part 0.2',
+      'Assign MAtricks 903 At Sequence 907 Cue 1001 Part 0.3', 'Assign MAtricks 903 At Sequence 907 Cue 101 Part 0.1',
+      'Assign MAtricks 903 At Sequence 907 Cue 101 Part 0.2',  'Assign MAtricks 903 At Sequence 907 Cue 101 Part 0.3',
+      'Assign MAtricks 903 At Sequence 907 Cue 201 Part 0.1',  'Assign MAtricks 903 At Sequence 907 Cue 201 Part 0.2',
+      'Assign MAtricks 903 At Sequence 907 Cue 201 Part 0.3',  'Assign MAtricks 903 At Sequence 907 Cue 301 Part 0.1',
+      'Assign MAtricks 903 At Sequence 907 Cue 301 Part 0.2',  'Assign MAtricks 903 At Sequence 907 Cue 301 Part 0.3',
+      'Assign MAtricks 903 At Sequence 907 Cue 401 Part 0.1',  'Assign MAtricks 903 At Sequence 907 Cue 401 Part 0.2',
+      'Assign MAtricks 903 At Sequence 907 Cue 401 Part 0.3',  'Assign MAtricks 903 At Sequence 907 Cue 501 Part 0.1',
+      'Assign MAtricks 903 At Sequence 907 Cue 501 Part 0.2',  'Assign MAtricks 903 At Sequence 907 Cue 501 Part 0.3',
+      'Assign MAtricks 903 At Sequence 907 Cue 601 Part 0.1',  'Assign MAtricks 903 At Sequence 907 Cue 601 Part 0.2',
+      'Assign MAtricks 903 At Sequence 907 Cue 601 Part 0.3',  'Assign MAtricks 903 At Sequence 907 Cue 701 Part 0.1',
+      'Assign MAtricks 903 At Sequence 907 Cue 701 Part 0.2',  'Assign MAtricks 903 At Sequence 907 Cue 701 Part 0.3',
+      'Assign MAtricks 903 At Sequence 907 Cue 801 Part 0.1',  'Assign MAtricks 903 At Sequence 907 Cue 801 Part 0.2',
+      'Assign MAtricks 903 At Sequence 907 Cue 801 Part 0.3',  'Assign MAtricks 903 At Sequence 907 Cue 901 Part 0.1',
+      'Assign MAtricks 903 At Sequence 907 Cue 901 Part 0.2',  'Assign MAtricks 903 At Sequence 907 Cue 901 Part 0.3',
+      'Assign MAtricks 904 At Sequence 906 Cue 1002 Part 0.1', 'Assign MAtricks 904 At Sequence 906 Cue 1002 Part 0.2',
+      'Assign MAtricks 904 At Sequence 906 Cue 102 Part 0.1',  'Assign MAtricks 904 At Sequence 906 Cue 102 Part 0.2',
+      'Assign MAtricks 904 At Sequence 906 Cue 1102 Part 0.1', 'Assign MAtricks 904 At Sequence 906 Cue 1102 Part 0.2',
+      'Assign MAtricks 904 At Sequence 906 Cue 1202 Part 0.1', 'Assign MAtricks 904 At Sequence 906 Cue 1202 Part 0.2',
+      'Assign MAtricks 904 At Sequence 906 Cue 1302 Part 0.1', 'Assign MAtricks 904 At Sequence 906 Cue 1302 Part 0.2',
+      'Assign MAtricks 904 At Sequence 906 Cue 202 Part 0.1',  'Assign MAtricks 904 At Sequence 906 Cue 202 Part 0.2',
+      'Assign MAtricks 904 At Sequence 906 Cue 302 Part 0.1',  'Assign MAtricks 904 At Sequence 906 Cue 302 Part 0.2',
+      'Assign MAtricks 904 At Sequence 906 Cue 402 Part 0.1',  'Assign MAtricks 904 At Sequence 906 Cue 402 Part 0.2',
+      'Assign MAtricks 904 At Sequence 906 Cue 502 Part 0.1',  'Assign MAtricks 904 At Sequence 906 Cue 502 Part 0.2',
+      'Assign MAtricks 904 At Sequence 906 Cue 602 Part 0.1',  'Assign MAtricks 904 At Sequence 906 Cue 602 Part 0.2',
+      'Assign MAtricks 904 At Sequence 906 Cue 702 Part 0.1',  'Assign MAtricks 904 At Sequence 906 Cue 702 Part 0.2',
+      'Assign MAtricks 904 At Sequence 906 Cue 802 Part 0.1',  'Assign MAtricks 904 At Sequence 906 Cue 802 Part 0.2',
+      'Assign MAtricks 904 At Sequence 906 Cue 902 Part 0.1',  'Assign MAtricks 904 At Sequence 906 Cue 902 Part 0.2',
+      'Assign MAtricks 904 At Sequence 907 Cue 1002 Part 0.1', 'Assign MAtricks 904 At Sequence 907 Cue 1002 Part 0.2',
+      'Assign MAtricks 904 At Sequence 907 Cue 1002 Part 0.3', 'Assign MAtricks 904 At Sequence 907 Cue 102 Part 0.1',
+      'Assign MAtricks 904 At Sequence 907 Cue 102 Part 0.2',  'Assign MAtricks 904 At Sequence 907 Cue 102 Part 0.3',
+      'Assign MAtricks 904 At Sequence 907 Cue 202 Part 0.1',  'Assign MAtricks 904 At Sequence 907 Cue 202 Part 0.2',
+      'Assign MAtricks 904 At Sequence 907 Cue 202 Part 0.3',  'Assign MAtricks 904 At Sequence 907 Cue 302 Part 0.1',
+      'Assign MAtricks 904 At Sequence 907 Cue 302 Part 0.2',  'Assign MAtricks 904 At Sequence 907 Cue 302 Part 0.3',
+      'Assign MAtricks 904 At Sequence 907 Cue 402 Part 0.1',  'Assign MAtricks 904 At Sequence 907 Cue 402 Part 0.2',
+      'Assign MAtricks 904 At Sequence 907 Cue 402 Part 0.3',  'Assign MAtricks 904 At Sequence 907 Cue 502 Part 0.1',
+      'Assign MAtricks 904 At Sequence 907 Cue 502 Part 0.2',  'Assign MAtricks 904 At Sequence 907 Cue 502 Part 0.3',
+      ... 4051 more items
+    ],
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at tests/buildParts.test.mjs:105:1
+✖ resume skips complete sequences and rebuilds an incomplete one from its start (2.585167ms)
+  TypeError: Cannot read properties of undefined (reading 'commands')
+      at TestContext.<anonymous> (file://<project>/tests/buildParts.test.mjs:109:25)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1201:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:831:18)
+      at Test.postRun (node:internal/test_runner/test:1330:19)
+      at Test.run (node:internal/test_runner/test:1258:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7)
+
+test at tests/buildParts.test.mjs:148:1
+✖ a console in Preview at start blocks the build until the operator leaves it (11.664375ms)
+  AssertionError [ERR_ASSERTION]: The expression evaluated to a falsy value:
+  
+    assert.ok(built.parts > 1)
+  
+      at TestContext.<anonymous> (file://<project>/tests/buildParts.test.mjs:157:10)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+
+test at tests/buildParts.test.mjs:160:1
+✖ a console that stops answering stops the build with the part named, and Send again resumes (2.236208ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  true !== false
+  
+      at TestContext.<anonymous> (file://<project>/tests/buildParts.test.mjs:164:10)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: true,
+    expected: false,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/buildParts.test.mjs:175:1
+✖ a part whose read-back is incomplete stops the build (1.470667ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  true !== false
+  
+      at TestContext.<anonymous> (file://<project>/tests/buildParts.test.mjs:180:10)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: true,
+    expected: false,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/buildParts.test.mjs:184:1
+✖ a part cut short inside edit recipe mode leaves the mode before Preview Off, and says so (1.776666ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  true !== false
+  
+      at TestContext.<anonymous> (file://<project>/tests/buildParts.test.mjs:204:10)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: true,
+    expected: false,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/buildParts.test.mjs:210:1
+✖ a sequence bigger than the part limit is one part, and the plan warns (2.562917ms)
+  AssertionError [ERR_ASSERTION]
+      at TestContext.<anonymous> (file://<project>/tests/buildParts.test.mjs:212:10)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1201:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:831:18)
+      at Test.postRun (node:internal/test_runner/test:1330:19)
+      at Test.run (node:internal/test_runner/test:1258:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+
+test at tests/buildParts.test.mjs:221:1
+✖ a sequence whose recipe lines are short of their MAtricks, or an empty preset, is not complete (3.985458ms)
+  TypeError: Cannot read properties of undefined (reading 'key')
+      at TestContext.<anonymous> (file://<project>/tests/buildParts.test.mjs:227:28)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7)

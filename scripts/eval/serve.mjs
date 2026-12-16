@@ -24,8 +24,9 @@ const handler = (req, res) => {
     })
     return
   }
-  const file = url === '/' ? path.join(here, 'label.html') : path.join(DIR, path.normalize(url.replace(/^\/data\//, '')))
-  if (url !== '/' && (!url.startsWith('/data/') || !file.startsWith(DIR))) { res.writeHead(404).end(); return }
+  const page = { '/': 'label.html', '/demo': 'demo.html' }[url]
+  const file = page ? path.join(here, page) : path.join(DIR, path.normalize(url.replace(/^\/data\//, '')))
+  if (!page && (!url.startsWith('/data/') || !file.startsWith(DIR))) { res.writeHead(404).end(); return }
   fs.stat(file, (err, st) => {
     if (err || !st.isFile()) { res.writeHead(404).end(); return }
     const head = { 'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream', 'Accept-Ranges': 'bytes', 'Cache-Control': 'no-store' }

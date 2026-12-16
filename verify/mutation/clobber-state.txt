@@ -1,0 +1,105 @@
+$ node verify/check.mjs && node --test tests/clobber.test.mjs tests/sendGate.test.mjs
+mutate clobber-state
+files src/ma3/clobber.js, src/ma3/sendGate.js, src/ma3/showPlan.js
+planted 60 of 1302 possible edits (sampled, seed 1, at most 60).
+killed    34 (1 by a timeout). The check failed on a planted defect.
+survived  26. The check passed with the defect in place.
+invalid   0. The edit left code that does not parse, so it was not run.
+score     34 of 60 caught of the defects that ran, 56.7%. Without the 1 that only ran out of time: 33 of 60, 55%.
+
+survivors. Each is a defect the check did not notice.
+  src/ma3/clobber.js:108  word: 'not-checked' becomes 'ClearActive'
+  src/ma3/clobber.js:108  word: 'not-checked' becomes 'failed'
+  src/ma3/clobber.js:117  operand: delete no < first ||
+  src/ma3/clobber.js:192  word: 'passed' becomes 'string'
+  src/ma3/sendGate.js:95  word: 'free' becomes 'checked'
+  src/ma3/showPlan.js:84  number: 50 becomes 51
+  src/ma3/showPlan.js:86  word: 'yellow' becomes 'beam'
+  src/ma3/showPlan.js:88  word: 'cyan' becomes 'dimmer'
+  src/ma3/showPlan.js:89  word: 'Blue' becomes 'position'
+  src/ma3/showPlan.js:90  word: 'Purple' becomes 'movement'
+  src/ma3/showPlan.js:100  word: 'rgb' becomes 'base'
+  src/ma3/showPlan.js:108  number: 901 becomes 902
+  src/ma3/showPlan.js:138  arithmetic: % becomes *
+  src/ma3/showPlan.js:138  arithmetic: / becomes *
+  src/ma3/showPlan.js:141  condition: hp < 1 becomes false
+  src/ma3/showPlan.js:147  arithmetic: / becomes *
+  src/ma3/showPlan.js:211  word: 'centre' becomes 'colour'
+  src/ma3/showPlan.js:265  number: 0 becomes 1
+  src/ma3/showPlan.js:284  operand: delete !movers.length ||
+  src/ma3/showPlan.js:307  condition: mode === 'layers' becomes false
+  src/ma3/showPlan.js:307  word: 'layers' becomes 'dimmer'
+  src/ma3/showPlan.js:395  word: 'presets' becomes 'colour'
+  src/ma3/showPlan.js:465  word: 'position' becomes 'strobe'
+  src/ma3/showPlan.js:600  word: 'strobe' becomes 'base'
+  src/ma3/showPlan.js:625  word: 'beam' becomes 'position'
+  src/ma3/showPlan.js:626  word: 'beam' becomes 'position'
+
+next. Read each survivor: is it a gap in the check, or an edit that changes nothing? For a gap, add a case that fails with that defect in, then run this again. --min <percent> makes a lower score exit 1.
+
+What this cannot show. A survivor is a defect the check did not notice, or an edit that changes nothing a person could see (an equivalent defect). Only a reader can tell which.
+A count is about the defects planted and says nothing about the ones that were not.
+Edits are single and come from a fixed list, so a defect that needs two is not measured.
+The automatic edits read JavaScript and TypeScript. --edits takes a list of edits for any other language.
+
+every defect
+  killed    src/ma3/clobber.js:26  word: 'number' becomes 'passed'. exit 1
+  killed    src/ma3/clobber.js:35  word: 'string' becomes 'ClearSelection'. exit 1
+  killed    src/ma3/clobber.js:42  word: 'ClearSelection' becomes 'failed'. exit 1
+  killed    src/ma3/clobber.js:65  compare: !== becomes ===. exit 1
+  killed    src/ma3/clobber.js:92  condition: matLabel becomes true. exit 1
+  survived  src/ma3/clobber.js:108  word: 'not-checked' becomes 'ClearActive'
+  survived  src/ma3/clobber.js:108  word: 'not-checked' becomes 'failed'
+  survived  src/ma3/clobber.js:117  operand: delete no < first ||
+  killed    src/ma3/clobber.js:136  condition: !(master.refs === 0 && DEFAULT_SPEED_NAME.test(master.name)) becomes true. exit 1
+  killed    src/ma3/clobber.js:137  word: 'number' becomes 'ClearSelection'. exit 1
+  killed    src/ma3/clobber.js:140  word: 'passed' becomes 'ClearActive'. exit 1
+  killed    src/ma3/clobber.js:162  logic: || becomes &&. exit 1
+  killed    src/ma3/clobber.js:190  compare: === becomes !==. exit 1
+  survived  src/ma3/clobber.js:192  word: 'passed' becomes 'string'
+  killed    src/ma3/clobber.js:239  compare: < becomes <=. timed out after 300 s
+  killed    src/ma3/clobber.js:241  compare: !== becomes ===. exit 1
+  killed    src/ma3/clobber.js:241  compare: !== becomes ===. exit 1
+  killed    src/ma3/clobber.js:254  boolean: true becomes false. exit 1
+  survived  src/ma3/sendGate.js:95  word: 'free' becomes 'checked'
+  killed    src/ma3/showPlan.js:54  word: 'colour' becomes 'position'. exit 1
+  killed    src/ma3/showPlan.js:70  word: 'pulse' becomes 'position'. exit 1
+  survived  src/ma3/showPlan.js:84  number: 50 becomes 51
+  survived  src/ma3/showPlan.js:86  word: 'yellow' becomes 'beam'
+  survived  src/ma3/showPlan.js:88  word: 'cyan' becomes 'dimmer'
+  survived  src/ma3/showPlan.js:89  word: 'Blue' becomes 'position'
+  survived  src/ma3/showPlan.js:90  word: 'Purple' becomes 'movement'
+  killed    src/ma3/showPlan.js:98  number: 1 becomes 0. exit 1
+  survived  src/ma3/showPlan.js:100  word: 'rgb' becomes 'base'
+  survived  src/ma3/showPlan.js:108  number: 901 becomes 902
+  survived  src/ma3/showPlan.js:138  arithmetic: % becomes *
+  survived  src/ma3/showPlan.js:138  arithmetic: / becomes *
+  survived  src/ma3/showPlan.js:141  condition: hp < 1 becomes false
+  survived  src/ma3/showPlan.js:147  arithmetic: / becomes *
+  survived  src/ma3/showPlan.js:211  word: 'centre' becomes 'colour'
+  killed    src/ma3/showPlan.js:232  compare: != becomes ==. exit 1
+  killed    src/ma3/showPlan.js:255  word: 'layers' becomes 'dimmer'. exit 1
+  survived  src/ma3/showPlan.js:265  number: 0 becomes 1
+  killed    src/ma3/showPlan.js:271  arithmetic: + becomes -. exit 1
+  killed    src/ma3/showPlan.js:274  operand: delete !movers.length ||. exit 1
+  killed    src/ma3/showPlan.js:274  operand: delete || !config.buildPhasers. exit 1
+  survived  src/ma3/showPlan.js:284  operand: delete !movers.length ||
+  survived  src/ma3/showPlan.js:307  condition: mode === 'layers' becomes false
+  survived  src/ma3/showPlan.js:307  word: 'layers' becomes 'dimmer'
+  killed    src/ma3/showPlan.js:380  word: 'ClearSelection' becomes 'position'. exit 1
+  killed    src/ma3/showPlan.js:380  word: 'ClearSelection' becomes 'movement'. exit 1
+  survived  src/ma3/showPlan.js:395  word: 'presets' becomes 'colour'
+  killed    src/ma3/showPlan.js:414  condition: mode === 'cues' becomes true. exit 2
+  killed    src/ma3/showPlan.js:414  word: 'cues' becomes 'base'. exit 1
+  killed    src/ma3/showPlan.js:438  word: 'looks' becomes 'movement'. exit 1
+  killed    src/ma3/showPlan.js:450  arithmetic: + becomes -. exit 1
+  survived  src/ma3/showPlan.js:465  word: 'position' becomes 'strobe'
+  killed    src/ma3/showPlan.js:472  arithmetic: + becomes -. exit 1
+  killed    src/ma3/showPlan.js:473  arithmetic: + becomes -. exit 1
+  killed    src/ma3/showPlan.js:488  word: 'hit' becomes 'dimmer'. exit 1
+  killed    src/ma3/showPlan.js:536  word: 'pan' becomes 'movement'. exit 1
+  survived  src/ma3/showPlan.js:600  word: 'strobe' becomes 'base'
+  killed    src/ma3/showPlan.js:601  word: 'strobe' becomes 'dimmer'. exit 1
+  killed    src/ma3/showPlan.js:620  logic: && becomes ||. exit 1
+  survived  src/ma3/showPlan.js:625  word: 'beam' becomes 'position'
+  survived  src/ma3/showPlan.js:626  word: 'beam' becomes 'position'

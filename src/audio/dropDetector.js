@@ -8,8 +8,7 @@ const MIN_BASELINE_FRAMES = 12
 const PRE_DROP_DIP_RATIO = 0.74
 const PRE_DROP_LOW_DIP_RATIO = 1.0
 const PRE_DROP_DIP_FRAMES = 3
-const BEAT_LOCK_USABLE = 0.3
-const BEAT_LOCK_MODERATE = 0.3
+const BEAT_LOCK_USABLE = 0.3 // under this the fallback path; from this up to strong, the bridge
 const BEAT_LOCK_STRONG = 0.55
 
 const PRIMARY_ENERGY_ZSCORE = 1.8
@@ -119,7 +118,6 @@ export function createDropDetector(options = {}) {
     const onsetStrength = sanitizePositive(frame.onsetStrength)
     const onsetThreshold = sanitizePositive(frame.onsetThreshold)
     const isOnset = Boolean(frame.isOnset)
-    const tempoLocked = Boolean(frame.tempoLocked)
     if (isOnset) {
       lastOnsetMs = nowMs
     }
@@ -212,7 +210,7 @@ export function createDropDetector(options = {}) {
     const bridgeReady = armed
       && onsetOrRecent
       && bridgeOnsetGate
-      && beatLockStrength >= BEAT_LOCK_MODERATE
+      && beatLockStrength >= BEAT_LOCK_USABLE
       && beatLockStrength < BEAT_LOCK_STRONG
       && energyZScore >= BRIDGE_ENERGY_ZSCORE
       && energy > energyBaseline * BRIDGE_ENERGY_RATIO

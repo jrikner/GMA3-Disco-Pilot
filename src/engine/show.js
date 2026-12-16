@@ -5,6 +5,7 @@
 import { createLightingEngine } from './lightingEngine.js'
 import * as oscClient from '../osc/client.js'
 import { consoleKey, createGatedSend, getTrust } from '../ma3/sendGate.js'
+import { createSendQueue } from '../osc/sendQueue.js'
 
 // The sequences and speed masters the dashboard drives (sendGate.planTargets), set by the dashboard.
 let gateTargets = { sequences: [], speedMasters: [] }
@@ -21,6 +22,9 @@ const gatedSend = createGatedSend({
   getGate: currentGate,
 })
 
+/** Every live command goes out here: one paced queue (sendQueue.js), then the gate, then the console. */
+export const liveSend = createSendQueue({ send: gatedSend })
+
 const eventListeners = new Set()
 
 /** Show moments worth finding later among the tempo lines of the app log. */
@@ -29,7 +33,7 @@ export function logShowEvent(event) {
 }
 
 export const engine = createLightingEngine({
-  send: gatedSend,
+  send: liveSend,
   onEvent: (event) => {
     logShowEvent(event)
     for (const listener of eventListeners) {

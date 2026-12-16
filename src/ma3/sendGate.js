@@ -7,11 +7,15 @@
  */
 
 import { isOwnName } from './clobber.js'
-import { SEQUENCE_SLOTS, SPEED_MASTER_LABELS } from './showPlan.js'
+import { SPEED_MASTER_LABELS } from './showPlan.js'
 
-/** The numbers the dashboard drives for a plan, with the labels Build gives them. */
+/**
+ * The numbers the dashboard drives for a plan, with the labels Build gives them:
+ * the plan's own slots, so both layouts (layers and cues) are covered. MAtricks
+ * objects are not here: the engine never names them, the layer cues call them.
+ */
 export function planTargets(plan) {
-  const sequences = SEQUENCE_SLOTS
+  const sequences = (plan?.slots || [])
     .filter((slot) => plan?.sequences?.[slot.key] != null)
     .map((slot) => ({ no: plan.sequences[slot.key], label: slot.label }))
   const speedMasters = Object.entries(SPEED_MASTER_LABELS)
@@ -41,7 +45,11 @@ export function touchesTargets(command, targets) {
   const text = String(command)
   const seqs = new Set(targets.sequences.map((t) => t.no))
   const masters = new Set(targets.speedMasters.map((t) => t.no))
-  for (const m of text.matchAll(/\bSequence (\d+)/gi)) if (seqs.has(Number(m[1]))) return true
+  // `Seq`/`Sequ…` and `Thru` ranges too: an operator's own command may abbreviate
+  for (const m of text.matchAll(/\bSeq\w*\s+(\d+)(?:\s+Thru\s+(\d+))?/gi)) {
+    const from = Number(m[1]), to = Number(m[2] ?? m[1])
+    for (const no of seqs) if (no >= from && no <= to) return true
+  }
   for (const m of text.matchAll(/\bMaster 3\.(\d+)/gi)) if (masters.has(Number(m[1]))) return true
   return false
 }
@@ -82,10 +90,48 @@ export function gateStatus({ targets, host, passed = null, verified = null, over
   return {
     ok: false,
     via: null,
-    reason: `Not sending to ${what}: this console has not been checked for them this session. `
-      + 'Check the console in Setup → Build, or press Verify Console if Build already ran. '
-      + 'If the console cannot be read, tick Send anyway.',
+    reason: `Not sending to ${what}: not checked on this console yet. `
+      + 'Press Check Console in Setup → Build, or Verify Console here if Build already ran. '
+      + 'If the console gives no answer, tick Send anyway.',
   }
+}
+
+/**
+ * The dashboard header's console line, one source for its dot and words: "Sending to" with a green dot
+ * only when the link is up, the console answers and the send gate is open. A shut gate holds back the
+ * show's commands only (status lines, reads and the operator's own commands still go), so it never says
+ * nothing is sent; the count is every command that really left.
+ */
+export function consoleHeader({ ready, reachable, lastError, gateOk, host, port, sentCount = 0 }) {
+  if (!ready) return { dot: 'error', text: 'Console not connected' }
+  const at = `${host}:${port}`
+  const sent = `${sentCount} sent`
+  if (reachable === false || lastError) return { dot: 'ready', text: `Console ${at}: ${lastError || 'no answer'} · ${sent}` }
+  if (!gateOk) return { dot: 'ready', text: `Holding the show's commands · ${at} · ${sent}` }
+  if (reachable !== true) return { dot: 'ready', text: `Sending to ${at}, no answer yet · ${sent}` }
+  return { dot: 'connected', text: `Sending to ${at} · ${sent}` }
+}
+
+/** What a run of `Lua "…"` lines did, as one short line. */
+function luaLine(lines) {
+  if (lines.some((e) => /assert\(load\(s\)\) f\('/.test(e.command))) return 'Lua: read show'
+  if (lines.some((e) => /DP_SRC/.test(e.command))) return 'Lua: plugin upload'
+  return 'Lua: console check'
+}
+
+/** The log's last `count` lines, newest first, each run of Lua lines shown as one line. */
+export function recentLines(log, count = 7) {
+  const rows = []
+  for (const entry of log) {
+    const prev = rows.at(-1)
+    if (/^Lua "/.test(entry.command)) {
+      if (prev?.lua) prev.lua.push(entry)
+      else rows.push({ ...entry, lua: [entry] })
+    } else rows.push(entry)
+  }
+  return rows.slice(-count).reverse().map(({ lua, ...row }) => (lua
+    ? { ...row, command: lua.length > 1 ? `${luaLine(lua)} (${lua.length} lines)` : luaLine(lua), ok: lua.every((e) => e.ok), error: lua.find((e) => !e.ok)?.error }
+    : row))
 }
 
 /** Should this one command go out? `{ send, via }`; commands that name none of the targets always go. */
@@ -134,6 +180,13 @@ export function recordPassed(host, targets) {
 
 export function recordVerified(host, targets) {
   trust.verified = { host, key: numbersKey(targets) }
+  changed()
+}
+
+/** Build or removal sent: what was checked or verified may have changed, so the dashboard reads again. */
+export function forgetChecks() {
+  trust.passed = null
+  trust.verified = null
   changed()
 }
 

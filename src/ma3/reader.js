@@ -1,7 +1,13 @@
 /**
  * Show reader — a read-only Lua chunk the app pushes to the console to learn
  * what is in the running show (fixture types, groups, colour and position
- * presets, used sequences and their names, speed masters).
+ * presets, used sequences with their names and cue counts, MAtricks, the presets in the block of
+ * pools 1, 2, 4 and 21 (where Build stores its own), speed masters), and per fixture type the
+ * Frost1 channel sets (name, DMX from) so Build knows which one is open.
+ * Read on onPC 2.5.1.1: the frost walk lists each type's Frost1 sets with DMXFrom in 24-bit steps (open 0 on
+ * one type, open 8421504 on another); a cue counts when its No is above 0 (cue 0 and the off cue left out:
+ * a 5-cue sequence read 5); `lines` counts recipe lines and `mats` those holding a MAtricks; a preset's `d` is the count
+ * GetPresetData gives (0 for a preset a blocked store left empty).
  *
  * It travels as command-line text (`Lua "..."` over OSC, the app's only way
  * in), so the source must survive the MA3 command line. Verified on onPC
@@ -97,7 +103,22 @@ local function read()
         local set, attrs = {}, {}
         collect(h, set, 0)
         for name in pairs(set) do push(attrs, name) end
-        push(types, { name = h.FixtureType.Name, mode = mode, attrs = attrs })
+        local fr = nil
+        pcall(function()
+          for _, ch in ipairs(h.ModeDirect.DMXChannels:Children()) do
+            for _, lc in ipairs(ch:Children()) do
+              local a = lc.Attribute
+              local an = type(a) == 'string' and a or (a and a.Name)
+              if an == 'Frost1' and fr == nil then
+                fr = {}
+                for _, cf in ipairs(lc:Children()) do
+                  for _, cs in ipairs(cf:Children()) do push(fr, { cs.Name, cs.DMXFrom or 0 }) end
+                end
+              end
+            end
+          end
+        end)
+        push(types, { name = h.FixtureType.Name, mode = mode, attrs = attrs, fr = fr })
         idx = rawlen(types)
         typeByKey[key] = idx
       end
@@ -105,7 +126,19 @@ local function read()
     typeBySf[sfIndex] = idx
     return idx
   end
-  local groups = {}
+  local function fidOf(sfIndex)
+    local key = false
+    pcall(function()
+      local h, guard = GetSubfixture(sfIndex), 0
+      while h and guard < 6 and not h.FID do
+        h = h:Parent()
+        guard = guard + 1
+      end
+      if h and h.FID then key = tostring(h.FID) end
+    end)
+    return key
+  end
+  local groups, groupsOfFid = {}, {}
   for _, g in ipairs(DataPool().Groups:Children()) do
     pcall(function()
       local sd = g.SelectionData
@@ -115,14 +148,19 @@ local function read()
       for i = 1, n do
         local ti = typeOf(sd[i].sf_index)
         if ti then counts[ti] = (counts[ti] or 0) + 1 end
+        local fid = fidOf(sd[i].sf_index)
+        if fid then
+          groupsOfFid[fid] = groupsOfFid[fid] or {}
+          push(groupsOfFid[fid], g.No)
+        end
       end
       for ti, c in pairs(counts) do push(list, { ti, c }) end
       push(groups, { no = g.No, name = g.Name, n = n, t = list })
     end)
   end
-  local color, pos = {}, {}
+  local color, pos, colorCut, posCut = {}, {}, false, false
   for i, p in ipairs(DataPool().PresetPools[4]:Children()) do
-    if i > 400 then break end
+    if i > 400 then colorCut = true break end
     local vals, covered, mode = {}, {}, ''
     pcall(function() mode = p:Get('PresetMode', Enums.Roles.Display) end)
     pcall(function()
@@ -150,16 +188,82 @@ local function read()
     push(color, { no = p.No, name = p.Name, c = vals, m = mode, ty = covered })
   end
   for i, p in ipairs(DataPool().PresetPools[2]:Children()) do
-    if i > 400 then break end
-    push(pos, { no = p.No, name = p.Name })
+    if i > 400 then posCut = true break end
+    local covered, reached, mode = {}, {}, ''
+    pcall(function() mode = p:Get('PresetMode', Enums.Roles.Display) end)
+    pcall(function()
+      local typeSeen, fidSeen, groupSeen = {}, {}, {}
+      for _, e in pairs(GetPresetData(p, false, false)) do
+        if type(e) == 'table' and e.ui_channel_index then
+          local ch = GetUIChannel(e.ui_channel_index)
+          local ti = ch and typeOf(ch.sf_index)
+          if ti and not typeSeen[ti] then
+            typeSeen[ti] = true
+            push(covered, ti)
+          end
+          local fid = ch and fidOf(ch.sf_index)
+          if fid and not fidSeen[fid] then
+            fidSeen[fid] = true
+            for _, no in ipairs(groupsOfFid[fid] or {}) do
+              if not groupSeen[no] then
+                groupSeen[no] = true
+                push(reached, no)
+              end
+            end
+          end
+        end
+      end
+    end)
+    push(pos, { no = p.No, name = p.Name, m = mode, ty = covered, gr = reached })
   end
   local seqUsed, seq = {}, {}
   for i = seqLo, seqHi do
     local s = DataPool().Sequences[i]
     if s then
       push(seqUsed, i)
-      push(seq, { no = i, name = s.Name })
+      local cues, mats, lines = nil, nil, nil
+      pcall(function()
+        local n, m, l = 0, 0, 0
+        for _, c in ipairs(s:Children()) do
+          if c:GetClass() == 'Cue' and (c.No or 0) > 0 then
+            n = n + 1
+            for _, part in ipairs(c:Children()) do
+              for _, r in ipairs(part:Children()) do
+                l = l + 1
+                if r:Get('MAtricks') then m = m + 1 end
+              end
+            end
+          end
+        end
+        cues, mats, lines = n, m, l
+      end)
+      push(seq, { no = i, name = s.Name, cues = cues, mats = mats, lines = lines })
     end
+  end
+  local mat, matSize = nil, nil
+  pcall(function()
+    local pool, found = DataPool().MAtricks, {}
+    local size = pool:Count()
+    for i = seqLo, math.min(seqHi, size) do
+      local m = pool[i]
+      if m then push(found, { no = i, name = m.Name }) end
+    end
+    mat, matSize = found, size
+  end)
+  local presets, presetPools = {}, {}
+  for _, k in ipairs({ 1, 2, 4, 21 }) do
+    pcall(function()
+      local pp = DataPool().PresetPools[k]
+      for i = seqLo, seqHi do
+        local p = pp[i]
+        if p then
+          local d = nil
+          pcall(function() d = GetPresetData(p, false, false).count end)
+          push(presets, { pool = k, no = i, name = p.Name, d = d })
+        end
+      end
+      push(presetPools, k)
+    end)
   end
   local speed = {}
   for i = 1, 16 do
@@ -175,7 +279,7 @@ local function read()
   local show, preview = '', false
   pcall(function() show = Root().ManetSocket.Showfile end)
   pcall(function() preview = Programmer():Parent().Name == 'Preview' end)
-  return { v = 1, show = show, preview = preview, version = Version(), types = types, groups = groups, color = color, pos = pos, seqUsed = seqUsed, seq = seq, seqRange = { seqLo, seqHi }, speed = speed }
+  return { v = 1, show = show, preview = preview, version = Version(), types = types, groups = groups, color = color, pos = pos, colorCut = colorCut, posCut = posCut, seqUsed = seqUsed, seq = seq, seqRange = { seqLo, seqHi }, mat = mat, matSize = matSize, presets = presets, presetPools = presetPools, speed = speed }
 end
 local ok, result = pcall(read)
 if not ok then

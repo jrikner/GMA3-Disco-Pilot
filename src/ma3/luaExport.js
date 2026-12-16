@@ -8,7 +8,7 @@
  * refuses to build if anything of the operator's is in the way.
  */
 
-import { scriptProblems, scriptTargets } from './clobber.js'
+import { PRESET_LABELS, isOwnPresetName, scriptProblems, scriptTargets } from './clobber.js'
 
 function luaString(text) {
   // Single-quoted Lua string: MA3 commands contain double quotes, never newlines.
@@ -27,11 +27,20 @@ export function generateLuaPlugin(commands = []) {
     '-- Disco Pilot — builds the Disco Pilot sequences in this show file.',
     `-- Generated ${new Date().toISOString()}`,
     '',
-    '-- Same rule as the app: a sequence must be empty or carry our label; a speed',
+    '-- Same rule as the app: a sequence or MAtricks must be empty or carry our label; a speed',
     '-- master must be unused with its default name and level, or carry our label.',
     "-- Our label, or our label with the '#2' grandMA3 adds when the name is taken.",
     'local function own(name, label)',
-    "  return label ~= nil and (name == label or (string.sub(name, 1, #label + 1) == label .. '#' and string.match(string.sub(name, #label + 2), '^%d+$') ~= nil))",
+    "  return label ~= nil and string.sub(label, 1, 3) == 'DP ' and (name == label or (string.sub(name, 1, #label + 1) == label .. '#' and string.match(string.sub(name, #label + 2), '^%d+$') ~= nil))",
+    'end',
+    '',
+    '-- Any label the app gives a preset (clobber.js isOwnPresetName), so a changed palette rebuilds over its own.',
+    `local PRESET_LABELS = { ${PRESET_LABELS.map(luaString).join(', ')} }`,
+    'local function ownPreset(name)',
+    "  if type(name) ~= 'string' then return false end",
+    '  for _, label in ipairs(PRESET_LABELS) do if own(name, label) then return true end end',
+    "  local rgb = string.match(name, '^DP RGB %d+/%d+/%d+ mix')",
+    '  return rgb ~= nil and own(name, rgb)',
     'end',
     '',
     "local function inPreview() return Programmer():Parent().Name == 'Preview' end",
@@ -42,6 +51,20 @@ export function generateLuaPlugin(commands = []) {
     '    local s = DataPool().Sequences[t[1]]',
     "    if s and not own(s.Name, t[2]) then found[#found + 1] = 'Sequence ' .. t[1] .. ' holds ' .. tostring(s.Name) end",
     '  end',
+    ...(targets.matricks.length ? [
+      '  local mats = DataPool().MAtricks',
+      "  if not mats then found[#found + 1] = 'the MAtricks pool could not be read' else",
+      `    for _, t in ipairs(${luaTargets(targets.matricks)}) do`,
+      '      local m = mats[t[1]]',
+      "      if t[1] > (mats.Count and mats:Count() or 1000) then found[#found + 1] = 'MAtricks ' .. t[1] .. ' is past the end of the MAtricks pool'",
+      "      elseif m and not own(m.Name, t[2]) then found[#found + 1] = 'MAtricks ' .. t[1] .. ' holds ' .. tostring(m.Name) end",
+      '    end',
+      '  end',
+    ] : []),
+    ...targets.presets.map((t) => {
+      const [pool, no] = t.no.split('.')
+      return `  do local pools = DataPool().PresetPools local pool = pools and pools[${pool}] local p = pool and pool[${no}] if not pool then found[#found + 1] = 'preset pool ${pool} could not be read' elseif p and not (own(p.Name, ${t.label == null ? 'nil' : luaString(t.label)})${t.label != null && isOwnPresetName(t.label) ? ' or ownPreset(p.Name)' : ''}) then found[#found + 1] = 'Preset ${t.no} holds ' .. tostring(p.Name) end end`
+    }),
     `  for _, t in ipairs(${luaTargets(targets.speedMasters)}) do`,
     '    local m = ShowData().Masters.Speed[t[1]]',
     "    local refs = m and rawlen(m:GetReferences() or {}) or 0",

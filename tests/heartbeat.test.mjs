@@ -4,7 +4,7 @@ import { createConsoleWatch, PING_INTERVAL_MS, PING_TIMEOUT_MS, LOST_AFTER_MISSE
 import { createLightingEngine } from '../src/engine/lightingEngine.js'
 import { buildShowPlan } from '../src/ma3/showPlan.js'
 
-const plan = buildShowPlan({ fixtureGroups: [{ maGroupName: 'Movers', attributes: { pt: true, rgb: true } }] })
+const plan = buildShowPlan({ fixtureGroups: [{ maGroupName: 'Movers', attributes: { pt: true, rgb: true } }], show: { looks: 'cues' } })
 
 /** Fake clock, fake console that answers while `up`, and a real engine. */
 function rig() {
@@ -81,4 +81,20 @@ test('lost → found → the full state is re-sent once', async () => {
   const pings = desk.pings
   await advance(30000)
   assert.equal(desk.pings, pings, 'stop ends the pings')
+})
+
+test('one missed answer is not a lost console; the second in a row is', async () => {
+  const { watch, desk, statuses, advance } = rig()
+  watch.start()
+  await advance(PING_INTERVAL_MS + 100) // first ping answered
+  desk.up = false
+  await advance(PING_INTERVAL_MS + PING_TIMEOUT_MS) // one ping missed
+  desk.up = true
+  await advance(PING_INTERVAL_MS) // answered again: the miss count starts over
+  desk.up = false
+  await advance(PING_INTERVAL_MS + PING_TIMEOUT_MS) // one miss again
+  assert.deepEqual(statuses, [], 'a single miss is never reported')
+  await advance(PING_INTERVAL_MS) // the next ping times out too
+  assert.deepEqual(statuses.map((s) => s.status), ['lost'], 'two misses in a row are')
+  watch.stop()
 })

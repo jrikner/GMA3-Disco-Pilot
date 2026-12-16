@@ -19,12 +19,14 @@ _Avoid_: riser, build-up.
 
 **Drop**: the moment the full groove returns after a build or breakdown, and the bars that follow it.
 
-**Breakdown**: energy and kick fall away. What the operator calls a "break".
+**Breakdown**: energy and kick fall away. What the operator calls a "break". Music that goes quiet for more than a few seconds is a breakdown too.
 _Avoid_: break (ambiguous with breakbeat), bridge.
 
 **Energy**: how intense the music is right now, independent of section.
 
 **Genre**: the style of the music, from the app's fixed list. All genres matter equally (open format); none is second class.
+
+**Song**: one track in the mix, from where it starts to where the next one takes over. A new song is told by a tempo that jumps and stays, a long silence, or a change of genre.
 
 ## Lighting
 
@@ -36,7 +38,18 @@ _Avoid_: break (ambiguous with breakbeat), bridge.
 
 **Pool**: the set of choices available for one layer.
 
+**Form**: the position and movement family of a look: where the fixtures point and how they move.
+
+**Song identity**: the colour palette and form a song keeps from start to end. No two songs in a row share either.
+
+**Section table**: per genre, what each section does inside the song identity: which layers run and how hard. Data, not code.
+
+**MAtricks variant**: one way of spreading the running movement and dimmer effects over the fixtures (wings, blocks, groups, phase spread, direction, shuffle). The variation inside a song: it changes on a new section or phrase, never to the one before, and never changes colour or form.
+
 **Hit**: the short full-intensity flash fired on a drop.
+
+**Recipe**: how a layered cue is stored: lines that each name a group, a preset and (for effects) a MAtricks variant, cooked into the cue. The cue holds no values of its own.
+_Avoid_: template.
 
 ## Console
 

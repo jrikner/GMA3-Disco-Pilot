@@ -85,6 +85,11 @@ async function ask({ address, timeoutMs, replyHost, send, onMessage, onTimeout }
   return { ...result, replyHost: host }
 }
 
+/** A console that says nothing may be listening on another prefix: name the address in use. */
+function noAnswer() {
+  return `grandMA3 did not answer: no answer to ${oscClient.cmdAddress()}. Check the OSC prefix on the console's OSC line matches.`
+}
+
 /** Does grandMA3 itself answer? Resolves `{ success, version, preview }` within `timeoutMs`. */
 export function pingConsole({ timeoutMs = 2000, replyHost, action = 'test' } = {}) {
   return ask({
@@ -93,7 +98,7 @@ export function pingConsole({ timeoutMs = 2000, replyHost, action = 'test' } = {
     replyHost,
     send: (host, token) => oscClient.sendCmd(buildPingCommand({ host, token }), { action }),
     onMessage: (args) => ({ success: true, version: String(args[1] ?? ''), preview: args[2] === 'true' }),
-    onTimeout: () => 'grandMA3 did not answer.',
+    onTimeout: () => noAnswer(),
   })
 }
 
@@ -115,6 +120,7 @@ export function importShow({ timeoutMs = 8000, replyHost, seqFrom, seqTo } = {})
       return state.done ? { success: true, dump: state.dump } : null
     },
     onTimeout: (host) => `No complete answer from the console (${assembler?.progress() || 'nothing arrived'}). `
-      + `It was asked to answer to ${host}:${IMPORT_PORT}; check that address and any firewall, then run the import again.`,
+      + `It was asked to answer to ${host}:${IMPORT_PORT}; check that address and any firewall, then run the import again.`
+      + (!assembler || assembler.progress() === 'nothing arrived' ? ` ${noAnswer()}` : ''),
   })
 }

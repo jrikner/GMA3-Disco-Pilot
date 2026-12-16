@@ -1,0 +1,90 @@
+$ node --test tests/buildParts.test.mjs
+mutate build-parts
+files src/ma3/buildParts.js
+planted 60 of 204 possible edits (sampled, seed 1, at most 60).
+killed    49. The check failed on a planted defect.
+survived  11. The check passed with the defect in place.
+invalid   0. The edit left code that does not parse, so it was not run.
+score     49 of 60 caught of the defects that ran, 81.7%.
+
+survivors. Each is a defect the check did not notice.
+  src/ma3/buildParts.js:19  number: 3000 becomes 3001
+  src/ma3/buildParts.js:105  boolean: false becomes true
+  src/ma3/buildParts.js:137  operand: delete d &&
+  src/ma3/buildParts.js:158  operand: delete && assemble(current).length > max
+  src/ma3/buildParts.js:181  logic: || becomes &&
+  src/ma3/buildParts.js:184  operand: delete seq.cues != null &&
+  src/ma3/buildParts.js:189  condition: !isOwnName(objectName(after, o.ref), o.label) becomes false
+  src/ma3/buildParts.js:206  condition: !same(before.mat, after.mat, mats, (x) => x.no) becomes false
+  src/ma3/buildParts.js:207  condition: !same(before.presets, after.presets, pres, (x) => `${x.pool}.${x.no}`) becomes false
+  src/ma3/buildParts.js:220  condition: !read?.success becomes false
+  src/ma3/buildParts.js:220  number: 0 becomes 1
+
+next. Read each survivor: is it a gap in the check, or an edit that changes nothing? For a gap, add a case that fails with that defect in, then run this again. --min <percent> makes a lower score exit 1.
+
+What this cannot show. A survivor is a defect the check did not notice, or an edit that changes nothing a person could see (an equivalent defect). Only a reader can tell which.
+A count is about the defects planted and says nothing about the ones that were not.
+Edits are single and come from a fixed list, so a defect that needs two is not measured.
+The automatic edits read JavaScript and TypeScript. --edits takes a list of edits for any other language.
+
+every defect
+  survived  src/ma3/buildParts.js:19  number: 3000 becomes 3001
+  killed    src/ma3/buildParts.js:36  number: 1 becomes 0. exit 1
+  killed    src/ma3/buildParts.js:41  condition: seq becomes false. exit 1
+  killed    src/ma3/buildParts.js:57  condition: last?.key === key becomes false. exit 1
+  killed    src/ma3/buildParts.js:57  compare: === becomes !==. exit 1
+  killed    src/ma3/buildParts.js:71  number: 0 becomes 1. exit 1
+  killed    src/ma3/buildParts.js:75  word: 'EditRecipe' becomes 'passed'. exit 1
+  killed    src/ma3/buildParts.js:76  condition: recipe && /^At Preset /.test(c) becomes true. exit 1
+  killed    src/ma3/buildParts.js:76  condition: recipe && /^At Preset /.test(c) becomes false. exit 1
+  killed    src/ma3/buildParts.js:76  number: 1 becomes 0. exit 1
+  killed    src/ma3/buildParts.js:78  condition: m becomes true. exit 1
+  killed    src/ma3/buildParts.js:78  number: 2 becomes 3. exit 1
+  killed    src/ma3/buildParts.js:79  condition: /^Assign MAtricks /.test(c) becomes false. exit 1
+  killed    src/ma3/buildParts.js:85  number: 1 becomes 0. exit 1
+  killed    src/ma3/buildParts.js:93  condition: kind === 'MAtricks' becomes false. exit 1
+  killed    src/ma3/buildParts.js:93  compare: === becomes !==. exit 1
+  killed    src/ma3/buildParts.js:93  word: 'MAtricks' becomes 'EditRecipe'. exit 1
+  killed    src/ma3/buildParts.js:93  word: 'MAtricks' becomes 'passed'. exit 1
+  killed    src/ma3/buildParts.js:94  compare: === becomes !==. exit 1
+  survived  src/ma3/buildParts.js:105  boolean: false becomes true
+  killed    src/ma3/buildParts.js:107  compare: != becomes ==. exit 1
+  killed    src/ma3/buildParts.js:108  logic: || becomes &&. exit 1
+  killed    src/ma3/buildParts.js:111  logic: && becomes ||. exit 1
+  killed    src/ma3/buildParts.js:111  logic: || becomes &&. exit 1
+  killed    src/ma3/buildParts.js:111  compare: >= becomes >. exit 1
+  killed    src/ma3/buildParts.js:114  logic: && becomes ||. exit 1
+  killed    src/ma3/buildParts.js:114  compare: !== becomes ===. exit 1
+  killed    src/ma3/buildParts.js:114  number: 0 becomes 1. exit 1
+  killed    src/ma3/buildParts.js:127  compare: === becomes !==. exit 1
+  survived  src/ma3/buildParts.js:137  operand: delete d &&
+  killed    src/ma3/buildParts.js:154  condition: current.length && assemble(next).length > max becomes true. exit 1
+  killed    src/ma3/buildParts.js:154  condition: current.length && assemble(next).length > max becomes false. exit 1
+  killed    src/ma3/buildParts.js:154  operand: delete && assemble(next).length > max. exit 1
+  survived  src/ma3/buildParts.js:158  operand: delete && assemble(current).length > max
+  killed    src/ma3/buildParts.js:158  compare: === becomes !==. exit 1
+  killed    src/ma3/buildParts.js:162  condition: current.length becomes true. exit 1
+  killed    src/ma3/buildParts.js:180  logic: || becomes &&. exit 1
+  survived  src/ma3/buildParts.js:181  logic: || becomes &&
+  survived  src/ma3/buildParts.js:184  operand: delete seq.cues != null &&
+  killed    src/ma3/buildParts.js:184  compare: < becomes <=. exit 1
+  killed    src/ma3/buildParts.js:185  compare: < becomes <=. exit 1
+  killed    src/ma3/buildParts.js:186  operand: delete && seq.mats < want.mats. exit 1
+  killed    src/ma3/buildParts.js:186  compare: != becomes ==. exit 1
+  survived  src/ma3/buildParts.js:189  condition: !isOwnName(objectName(after, o.ref), o.label) becomes false
+  killed    src/ma3/buildParts.js:191  condition: presetOf(after, o.ref)?.d === 0 becomes true. exit 1
+  killed    src/ma3/buildParts.js:191  condition: presetOf(after, o.ref)?.d === 0 becomes false. exit 1
+  killed    src/ma3/buildParts.js:191  compare: === becomes !==. exit 1
+  killed    src/ma3/buildParts.js:198  logic: || becomes &&. exit 1
+  killed    src/ma3/buildParts.js:203  compare: === becomes !==. exit 1
+  survived  src/ma3/buildParts.js:206  condition: !same(before.mat, after.mat, mats, (x) => x.no) becomes false
+  killed    src/ma3/buildParts.js:207  condition: !same(before.presets, after.presets, pres, (x) => `${x.pool}.${x.no}`) becomes true. exit 1
+  survived  src/ma3/buildParts.js:207  condition: !same(before.presets, after.presets, pres, (x) => `${x.pool}.${x.no}`) becomes false
+  survived  src/ma3/buildParts.js:220  condition: !read?.success becomes false
+  survived  src/ma3/buildParts.js:220  number: 0 becomes 1
+  killed    src/ma3/buildParts.js:221  condition: read.dump.preview becomes false. exit 1
+  killed    src/ma3/buildParts.js:231  word: 'passed' becomes 'EditRecipe'. exit 1
+  killed    src/ma3/buildParts.js:238  number: 2 becomes 3. exit 1
+  killed    src/ma3/buildParts.js:240  word: 'EditRecipe' becomes 'MAtricks'. exit 1
+  killed    src/ma3/buildParts.js:240  word: 'EditRecipe' becomes 'passed'. exit 1
+  killed    src/ma3/buildParts.js:246  condition: !result.success becomes false. exit 1

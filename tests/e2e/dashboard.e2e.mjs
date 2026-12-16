@@ -9,6 +9,7 @@ import { chromium } from 'playwright'
 import { preview } from 'vite'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
+import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -28,7 +29,9 @@ function silentWav(seconds = 30, sampleRate = 44100) {
   return file
 }
 
-const server = await preview({ root, preview: { port: 4181, strictPort: true }, logLevel: 'error' })
+// A free port, so another tool on the old fixed one cannot stop the test.
+const port = await new Promise((resolve) => { const s = net.createServer().listen(0, () => { const p = s.address().port; s.close(() => resolve(p)) }) })
+const server = await preview({ root, preview: { port, strictPort: true }, logLevel: 'error' })
 const browser = await chromium.launch({
   headless: true,
   executablePath: process.env.E2E_CHROMIUM || undefined,
@@ -73,7 +76,7 @@ await page.addInitScript(() => {
 })
 
 try {
-  await page.goto('http://localhost:4181/')
+  await page.goto(`http://localhost:${port}/`)
   await page.getByRole('button', { name: /Continue: Dashboard E2E/ }).click()
   await page.getByText('On Stage').waitFor()
 
@@ -88,6 +91,8 @@ try {
   await hint.waitFor({ timeout: 15000 })
   assert.match(await hint.innerText(), /system default input/i)
   assert.match(await hint.innerText(), /input picker|Audio input/i)
+  // Silence is no tempo: not the detector's 120 default.
+  assert.equal(await page.getByLabel('no tempo yet').count(), 1, 'a silent input shows no tempo')
   if (shots) await page.screenshot({ path: path.join(shots, 'dashboard-no-signal.png') })
   console.log('DASHBOARD E2E PASS')
 } catch (error) {

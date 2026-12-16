@@ -9,6 +9,7 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import { DEFAULT_SHOW_CONFIG } from '../ma3/showPlan.js'
+import { DEFAULT_OSC_PREFIX } from '../osc/client.js'
 
 export const DEFAULT_SESSION = {
   name: '',
@@ -19,6 +20,7 @@ export const DEFAULT_SESSION = {
   show: { ...DEFAULT_SHOW_CONFIG },
   actions: {},            // action id → operator's own command ("-" = send nothing)
   builtAt: null,          // when the build script was last sent to the console
+  builtLibrary: null,     // the library size it was built with ('full' | 'compact')
 }
 
 const useStore = create(persist((set) => ({
@@ -46,7 +48,7 @@ const useStore = create(persist((set) => ({
   osc: {
     host: '127.0.0.1',
     port: 8000,
-    prefix: 'gma3',
+    prefix: DEFAULT_OSC_PREFIX,
     ready: false,       // socket open — UDP gives no delivery confirmation
     reachable: null,    // did grandMA3 answer: true | false | null (unknown)
     lastError: null,

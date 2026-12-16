@@ -1,7 +1,7 @@
 /**
  * Clobber check — Build writes to the console only after the console said the
- * exact sequences and speed masters it will write are free (or already the
- * app's own, by name). Pure: the dump comes from the show reader (reader.js).
+ * exact sequences, MAtricks and speed masters it will write are free (or
+ * already the app's own, by name). Pure: the dump comes from the show reader (reader.js).
  *
  * The rule, in one place:
  *   - targets are read from the commands that will be sent, not from settings,
@@ -11,6 +11,8 @@
  *   - every line must have a shape Build itself writes, inside one Preview
  *     block; anything else (ClearAll, Delete, Copy, a Macro…) is refused
  */
+
+import { BEAM_POOL, DIMMER_POOL, MOVEMENT_POOL, STROBE } from '../engine/looks.js'
 
 // The block the reader looks at when it is not told otherwise (reader.js).
 export const DEFAULT_CHECKED_RANGE = [901, 1200]
@@ -26,9 +28,23 @@ export function speedMasterUntouched(master) {
   return master.refs === 0 && DEFAULT_SPEED_NAME.test(master.name) && typeof master.fader === 'number' && Math.abs(master.fader - DEFAULT_SPEED_LEVEL) < 0.01
 }
 
+// Every label Build gives starts with this (showPlan.js). A script edited to label a number with the
+// operator's own name must not make that object count as Disco Pilot's.
+const APP_LABEL = /^DP /
+
 /** The app's label, or that label with the `#2` grandMA3 adds when another object already has the name. */
 export function isOwnName(name, label) {
-  return Boolean(label) && (name === label || (typeof name === 'string' && name.startsWith(`${label}#`) && /^\d+$/.test(name.slice(label.length + 1))))
+  return APP_LABEL.test(label ?? '') && (name === label || (typeof name === 'string' && name.startsWith(`${label}#`) && /^\d+$/.test(name.slice(label.length + 1))))
+}
+
+/**
+ * Any name the layered build can give a preset, whatever slot it sits in, so a changed palette or a
+ * longer pool still rebuilds over, and removes, what an earlier build stored (as for MAtricks, 5e96e3f).
+ */
+export const PRESET_LABELS = ['DP Full', ...[...DIMMER_POOL, STROBE, ...MOVEMENT_POOL, ...BEAM_POOL].map((e) => `DP ${e.label}`)]
+export function isOwnPresetName(name) {
+  const rgb = typeof name === 'string' && name.match(/^DP RGB \d+\/\d+\/\d+ mix/)?.[0]
+  return PRESET_LABELS.some((label) => isOwnName(name, label)) || (rgb ? isOwnName(name, rgb) : false)
 }
 
 const NAME = '"[^"]*"'
@@ -38,13 +54,24 @@ const ALLOWED = [
   'ClearSelection',
   'ClearActive',
   `(?:Off )?Group (?:${NAME}|\\d+(?:\\.\\d+)?)`,
-  `Attribute ${NAME} At (?:${NUMBER}|Relative ${NUMBER}|Phase ${NUMBER}(?: Thru ${NUMBER})?|Measure ${NUMBER}|SpeedMaster \\d+)`,
+  `Attribute ${NAME} At (?:${NUMBER}|Relative ${NUMBER}|Phase ${NUMBER}(?: Thru ${NUMBER})?|Measure ${NUMBER}|SpeedMaster \\d+|ChannelSet \\d+)`,
   'At Preset \\d+\\.\\d+',
   'Step \\d+',
   'Store Sequence \\d+ Cue \\d+ /Overwrite',
   `Label Sequence \\d+(?: Cue \\d+)? ${NAME}`,
   `Set Sequence \\d+ Property ${NAME} ${NAME}`,
   `Label Master 3\\.\\d+ ${NAME}`,
+  // MAtricks variants (manual: keyword_matricks, keyword_reset, keyword_store, keyword_call)
+  'Reset Selection MAtricks',
+  `Set Selection MAtricks ${NAME} ${NUMBER}`,
+  'Store MAtricks \\d+ /Overwrite',
+  `Label MAtricks \\d+ ${NAME}`,
+  // Presets and recipes, layered layout (manual: keyword_store, keyword_label, edit-recipe-mode,
+  // keyword_editrecipe, keyword_matricks "Assign MAtricks 4 At Cue 1 Part 0.1"), as read back on onPC 2.5.1.1.
+  'Store Preset \\d+\\.\\d+ /(?:Universal|Global) /Overwrite /NoConfirmation',
+  `Label Preset \\d+\\.\\d+ ${NAME}`,
+  'EditRecipe',
+  'Assign MAtricks \\d+ At Sequence \\d+ Cue \\d+ Part 0\\.\\d+',
 ].map((shape) => new RegExp(`^${shape}$`))
 
 /** Why a command list may not be sent or exported, or [] when it may. */
@@ -61,12 +88,22 @@ export function scriptProblems(commands = []) {
 }
 
 /**
- * What a command list writes: `{ sequences, speedMasters }`, each target
- * `{ no, label }` with the label the script gives it (or null).
+ * What a command list writes: `{ sequences, speedMasters, matricks }`, each
+ * target `{ no, label }` with the label the script gives it (or null).
  */
+/** The block the reader must cover for these targets (importShow's seqFrom–seqTo): sequences, MAtricks and stored presets. */
+export function readRange({ sequences = [], matricks = [], presets = [] }) {
+  const numbers = [...sequences, ...matricks].map((t) => t.no).concat(presets.map((p) => Number(p.no.split('.')[1])))
+  return numbers.length ? { seqFrom: Math.min(...numbers), seqTo: Math.max(...numbers) } : {}
+}
+
 export function scriptTargets(commands = []) {
   const sequences = new Map()
   const speedMasters = new Map()
+  const matricks = new Map()
+  const presets = new Map()
+  const refs = new Set()
+  const groups = new Set()
   const add = (map, no, label = null) => { if (!map.has(no) || label) map.set(no, label ?? map.get(no) ?? null) }
   for (const command of commands) {
     const text = String(command).trim()
@@ -76,14 +113,34 @@ export function scriptTargets(commands = []) {
     if (seqLabel) add(sequences, Number(seqLabel[1]), seqLabel[2])
     const masterLabel = text.match(/^Label Master 3\.(\d+) "([^"]*)"$/i)
     if (masterLabel) add(speedMasters, Number(masterLabel[1]), masterLabel[2])
+    for (const m of text.matchAll(/\bMAtricks (\d+)/gi)) add(matricks, Number(m[1]))
+    const matLabel = text.match(/^Label MAtricks (\d+) "([^"]*)"$/i)
+    if (matLabel) add(matricks, Number(matLabel[1]), matLabel[2])
+    const preStore = text.match(/^Store Preset (\d+\.\d+) /i)
+    if (preStore) add(presets, preStore[1])
+    const preLabel = text.match(/^Label Preset (\d+\.\d+) "([^"]*)"$/i)
+    if (preLabel) add(presets, preLabel[1], preLabel[2])
+    const preUse = text.match(/^(?:At )?Preset (\d+\.\d+)$/i)
+    if (preUse) refs.add(preUse[1])
+    const group = text.match(/^Group (.+)$/)
+    if (group) groups.add(group[1])
   }
   const list = (map) => [...map].sort((a, b) => a[0] - b[0]).map(([no, label]) => ({ no, label }))
-  return { sequences: list(sequences), speedMasters: list(speedMasters) }
+  const byRef = (a, b) => a[0].localeCompare(b[0], 'en', { numeric: true })
+  return {
+    sequences: list(sequences),
+    speedMasters: list(speedMasters),
+    matricks: list(matricks),
+    presets: [...presets].sort(byRef).map(([no, label]) => ({ no, label })),
+    // presets used but not stored here (the operator's), and the groups the script selects
+    presetRefs: [...refs].filter((ref) => !presets.has(ref)).sort(),
+    groups: [...groups].sort(),
+  }
 }
 
 export function targetsKey(targets) {
-  const part = (list) => list.map((t) => `${t.no}=${t.label ?? ''}`).join(',')
-  return `seq:${part(targets.sequences)}|speed:${part(targets.speedMasters)}`
+  const part = (list = []) => list.map((t) => `${t.no}=${t.label ?? ''}`).join(',')
+  return `seq:${part(targets.sequences)}|speed:${part(targets.speedMasters)}|mat:${part(targets.matricks)}|pre:${part(targets.presets)}`
 }
 
 /**
@@ -105,6 +162,16 @@ export function checkTargets(dump, targets) {
       failed.push(`Sequence ${no} already holds ${names.has(no) ? `"${names.get(no)}"` : 'something'}.`)
     }
   }
+  // The reader leaves `mat` out when it could not read the MAtricks pool: then nothing is known.
+  const mats = dump.mat ? new Map(dump.mat.map((m) => [m.no, m.name])) : null
+  for (const { no, label } of targets.matricks || []) {
+    if (!mats) unknown.push(`MAtricks ${no} could not be read.`)
+    // The pool has a fixed number of slots: a store past it fails, and the reader sees nothing there.
+    else if (!dump.matSize) unknown.push(`The size of the MAtricks pool was not read, so MAtricks ${no} is not known to exist.`)
+    else if (no > dump.matSize) failed.push(`MAtricks ${no} cannot exist: the MAtricks pool ends at ${dump.matSize}.`)
+    else if (no < first || no > last) unknown.push(`MAtricks ${no} is outside the checked block ${first}–${last}.`)
+    else if (mats.has(no) && !isOwnName(mats.get(no), label)) failed.push(`MAtricks ${no} already holds "${mats.get(no)}".`)
+  }
   for (const { no, label } of targets.speedMasters) {
     const master = (dump.speed || []).find((m) => m.no === no)
     if (!master) unknown.push(`Speed master ${no} could not be read.`)
@@ -112,6 +179,36 @@ export function checkTargets(dump, targets) {
     else if (!(master.refs === 0 && DEFAULT_SPEED_NAME.test(master.name))) failed.push(`Speed master ${no} is in use (${master.name}, used ${master.refs} times).`)
     else if (typeof master.fader !== 'number') unknown.push(`The level of speed master ${no} (${master.name}) was not read.`)
     else if (!speedMasterUntouched(master)) failed.push(`Speed master ${no} (${master.name}) has been moved (level ${master.fader}), so something may use it.`)
+  }
+  // The app's own presets: an empty slot or the app's label, in pools the reader read (`presets`).
+  for (const { no, label } of targets.presets || []) {
+    const [pool, index] = no.split('.').map(Number)
+    if (!dump.presets) unknown.push(`Preset ${no} could not be read.`)
+    else if (!(dump.presetPools || []).includes(pool)) unknown.push(`Preset pool ${pool} was not read.`)
+    else if (index < first || index > last) unknown.push(`Preset ${no} is outside the checked block ${first}–${last}.`)
+    else {
+      const there = dump.presets.find((p) => p.pool === pool && p.no === index)
+      if (there && !(isOwnName(there.name, label) || (label != null && isOwnPresetName(label) && isOwnPresetName(there.name)))) {
+        failed.push(`Preset ${no} already holds "${there.name}".`)
+      }
+    }
+  }
+  // The operator's presets and groups a recipe refers to must be there, or the line cooks nothing.
+  const known = { 2: dump.pos, 4: dump.color }
+  // The reader stops each walk at 400 presets (reply size): a cut list is no proof a preset is missing.
+  const cut = { 2: dump.posCut, 4: dump.colorCut }
+  for (const ref of targets.presetRefs || []) {
+    const [pool, index] = ref.split('.').map(Number)
+    if (!known[pool]) unknown.push(`Preset ${ref} is not one the reader lists.`)
+    else if (cut[pool] && !known[pool].some((p) => p.no === index)) unknown.push(`Could not read preset ${ref}: the console has more presets than the reader lists.`)
+    else if (!known[pool].some((p) => p.no === index)) failed.push(`Preset ${ref} is used but does not exist on the console.`)
+  }
+  if (dump.groups) {
+    for (const ref of targets.groups || []) {
+      const name = ref.match(/^"(.*)"$/)?.[1]
+      const found = dump.groups.some((g) => (name != null ? g.name === name : String(g.no) === ref))
+      if (!found) failed.push(`Group ${ref} does not exist on the console.`)
+    }
   }
   const status = failed.length ? 'failed' : unknown.length ? 'not-checked' : 'passed'
   return { status, problems: [...failed, ...unknown] }
@@ -121,7 +218,10 @@ function describe(targets) {
   const seq = targets.sequences.map((t) => t.no)
   const seqText = seq.length ? `sequences ${seq[0]}–${seq[seq.length - 1]}` : 'no sequences'
   const speed = targets.speedMasters.map((t) => t.no).join(' and ')
-  return `${seqText}${speed ? ` and speed master${targets.speedMasters.length > 1 ? 's' : ''} ${speed}` : ''}`
+  const mat = (targets.matricks || []).map((t) => t.no)
+  const matText = mat.length ? `, MAtricks ${mat[0]}–${mat[mat.length - 1]}` : ''
+  const preText = targets.presets?.length ? `, ${targets.presets.length} presets` : ''
+  return `${seqText}${matText}${preText}${speed ? ` and speed master${targets.speedMasters.length > 1 ? 's' : ''} ${speed}` : ''}`
 }
 
 /**
@@ -134,12 +234,20 @@ export function buildGate({ commands = [], check = null, host = '' }) {
   if (problems.length) return { ok: false, reason: problems.join(' ') }
   const targets = scriptTargets(commands)
   if (!check || check.host !== host || check.key !== targetsKey(targets)) {
-    return { ok: false, reason: `Console check not run for ${describe(targets)} on this console connection. Check the console first.` }
+    return { ok: false, reason: `Not checked yet: ${describe(targets)}. Press Check Console before sending.` }
   }
   if (check.result?.status !== 'passed') {
     return { ok: false, reason: (check.result?.problems || ['The console check did not pass.']).join(' ') }
   }
   return { ok: true, reason: '' }
+}
+
+/**
+ * The check, or null once the commands write other targets: a changed sequence start, speed master
+ * or script edit puts the check back to "not run", and changing it back does not revive it.
+ */
+export function keepCheck(check, commands = []) {
+  return check && check.key === targetsKey(scriptTargets(commands)) ? check : null
 }
 
 /** The live connection a check belongs to: a reconnect makes an older check "not run". */
@@ -196,7 +304,7 @@ export async function runBuild(commands, { run, inPreview, sendOff = async () =>
   const first = await run(commands.slice(0, 1), 0)
   if (!first.success) return first
   // A build cut short must not leave the console in Preview.
-  const rescue = async (sent, error) => { await sendOff(); return { success: false, sent, error } }
+  const rescue = async (sent, error) => { await sendOff(sent); return { success: false, sent, error } }
   if (await inPreview() !== true) {
     return rescue(1, 'The console did not confirm Preview, so nothing was stored. Check the console and send again.')
   }
@@ -213,7 +321,9 @@ export async function runBuild(commands, { run, inPreview, sendOff = async () =>
   }
   // A lost Preview Off would leave the console in Preview while the app says it is done.
   if (await inPreview() !== false) {
-    return rescue(commands.length, `All ${commands.length} commands were sent, but the console did not confirm it left Preview. Preview Off was sent again: look at the console and make sure Preview is off.`)
+    // UDP sends succeed into a closed port: only an answer after Preview Off says the console took the build
+    // (onPC 2.5.1.1 quit 3.5 minutes into a build and the remaining commands still "sent").
+    return rescue(commands.length, `All ${commands.length} commands were sent, but the console did not answer after the build or did not confirm it left Preview. Preview Off was sent again: check that grandMA3 is running, that Preview is off, and read the show again.`)
   }
   return { success: true, sent }
 }
