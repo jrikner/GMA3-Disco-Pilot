@@ -1451,3 +1451,27 @@ test('layered: the console effect tiles switch the layers they stand for and sho
   applyPress('fx:pan', { toggleEffect: (key) => pressed.push(key) })
   assert.deepEqual(pressed, ['pan'])
 })
+
+test('resync restores latched white, respects blackout and drops transient flashes', () => {
+  const { engine, take, advance } = rig()
+  const on = `On Sequence ${plan.sequences.hit}`
+  const off = `Off Sequence ${plan.sequences.hit}`
+  engine.start()
+  engine.setHit(true)
+  take()
+  engine.resync()
+  assert.ok(take().includes(on))
+  engine.triggerDrop()
+  advance(2000)
+  assert.ok(!take().includes(off))
+  engine.setBlackout(true)
+  engine.resync()
+  assert.ok(!take().includes(on))
+  engine.setBlackout(false)
+  assert.ok(take().includes(on))
+  engine.setHit(false)
+  engine.triggerDrop()
+  take()
+  engine.resync()
+  assert.ok(take().includes(off))
+})

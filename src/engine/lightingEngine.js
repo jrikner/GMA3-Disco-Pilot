@@ -166,6 +166,7 @@ export function createLightingEngine({
     quietSince: null, // the first frame of the current silent or far-below-level stretch
     level: 0, // the song's running level (rms)
   }
+  let whiteLatched = false
   let hitTimer = null
   let strobeTimer = null // ends a running strobe at its bars without frames (Freeze, a lost input)
   let bpmWindow = [] // [{ t, bpm }] of recent non-silent frames
@@ -588,7 +589,7 @@ export function createLightingEngine({
     if (hitTimer) clearTimer(hitTimer)
     hitTimer = setTimer(() => {
       hitTimer = null
-      setSequence('hit', false, { force: true })
+      setSequence('hit', whiteLatched, { force: true })
     }, Math.max(HIT_MIN_MS, beatMs()))
   }
 
@@ -624,6 +625,7 @@ export function createLightingEngine({
 
     stop() {
       state.running = false
+      whiteLatched = false
       // The look stays on the console, but a strobe or flash has no end once its timer is gone.
       setSequence('strobe', false)
       setSequence('hit', false)
@@ -647,7 +649,7 @@ export function createLightingEngine({
         sendLook(getProfile(state.genre).transitionTime)
         applySequences({ force: true })
       }
-      setSequence('hit', false, { force: true })
+      setSequence('hit', whiteLatched, { force: true })
       sendBpm({ force: true })
     },
 
@@ -798,9 +800,10 @@ export function createLightingEngine({
 
     /** Latch the full-white hit look (panic "all white"). */
     setHit(on) {
+      whiteLatched = Boolean(on)
       if (!state.running || state.blackout) return
       if (hitTimer) { clearTimer(hitTimer); hitTimer = null }
-      setSequence('hit', Boolean(on), { force: true })
+      setSequence('hit', whiteLatched, { force: true })
     },
 
     setManualBpm(bpm) {

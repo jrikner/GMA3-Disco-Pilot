@@ -196,3 +196,13 @@ test('gate: an abbreviated or ranged sequence in the operator\'s own command is 
   for (const command of ['Go+ Seq 12', 'Off Sequence 1 Thru 10', 'Blackout On', 'Master 3.5 At BPM 100'])
     assert.equal(dashboardDecision(command, gate).send, true, command)
 })
+
+test('shared speed master matches the build and carries only the beat label', () => {
+  const shared = buildShowPlan({
+    fixtureGroups: [{ maGroupName: 'Movers', attributes: { pt: true, rgb: true } }],
+    show: { beatSpeedMaster: 3, moveSpeedMaster: 3 },
+  })
+  const dashboard = planTargets(shared)
+  assert.deepEqual(dashboard.speedMasters, [{ no: 3, label: 'DP Beat' }])
+  assert.equal(numbersKey(dashboard), numbersKey(scriptTargets(parseScriptText(scriptToText(shared.script)))))
+})
