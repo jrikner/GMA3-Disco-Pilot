@@ -4,7 +4,7 @@ import * as oscClient from '../osc/client.js'
 import {
   buildShowPlan, NAMED_COLORS, SEQUENCE_SLOTS, parseScriptText, removalCommands, scriptToText,
 } from '../ma3/showPlan.js'
-import { generateLuaPlugin, generatePluginXml } from '../ma3/luaExport.js'
+import { BUILD_PLUGIN_FILE, generateLuaPlugin, generatePluginXml } from '../ma3/luaExport.js'
 import { pickReplyAddress } from '../ma3/importShow.js'
 import {
   BUILT_ADDRESS, LIVE_PORT, PLUGIN_NAME, TILES, buildCommand, installCommands, liveConfig, parseBuilt,
@@ -54,8 +54,8 @@ export default function BuildShow() {
   }
 
   const exportPlugin = async () => {
-    await saveFile('DiscoPilot.lua', generateLuaPlugin(commands), 'lua')
-    await saveFile('DiscoPilot.xml', generatePluginXml({ luaFileName: 'DiscoPilot.lua' }), 'xml')
+    await saveFile(`${BUILD_PLUGIN_FILE}.lua`, generateLuaPlugin(commands), 'lua')
+    await saveFile(`${BUILD_PLUGIN_FILE}.xml`, generatePluginXml(), 'xml')
   }
 
   // ── Live layout on the console ────────────────────────────────────────────
