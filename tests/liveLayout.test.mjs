@@ -1,0 +1,87 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {
+  COLORS, TILES, applyPress, buildCommand, installCommands, parseBuilt, pluginSource, statusCommand, tileStates,
+} from '../src/ma3/liveLayout.js'
+
+const index = (id) => TILES.findIndex((t) => t.id === id)
+
+test('tiles do not overlap and stay on positive coordinates', () => {
+  assert.equal(new Set(TILES.map((t) => t.id)).size, TILES.length)
+  for (const a of TILES) {
+    assert.ok(a.x >= 0 && a.y >= 0 && a.w > 0 && a.h > 0, a.id)
+    for (const b of TILES) {
+      if (a === b) continue
+      const apart = a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y
+      assert.ok(apart, `${a.id} overlaps ${b.id}`)
+    }
+  }
+})
+
+test('tile states follow the show', () => {
+  const states = tileStates({
+    bpm: 127.6, genre: 'techno', lockedGenre: 'techno', variant: 1,
+    active: { pulse: true, pan: true }, disabled: { pan: true }, capturing: true,
+  })
+  assert.equal(states[index('bpm')], `${COLORS.info}.128 BPM`)
+  assert.equal(states[index('genre')], `${COLORS.on}.Techno LOCKED`)
+  assert.equal(states[index('look')], `${COLORS.info}.Look 2`)
+  assert.equal(states[index('auto')], `${COLORS.idle}.`)
+  assert.equal(states[index('lock:techno')], `${COLORS.on}.`)
+  assert.equal(states[index('fx:pulse')], `${COLORS.on}.Dim Pulse`)
+  assert.equal(states[index('fx:pan')], `${COLORS.alert}.Move Pan OFF`)
+
+  const auto = tileStates({ genre: 'edm', blackout: true })
+  assert.equal(auto[index('auto')], `${COLORS.on}.`)
+  assert.equal(auto[index('lock:edm')], `${COLORS.info}.`)
+  assert.equal(auto[index('look')], `${COLORS.alert}.BLACKOUT`)
+  assert.equal(auto[index('app')], `${COLORS.warn}.APP: NO AUDIO`)
+})
+
+test('status command sends only what changed, or everything with the reply address', () => {
+  const before = tileStates({ bpm: 120, genre: 'pop' })
+  const after = tileStates({ bpm: 121, genre: 'pop' })
+  assert.equal(statusCommand(before, before), null)
+  assert.equal(statusCommand(after, before), `Plugin DiscoPilot "s ${index('bpm') + 1}.${COLORS.info}.121 BPM"`)
+  const full = statusCommand(after, after, { full: true, host: '10.0.0.5', port: 9124 })
+  assert.match(full, /^Plugin DiscoPilot "f 10\.0\.0\.5 9124 1\./)
+  assert.equal(full.split('|').length, TILES.length)
+  assert.ok(full.length < 1500, 'fits one command-line command')
+  assert.equal((full.match(/"/g) || []).length, 2)
+})
+
+test('a press on the console runs the matching dashboard action', () => {
+  const calls = []
+  const controls = new Proxy({}, { get: (_, name) => (...args) => calls.push([name, ...args]) })
+  for (const tile of TILES.filter((t) => t.action)) assert.ok(applyPress(tile.action, controls), tile.action)
+  assert.deepEqual(calls[0], ['unlockGenre'])
+  assert.deepEqual(calls[1], ['lockGenre', 'techno'])
+  assert.deepEqual(calls.at(-1), ['toggleEffect', 'tilt'])
+  assert.equal(applyPress('lock:polka', controls), false)
+  assert.equal(applyPress('rm -rf', controls), false)
+})
+
+test('the plugin survives the MA3 command line', () => {
+  const source = pluginSource({ host: '10.0.0.5' })
+  assert.ok(!/["\\]/.test(source), 'no double quotes or backslashes')
+  assert.ok(!/--/.test(source), 'no comments (newlines become spaces)')
+  assert.ok(!/@\w+@/.test(source), 'every placeholder filled')
+  assert.ok(source.includes("local HOST, PORT = '10.0.0.5', 9124"))
+  assert.throws(() => pluginSource({ host: 'x" Delete' }))
+
+  const commands = installCommands({ host: '10.0.0.5', config: { macroStart: 300, appearanceStart: 400, layout: 12 } })
+  for (const command of commands) assert.ok(command.length <= 1500, `${command.length} characters`)
+  assert.equal(commands.at(-1), 'Plugin DiscoPilot "build 300 400 12"')
+  assert.equal(buildCommand(), 'Plugin DiscoPilot "build 901 901 0"')
+})
+
+test('the build answer is read back', () => {
+  assert.deepEqual(parseBuilt('7 930 948 950 972'), { layout: 7, macros: [930, 948], appearances: [950, 972] })
+  assert.equal(parseBuilt('nope'), null)
+})
+
+test('removal only touches objects with the exact names the plugin created', () => {
+  const source = pluginSource()
+  assert.ok(source.includes('if names[o.Name] then'), 'matches whole names')
+  assert.ok(!/o\.Name:sub\(/.test(source), 'never matches by name prefix')
+})

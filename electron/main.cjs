@@ -12,6 +12,7 @@ const isDev = process.env.NODE_ENV === 'development' || !app.isPackaged
 let mainWindow
 let oscClient = null
 let oscServer = null
+let oscServerPort = null
 
 // Closing a socket twice throws "Not running", and on macOS the app outlives
 // its window, so every close goes through here and forgets the handle.
@@ -139,7 +140,10 @@ const rendererCsp = [
   "default-src 'self'",
   isDev
     ? "script-src 'self' 'unsafe-inline' 'unsafe-eval'"
-    : "script-src 'self'",
+    // Essentia's WebAssembly glue builds functions from strings; without
+    // 'unsafe-eval' the packaged app cannot load the genre model at all.
+    // The window only ever loads the app's own files.
+    : "script-src 'self' 'unsafe-eval'",
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob:",
   "font-src 'self' data:",
@@ -336,7 +340,11 @@ ipcMain.handle('osc:disconnect', () => {
 
 ipcMain.handle('osc:startReceive', (_, { port }) => {
   try {
+    // One listener serves the show import, the console check and the live
+    // layout; asking again for the port that is already open must not drop it.
+    if (oscServer && oscServerPort === port) return { success: true }
     closeOscServer()
+    oscServerPort = port
     oscServer = new Server(port, '0.0.0.0', () => {
       console.log(`OSC server listening on port ${port}`)
     })

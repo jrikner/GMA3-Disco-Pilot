@@ -21,14 +21,10 @@
     "setup:python-ml": "node scripts/setup-python-ml.mjs"
   },
   "dependencies": {
-    "@tensorflow/tfjs": "^4.22.0",
-    "meyda": "^5.6.2",
-    "node-osc": "^9.1.2",
-    "react": "^18.3.1",
-    "react-dom": "^18.3.1",
-    "zustand": "^5.0.3"
+    "node-osc": "^9.1.2"
   },
   "devDependencies": {
+    "@tensorflow/tfjs": "^4.22.0",
     "@types/react": "^18.3.12",
     "@types/react-dom": "^18.3.1",
     "@vitejs/plugin-react": "^4.3.4",
@@ -36,10 +32,14 @@
     "electron": "^41.0.3",
     "electron-builder": "^26.8.1",
     "essentia.js": "^0.1.3",
+    "meyda": "^5.6.2",
     "playwright": "^1.58.2",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
     "vite": "^6.0.5",
     "vite-plugin-electron": "^0.28.8",
-    "wait-on": "^8.0.1"
+    "wait-on": "^8.0.1",
+    "zustand": "^5.0.3"
   },
   "build": {
     "appId": "com.jrikner.gma3-disco-pilot",
@@ -48,7 +48,14 @@
     "mac": {
       "icon": "build/icon.icns",
       "category": "public.app-category.music",
-      "target": "dmg",
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64"
+          ]
+        }
+      ],
       "extendInfo": {
         "NSMicrophoneUsageDescription": "GMA3 Disco Pilot needs microphone access to analyze BPM and detect music genre for live lighting automation."
       },
@@ -58,8 +65,8 @@
     },
     "files": [
       "dist/**/*",
-      "electron/**/*",
-      "public/**/*"
+      "!dist/test-audio",
+      "electron/**/*"
     ],
     "directories": {
       "output": "release"

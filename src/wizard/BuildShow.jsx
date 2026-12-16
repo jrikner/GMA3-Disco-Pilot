@@ -4,7 +4,12 @@ import * as oscClient from '../osc/client.js'
 import {
   buildShowPlan, NAMED_COLORS, SEQUENCE_SLOTS, parseScriptText, removalCommands, scriptToText,
 } from '../ma3/showPlan.js'
-import { generateLuaPlugin, generatePluginXml } from '../ma3/luaExport.js'
+import { BUILD_PLUGIN_FILE, generateLuaPlugin, generatePluginXml } from '../ma3/luaExport.js'
+import { pickReplyAddress } from '../ma3/importShow.js'
+import {
+  BUILT_ADDRESS, LIVE_PORT, PLUGIN_NAME, TILES, buildCommand, installCommands, liveConfig, parseBuilt,
+  pluginSource, pluginXml, removeCommand,
+} from '../ma3/liveLayout.js'
 import styles from './Wizard.module.css'
 
 export default function BuildShow() {
@@ -16,6 +21,7 @@ export default function BuildShow() {
   const [edited, setEdited] = useState(false)
   const [progress, setProgress] = useState(null) // { sent, total, done, error }
   const stopRef = useRef(false)
+  const [layoutState, setLayoutState] = useState(null) // { busy } | { built } | { error }
 
   useEffect(() => {
     if (!edited) setText(generated)
@@ -48,9 +54,53 @@ export default function BuildShow() {
   }
 
   const exportPlugin = async () => {
-    await saveFile('DiscoPilot.lua', generateLuaPlugin(commands), 'lua')
-    await saveFile('DiscoPilot.xml', generatePluginXml({ luaFileName: 'DiscoPilot.lua' }), 'xml')
+    await saveFile(`${BUILD_PLUGIN_FILE}.lua`, generateLuaPlugin(commands), 'lua')
+    await saveFile(`${BUILD_PLUGIN_FILE}.xml`, generatePluginXml(), 'xml')
   }
+
+  // ── Live layout on the console ────────────────────────────────────────────
+
+  const replyHost = () => {
+    const status = oscClient.getStatus()
+    return pickReplyAddress(status.host, status.localAddresses) || '127.0.0.1'
+  }
+
+  const installLayout = async () => {
+    const api = window.electronAPI
+    if (!api?.oscStartReceive) return
+    setLayoutState({ busy: true })
+    await api.oscStartReceive({ port: LIVE_PORT })
+    let settle
+    const answer = new Promise((resolve) => { settle = resolve })
+    const stopListening = api.onOscReceived(({ address, args }) => {
+      if (address === BUILT_ADDRESS) settle(parseBuilt(args?.[0]))
+    })
+    const sent = await oscClient.runScript(
+      installCommands({ host: replyHost(), config: liveConfig(show) }),
+      { intervalMs: 120 },
+    )
+    const timer = setTimeout(() => settle(null), 6000)
+    const built = sent.success ? await answer : null
+    clearTimeout(timer)
+    stopListening?.()
+    if (built) {
+      updateShow({ liveLayout: true })
+      setLayoutState({ built })
+    } else {
+      setLayoutState({
+        error: sent.success
+          ? "The console did not confirm the layout. Check its Command Line History for red lines, and that this computer's firewall lets the console answer."
+          : (sent.error || 'Could not send to the console.'),
+      })
+    }
+  }
+
+  const exportLayoutPlugin = async () => {
+    await saveFile(`${PLUGIN_NAME}.lua`, pluginSource({ host: replyHost(), config: liveConfig(show) }), 'lua')
+    await saveFile(`${PLUGIN_NAME}.xml`, pluginXml(), 'xml')
+  }
+
+  const pressTiles = TILES.filter((tile) => tile.action).length
 
   const field = { flex: 1, minWidth: 140 }
 
@@ -212,6 +262,92 @@ export default function BuildShow() {
               : `Sent ${progress.sent} commands. Check the console's Command Line History for red lines, then open the dashboard.`}
           </div>
         )}
+      </div>
+
+      <div className={styles.card}>
+        <div className={styles.label}>Live layout on the console</div>
+        <p style={{ marginBottom: 12 }}>
+          Adds a layout called <strong>Disco Pilot</strong> to your show: tempo, genre and look at a glance, and
+          tiles to lock a genre, fire a drop, black out, freeze or switch effects, right on the console screen.
+          It uses one plugin, {pressTiles} macros and {TILES.length} appearances, placed in free slots.
+        </p>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+          <button
+            className={styles.btnPrimary}
+            disabled={layoutState?.busy || running || !oscClient.isReady()}
+            onClick={installLayout}
+          >
+            {layoutState?.busy ? 'Installing…' : 'Install Layout on Console'}
+          </button>
+          <label className={styles.checkboxLabel}>
+            <input
+              type="checkbox" checked={Boolean(show.liveLayout)}
+              onChange={(e) => updateShow({ liveLayout: e.target.checked })}
+            />
+            Keep it up to date during the show
+          </label>
+        </div>
+        {layoutState?.built && (
+          <div className={`${styles.notice} ${styles.ok}`} style={{ marginTop: 12 }} role="status">
+            Built Layout {layoutState.built.layout} (macros {layoutState.built.macros.join('–')},
+            appearances {layoutState.built.appearances.join('–')}). On the console, add a Layout window and
+            pick “Disco Pilot”.
+          </div>
+        )}
+        {layoutState?.error && (
+          <div className={`${styles.notice} ${styles.bad}`} style={{ marginTop: 12 }} role="status">
+            {layoutState.error}
+          </div>
+        )}
+        <details className={styles.advanced} style={{ marginTop: 12 }}>
+          <summary>Advanced: numbers, plugin files, remove</summary>
+          <div className={styles.row} style={{ flexWrap: 'wrap', marginTop: 10 }}>
+            <div style={field}>
+              <div className={styles.label}>Macros from</div>
+              <input
+                type="number" min={1} className={styles.input} value={show.liveMacroStart}
+                onChange={(e) => updateShow({ liveMacroStart: Number(e.target.value) })}
+              />
+            </div>
+            <div style={field}>
+              <div className={styles.label}>Appearances from</div>
+              <input
+                type="number" min={1} className={styles.input} value={show.liveAppearanceStart}
+                onChange={(e) => updateShow({ liveAppearanceStart: Number(e.target.value) })}
+              />
+            </div>
+            <div style={field}>
+              <div className={styles.label}>Layout number (0 = first free)</div>
+              <input
+                type="number" min={0} className={styles.input} value={show.liveLayoutNumber}
+                onChange={(e) => updateShow({ liveLayoutNumber: Number(e.target.value) })}
+              />
+            </div>
+          </div>
+          <p className={styles.hint}>
+            Slots that are already used are skipped: the first free block at or after each number is taken.
+          </p>
+          <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
+            <button className={styles.btnSecondary} onClick={exportLayoutPlugin}>Export Plugin Files…</button>
+            <button
+              className={`${styles.btnSecondary} ${styles.btnDestructive}`}
+              disabled={layoutState?.busy || !oscClient.isReady()}
+              onClick={async () => {
+                if (!window.confirm('Delete the Disco Pilot layout, its macros and its appearances on the console?')) return
+                await oscClient.sendCmd(removeCommand(), { action: 'build' })
+                updateShow({ liveLayout: false })
+                setLayoutState(null)
+              }}
+            >
+              Remove from Console…
+            </button>
+          </div>
+          <p className={styles.hint}>
+            Console not reachable from here? Export the two files into the console’s plugin folder
+            (<code>gma3_library/datapools/plugins</code>), import the .xml into the Plugins pool, then
+            run <code>{buildCommand(liveConfig(show))}</code>.
+          </p>
+        </details>
       </div>
     </div>
   )

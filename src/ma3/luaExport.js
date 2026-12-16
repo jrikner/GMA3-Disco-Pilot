@@ -34,7 +34,11 @@ function escapeXml(value = '') {
 }
 
 /** Import wrapper: put the .xml and the .lua together in the plugins folder. */
-export function generatePluginXml({ pluginName = 'Disco Pilot Build', luaFileName = 'DiscoPilot.lua' } = {}) {
+// The build export's files. The live layout plugin is "DiscoPilot" (liveLayout.js): the two must
+// never share a file name, or one replaces the other and importing the wrong one runs a build.
+export const BUILD_PLUGIN_FILE = 'DiscoPilotBuild'
+
+export function generatePluginXml({ pluginName = 'Disco Pilot Build', luaFileName = `${BUILD_PLUGIN_FILE}.lua` } = {}) {
   return [
     '<?xml version="1.0" encoding="UTF-8"?>',
     '<GMA3 DataVersion="2.0.0.0">',

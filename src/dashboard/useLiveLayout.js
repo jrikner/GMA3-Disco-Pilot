@@ -1,0 +1,74 @@
+/**
+ * Keeps the console's Disco Pilot layout (ma3/liveLayout.js) in step with the
+ * show, and carries out the tiles the operator presses there.
+ */
+
+import { useEffect, useRef } from 'react'
+import useStore from '../store/appState.js'
+import { engine } from '../engine/show.js'
+import * as oscClient from '../osc/client.js'
+import { pickReplyAddress } from '../ma3/importShow.js'
+import {
+  applyPress, statusCommand, tileStates, KEEPALIVE_MS, LIVE_PORT, PRESS_ADDRESS,
+} from '../ma3/liveLayout.js'
+
+const TICK_MS = 1000 // at most one status command a second reaches the console
+
+/**
+ * @param {{ enabled: boolean, white: boolean, controls: object }} options
+ *   `controls` are the dashboard's own actions (see applyPress).
+ */
+export default function useLiveLayout({ enabled, white, controls }) {
+  const controlsRef = useRef(controls)
+  controlsRef.current = controls
+  const whiteRef = useRef(white)
+  whiteRef.current = white
+
+  useEffect(() => {
+    const api = typeof window !== 'undefined' ? window.electronAPI : null
+    if (!enabled || !api?.oscStartReceive) return undefined
+
+    let sent = []
+    let lastFull = 0
+    let soon = null
+
+    const push = () => {
+      if (!oscClient.isReady()) return
+      const { live, overrides } = useStore.getState()
+      const states = tileStates({
+        ...engine.getState(),
+        manualBpm: overrides.manualBpm,
+        disabled: overrides.disabledPhasers,
+        white: whiteRef.current,
+        capturing: live.isCapturing,
+      })
+      const full = Date.now() - lastFull >= KEEPALIVE_MS
+      const status = oscClient.getStatus()
+      const command = statusCommand(states, sent, {
+        full,
+        host: pickReplyAddress(status.host, status.localAddresses) || '127.0.0.1',
+      })
+      if (!command) return
+      sent = states
+      if (full) lastFull = Date.now()
+      void oscClient.sendCmd(command, { action: 'layout' })
+    }
+
+    void api.oscStartReceive({ port: LIVE_PORT })
+    const stopListening = api.onOscReceived(({ address, args }) => {
+      if (address !== PRESS_ADDRESS) return
+      if (!applyPress(args?.[0], controlsRef.current)) return
+      // Show the result of a press right away instead of on the next tick.
+      clearTimeout(soon)
+      soon = setTimeout(push, 80)
+    })
+    const timer = setInterval(push, TICK_MS)
+    push()
+
+    return () => {
+      clearInterval(timer)
+      clearTimeout(soon)
+      stopListening?.()
+    }
+  }, [enabled])
+}
