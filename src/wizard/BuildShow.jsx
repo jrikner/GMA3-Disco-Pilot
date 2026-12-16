@@ -182,9 +182,9 @@ export default function BuildShow() {
               />
             </div>
             <div style={field}>
-              <div className={styles.label}>Position preset for movers</div>
+              <div className={styles.label}>Position presets for movers (looks cycle through them)</div>
               <input
-                className={styles.input} placeholder="e.g. 2.1" value={show.positionPreset}
+                className={styles.input} placeholder="e.g. 2.1, 2.4, 2.7" value={show.positionPreset}
                 onChange={(e) => updateShow({ positionPreset: e.target.value })}
               />
             </div>

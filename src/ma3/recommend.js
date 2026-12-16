@@ -23,6 +23,7 @@ const COLOR_ALIASES = {
   white: ['white', 'vit', 'open'],
 }
 const POSITION_WORDS = ['home', 'center', 'centre', 'straight down', 'mid', 'down', 'front', 'default']
+const MAX_LOOK_POSITIONS = 6
 const MAX_COLOR_DISTANCE = 60 // of ~173 possible; beyond this a preset is a different colour
 const MAX_NAMED_DISTANCE = 100 // a preset the operator named exactly after the colour gets more room
 const NAME_ONLY_DISTANCE = 30 // a preset with no readable values but an exact colour name
@@ -133,7 +134,16 @@ function recommendColors(dump) {
 function recommendPosition(dump) {
   for (const [rank, word] of POSITION_WORDS.entries()) {
     const hit = dump.pos.find((p) => String(p.name ?? '').toLowerCase().includes(word))
-    if (hit) return { preset: `2.${hit.no}`, name: hit.name, strong: rank < 3 }
+    if (!hit) continue
+    // Siblings for the looks to cycle through: same name prefix ("Group A …"), nothing aimed at the crowd or ceiling.
+    // ponytail: name-prefix heuristic; read real pan/tilt values from the presets if it picks badly.
+    const name = String(hit.name).toLowerCase()
+    const prefix = name.slice(0, name.indexOf(word))
+    const more = dump.pos.filter((p) => {
+      const n = String(p.name ?? '').toLowerCase().trim()
+      return p !== hit && n.startsWith(prefix) && !/blind|audience|\bup\b|release|remove/.test(n)
+    }).slice(0, MAX_LOOK_POSITIONS - 1)
+    return { preset: `2.${hit.no}`, name: hit.name, strong: rank < 3, more: more.map((p) => ({ preset: `2.${p.no}`, name: p.name })) }
   }
   return null
 }
@@ -203,7 +213,9 @@ export function buildPatch(rec, { groupNos, useColors, usePosition, useNumbers }
     next.colorMode = 'presets'
     next.colorPresets = Object.fromEntries(Object.entries(rec.colors).map(([key, c]) => [key, c.preset]))
   }
-  if (usePosition && rec.position) next.positionPreset = rec.position.preset
+  if (usePosition && rec.position) {
+    next.positionPreset = [rec.position, ...(rec.position.more || [])].map((p) => p.preset).join(', ')
+  }
   if (useNumbers) {
     for (const key of ['seqStart', 'beatSpeedMaster', 'moveSpeedMaster']) {
       if (rec.numbers[key] != null) next[key] = rec.numbers[key]

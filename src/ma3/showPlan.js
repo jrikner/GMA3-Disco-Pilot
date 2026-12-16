@@ -3,7 +3,8 @@
  *
  * The app owns a block of sequences (numbered from `seqStart`, default 901):
  *
- *   +0 DP Looks       colour only. One cue per genre variant: cue = genre*10 + variant
+ *   +0 DP Looks       colour (+ mover position when several position presets are set).
+ *                     One cue per genre variant: cue = genre*10 + variant
  *                     (techno 11–13, edm 21–23, … corporate 81–83)
  *   +1 DP Base        dimmer at full (+ optional position preset). Stays on.
  *   +2 DP Move Circle pan/tilt circle phaser            (movers only)
@@ -54,7 +55,7 @@ export const DEFAULT_SHOW_CONFIG = {
   moveSpeedMaster: 2,
   colorMode: 'rgb', // 'rgb' | 'presets'
   colorPresets: {}, // { red: '4.1', ... }
-  positionPreset: '', // e.g. '2.1'
+  positionPreset: '', // e.g. '2.1' or '2.1, 2.4, 2.7': Base takes the first, looks cycle through all
   buildPhasers: true,
   // Live layout on the console (liveLayout.js)
   liveLayout: false, // keep the console layout up to date from the dashboard
@@ -103,6 +104,11 @@ export function hslToRgbPercent({ h, s, l }) {
   const raw = rgb.map((v) => v + m)
   const peak = Math.max(...raw, 0.0001)
   return raw.map((v) => Math.round((v / peak) * 100))
+}
+
+/** '2.1, 2.4 2.7' → ['2.1', '2.4', '2.7'] */
+export function positionList(text) {
+  return String(text ?? '').split(/[\s,;]+/).filter(Boolean)
 }
 
 function usableGroups(fixtureGroups = []) {
@@ -160,6 +166,7 @@ export function buildShowPlan(session = {}) {
   const movers = groups.filter((g) => g.attributes?.pt)
   const colorGroups = groups.filter(hasColor)
   const seqStart = Math.max(1, Math.floor(Number(config.seqStart) || DEFAULT_SHOW_CONFIG.seqStart))
+  const positions = movers.length ? positionList(config.positionPreset) : []
   const warnings = []
 
   const sequences = {}
@@ -203,10 +210,10 @@ export function buildShowPlan(session = {}) {
   cmd('ClearAll')
   select(groups)
   cmd('Attribute "Dimmer" At 100')
-  if (movers.length && String(config.positionPreset).trim()) {
+  if (positions.length) {
     cmd('ClearSelection')
     select(movers)
-    cmd(`At Preset ${String(config.positionPreset).trim()}`)
+    cmd(`At Preset ${positions[0]}`)
   } else if (movers.length) {
     warnings.push('No position preset set — movers will move around their home position.')
   }
@@ -242,6 +249,14 @@ export function buildShowPlan(session = {}) {
         cmd('ClearSelection')
         parts.push(`${group.maGroupName}: ${result.label}`)
       })
+      if (positions.length > 1) {
+        // Neighbouring cues land on different positions; the move phasers are relative, so they follow.
+        const preset = positions[(GENRES.indexOf(genre) * LOOK_VARIANTS + variant) % positions.length]
+        select(movers)
+        cmd(`At Preset ${preset}`)
+        cmd('ClearSelection')
+        parts.push(`position ${preset}`)
+      }
       if (!parts.length) {
         // Keep the cue number valid even with no colour to store.
         select(groups)
