@@ -271,7 +271,8 @@ local function read()
   local mat, matSize = nil, nil
   pcall(function()
     local pool, found = DataPool().MAtricks, {}
-    local size = pool:Count()
+    local size = pool:MaxCount()
+    if type(size) ~= 'number' or size < 1 or size ~= math.floor(size) then return end
     for i = seqLo, math.min(seqHi, size) do
       local m = pool[i]
       if m then push(found, { no = i, name = m.Name }) end

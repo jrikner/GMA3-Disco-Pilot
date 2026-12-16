@@ -86,7 +86,12 @@ await page.addInitScript(() => {
   window.electronAPI = {
     oscConnect: async () => ({ success: true, reachable: true, localAddresses: ['10.0.0.5'] }),
     oscSend: async (msg) => {
-      const cmd = String(msg.args?.[0])
+      const wire = String(msg.args?.[0])
+      // Mirror the create-only guard's inner desk command. Its rejection paths
+      // run separately in the Lua tests.
+      const cmd = wire.match(/assert\(Cmd\('(.+?)'\)=='OK'\)/)?.[1]
+        .replace(/'\.\.string\.char\((\d+)\)\.\.'/g, (_, n) => String.fromCharCode(+n)) ?? wire
+      if (wire !== cmd) msg = { ...msg, args: [cmd] }
       // Stand in for the console: answer the "are you there" ping with the version and whether it is in Preview,
       const ping = cmd.match(/p\('\/dp\/ping'\)\.\.p\(',ssss'\)\.\.p\('(\w+)'\)/)
       // ...and the show reader: an empty show (default speed masters at their default level) plus what was built.
@@ -182,7 +187,7 @@ try {
   await page.goto(`http://localhost:${port}/`)
   const button = name => page.getByRole('button', { name, exact: true })
   if (protectedRun) {
-    await button('Continue: Protected').click()
+    await button('Rehearse Protected').click()
     await page.getByText(/Build and verify the current fixture selection/).waitFor()
     assert.equal(await button('Verify Console').isDisabled(), true)
     assert.equal(await button('ARM').isDisabled(), true)
@@ -192,11 +197,12 @@ try {
     assert.ok(!('actions' in saved) && !('looks' in saved.show))
     assert.equal(saved.fixtureGroups[0].maGroupName, 'Movers')
     await button('Console').click()
+    await button('Commands').click()
     assert.equal(await button('Clear legacy command overrides').count(), 0)
     await page.keyboard.press('Escape')
     assert.equal((await osc()).length, 0, 'old settings open without sending commands')
     await button('Setup').click()
-  } else await button('Get Started').click()
+  } else await button('Set Up Console').click()
   await page.getByPlaceholder('192.168.1.100').fill('192.168.1.50')
   await page.getByRole('button', { name: 'Test Connection' }).click()
   await page.getByText('grandMA3 2.5.1.1 answered').waitFor()
@@ -205,7 +211,7 @@ try {
   assert.match(sent[0].cmd, /Disco Pilot connected/)
   await shot('1-console')
 
-  await page.getByRole('button', { name: 'Continue', exact: true }).click()
+  await page.getByRole('button', { name: "Next: Lights", exact: true }).click()
   await page.getByPlaceholder('e.g. Friday Club Night').fill('E2E Night')
   await page.getByPlaceholder('e.g. Moving Heads or Group 3').fill('Movers')
   await page.locator('select').first().selectOption('Moving Head (Wash)')
@@ -213,9 +219,9 @@ try {
   await page.getByPlaceholder('e.g. Moving Heads or Group 3').nth(1).fill('2')
   await page.locator('select').nth(1).selectOption('LED PAR')
   await shot('2-groups')
-  await page.getByRole('button', { name: 'Continue', exact: true }).click()
-  await page.getByRole('button', { name: 'Continue', exact: true }).click()
-  await page.getByRole('button', { name: 'Continue', exact: true }).click()
+  await page.getByRole('button', { name: "Next: Colours", exact: true }).click()
+  await page.getByRole('button', { name: "Next: Tonight's genres", exact: true }).click()
+  await page.getByRole('button', { name: "Next: Build the show", exact: true }).click()
   await page.getByText('Build the show').first().waitFor()
   await shot('3-build')
 
@@ -318,7 +324,7 @@ try {
   assert.equal(record.protectedScript, expectedScript, 'save the exact recipe script for verification')
   assert.ok(layered.includes('Group "Movers"'), 'selects named group')
   assert.equal(layered.includes('Group 2'), !protectedRun, 'exclude protected artist key group')
-  assert.ok(layered.includes('Store Sequence 907 Cue 1 /Overwrite'))
+  assert.ok(layered.includes('Store Sequence 907 Cue 1'))
   assert.equal(layered[0], 'Preview On')
   assert.equal(layered.at(-1), 'Preview Off')
   assert.ok(layered.filter((c) => /^Store Preset \d+\.\d+ /.test(c)).length > 10, 'presets stored')
@@ -334,7 +340,7 @@ try {
   // ── Live show ─────────────────────────────────────────────────────────────
   const liveFrom = (await osc()).length
   await page.getByRole('button', { name: 'Open Dashboard' }).click()
-  await page.getByText('On Stage').waitFor()
+  await page.getByText('Lighting preview').waitFor()
   const arm = async () => {
     await button('Verify Console').click()
     await button('ARM').click()
@@ -371,7 +377,7 @@ try {
       localStorage.setItem('disco-pilot',JSON.stringify(session))
     })
     await page.reload()
-    await page.getByRole('button',{name:'Continue: E2E Night'}).click()
+    await page.getByRole('button',{name:'Rehearse E2E Night'}).click()
     await page.getByText(/Build and verify the current fixture selection/).waitFor()
     assert.equal(await button('Verify Console').isDisabled(),true)
     assert.equal(await button('ARM').isDisabled(),true)
@@ -449,6 +455,7 @@ try {
   await button('DISARM').click()
   await button('Console').click()
   await page.getByRole('dialog', { name: 'Console' }).waitFor()
+  await button('Commands').click()
   assert.equal(await page.getByRole('button', { name: 'Apply commands' }).count(), 0)
   const flash = page.getByLabel('Command for Drop flash on')
   assert.equal(await flash.isEditable(), false)
@@ -458,8 +465,8 @@ try {
 
   // ── Restart mid-show ──────────────────────────────────────────────────────
   await page.reload()
-  await page.getByRole('button', { name: /Continue: E2E Night/ }).click()
-  await page.getByText('On Stage').waitFor()
+  await page.getByRole('button', { name: /Rehearse E2E Night/ }).click()
+  await page.getByText('Lighting preview').waitFor()
   await page.waitForTimeout(200)
   assert.equal((await osc()).length, 0, 'restart returns to rehearsal')
   await arm()

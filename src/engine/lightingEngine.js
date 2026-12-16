@@ -1,4 +1,5 @@
 import { calibrateLayers, normalizeCalibration } from './calibration.js'
+import { phraseLayers, phraseProgram } from './phraseLighting.js'
 import { phraseEvidence } from './night.js'
 /**
  * Lighting engine — turns "what the music is doing" into console commands.
@@ -119,6 +120,7 @@ export function createLightingEngine({
     exposure: { white: 0, hit: 0, strobe: 0 },
     exposureStart: {},
     performance: DEFAULT_PERFORMANCE,
+    program: null, alternateFor: null, colourChoice: null,
     calibration: null,
     held: {},
     recent: [],
@@ -207,6 +209,7 @@ export function createLightingEngine({
     if (state.white === on) return
     exposure('white', on)
     state.white = on
+    if (on) state.program = null
     onEvent({ type: 'white', on })
   }
 
@@ -410,6 +413,10 @@ export function createLightingEngine({
       positions: plan?.positions ?? 0, size: profile.effectSize ?? 1, beams: plan?.beams ?? null,
       recent: avoidRepeats ? state.recent : [], colourSignatures: avoidRepeats ? plan?.colourSignatures : undefined,
     })
+    if (plan?.wada) {
+      const keys = [1,2,3].map(n => genre + '-' + n).filter(id => plan.wada[id] && id !== previous?.colour)
+      if (keys.length) state.identity.colour = keys[Math.min(keys.length-1, Math.floor(random()*keys.length))]
+    }
     for (const key of ['colour', 'position']) {
       if (state.held[key]) state.identity[key] = state.held[key].value
     }
@@ -421,6 +428,11 @@ export function createLightingEngine({
   /** The section the layers follow: a manual drop holds 'drop' for its pulse. */
   function currentSection() {
     if (now() < state.dropUntil) return { section: 'drop', since: state.lastDropAt }
+    // Keep detector history independent. Only an accepted audio or manual
+    // peak can supersede the phrase picture with the drop row.
+    if (state.program && !state.program.audio && !(state.section === 'drop' && state.dropAllowed && state.dropDetection)) {
+      return { section: state.program.section, since: state.sectionSince }
+    }
     // The operator's drop switch off: the detector's drop is played as a verse (no drop row, no strobe).
     if (state.section === 'drop' && (!state.dropDetection || (!state.dropAllowed && !state.softDrop))) return { section: 'verse', since: state.sectionSince }
     // An unconfirmed drop is a strong verse: the genre's most intense verse row, no strobe, not counted as a drop.
@@ -440,7 +452,7 @@ export function createLightingEngine({
     if (entering) {
       // MAtricks is the variation inside a song: a new section gets a new variant
       // (at most once a bar, against a detector that flaps between sections)
-      if (state.layerSection !== undefined && canVary()) {
+      if (!state.program && state.layerSection !== undefined && canVary()) {
         state.matricks = nextVariant()
         markLook()
       }
@@ -448,10 +460,16 @@ export function createLightingEngine({
       if (section === 'drop') state.drops += 1
     }
     const genre = state.genre || fallbackGenre
-    const s = holding ? { ...state.layers } : sectionState(state.identity, genre, section, state.buildPeak, (now() - since) / (4 * beatMs()), strong ? Infinity : state.drops, { unsure: strong })
+    const peak = state.program?.progress ?? state.buildPeak
+    const verses = strong || state.program?.accent ? Infinity : state.drops
+    const s = holding ? { ...state.layers } : sectionState(state.identity, genre, section, peak, (now() - since) / (4 * beatMs()), verses, { unsure: strong })
+    if (!holding) phraseLayers(s, state.program, section, plan)
     if (!holding && section !== 'breakdown') calibrateLayers(s, state.calibration, plan)
     const variants = holding ? { movement: state.matricks, dimmer: state.matricks, ...state.shownMatricks } : shapeLayers(s, section, state, now(), built())
     const { fades } = state.performance
+    if (!holding && state.colourChoice && plan.wada?.[state.colourChoice] && !state.performance.locks.colour) {
+      s.colour = state.colourChoice
+    }
     state.layers = s
 
     const layer = (key, on, action, command) => {
@@ -579,6 +597,10 @@ export function createLightingEngine({
 
   function nextLook({ fade } = {}) {
     if (!state.running || !state.genre || state.blackout) return
+    if (state.program) {
+      state.alternateFor = state.program.load
+      state.program = null
+    }
     newSong('manual')
     applyLayers({ manual: true, fade: fade ?? Math.min(2, (beatMs() * 2) / 1000) })
     markLook()
@@ -679,16 +701,19 @@ export function createLightingEngine({
         // Off through the old plan's numbers: the new plan may number the strobe and hit differently.
         setSequence('strobe', false)
         setSequence('hit', false)
+        state.program = state.alternateFor = state.colourChoice = null
         state.calibration = null
         state.held = {}
         state.layers = null
+        const oldWada = plan?.wada
         plan = config.plan?.mode === 'layers' ? config.plan : null
         // stop() keeps the song's choices across a Setup visit; a plan built another way may lack them
         // (a compact library after a full one): pick again what it did not build before anything is sent.
         const variants = built()
         if (variants.length && !variants.includes(state.matricks)) state.matricks = nextVariant()
         const id = state.identity
-        if (id && ((id.position != null && id.position >= (plan?.positions ?? 0)) || (id.beam && plan?.beams && !plan.beams.includes(id.beam)))) state.identity = null
+        if (id && (Boolean(oldWada) !== Boolean(plan?.wada) || (plan?.wada && !plan.wada[id.colour]) ||
+          (id.position != null && id.position >= (plan?.positions ?? 0)) || (id.beam && plan?.beams && !plan.beams.includes(id.beam)))) state.identity = null
       }
       if (config.fallbackGenre && GENRES.includes(config.fallbackGenre)) {
         fallbackGenre = config.fallbackGenre
@@ -704,6 +729,7 @@ export function createLightingEngine({
 
     stop() {
       state.running = false
+      state.program = state.alternateFor = state.colourChoice = null
       cancelDrop()
       // The look stays on the console, but a strobe or flash has no end once its timer is gone.
       setSequence('strobe', false)
@@ -742,6 +768,7 @@ export function createLightingEngine({
       const next = Boolean(on)
       if (state.listening === next) return
       state.listening = next
+      state.program = null
       if (!next) return
       cancelDrop()
       setSequence('hit', false)
@@ -775,6 +802,7 @@ export function createLightingEngine({
       }
       if (updated.restraint !== state.performance.restraint) state.restraintReason = ''
       if ((updated.type === 'dj') !== (state.performance.type === 'dj')) {
+        state.program = null
         state.djAudioAt = null
         state.octaveAdjusted = false
         state.octaveSince = null
@@ -843,6 +871,14 @@ export function createLightingEngine({
       else state.quietSince = null
       if (rms != null && !frame.isSilent) state.level = state.level ? state.level + LEVEL_EMA * (rms - state.level) : rms
       const quietLong = state.quietSince != null && t - state.quietSince >= QUIET_TO_BREAKDOWN_MS
+      const lastProgram = state.program
+      if (input.guidance && input.guidance.load !== state.alternateFor) state.alternateFor = null
+      state.program = source === 'link' && !quietLong && !frame.isSilent
+        ? phraseProgram(input.guidance, state, plan) : null
+      if (state.program && (lastProgram?.name !== state.program.name || lastProgram.load !== state.program.load ||
+          lastProgram.recalled !== state.program.recalled)) {
+        onEvent({ type:'decision', reason:'DJ · ' + state.program.name + (state.program.recalled ? ' · Saved look' : '') })
+      }
       if (frame.isSilent) {
         state.djAudioAt = null
         state.octaveAdjusted = false
@@ -914,7 +950,7 @@ export function createLightingEngine({
         onEvent({ type: 'sectionChanged', section: section.section, confidence: section.confidence,
           reason: quietLong ? 'Sustained low level' : section.section !== 'drop' ? 'Audio section change'
             : state.dropConfirmed ? 'Drop confirmed after build' : 'Unconfirmed drop, holding verse effects' })
-        if (section.section === 'drop' && !state.listening) {
+        if (section.section === 'drop' && !state.listening && (!state.program || state.dropConfirmed)) {
           if (dropActs()) triggerDrop({ auto: true })
           else if (!restrained() && state.dropDetection && !state.hold) {
             state.dropAllowed = state.dropConfirmed
@@ -940,7 +976,7 @@ export function createLightingEngine({
       const advance = bars ? boundary && previousSource === source && held >= hold - PHRASE_SLACK_BEATS : source === 'link'
         ? freshBeat && state.beatInBar === 1 && state.linkBeats >= hold
         : trusted && phraseStarted && held >= hold - PHRASE_SLACK_BEATS
-      if (advance && state.genre && !state.hold && (!restrained() || canVary())) {
+      if (advance && !state.program && state.genre && !state.hold && (!restrained() || canVary())) {
         state.matricks = nextVariant()
         markLook()
         onEvent({ type: 'decision', reason: !bars && source === 'link' ? 'DJ downbeat after look hold'
@@ -951,11 +987,21 @@ export function createLightingEngine({
     },
 
     nextLook,
+    setColourChoice(id) {
+      if (!plan?.wada || (id !== null && !Object.hasOwn(plan.wada, id))) return false
+      if (state.hold || state.blackout || state.white || state.frozen || state.listening ||
+          !state.running || state.performance.locks.colour) return false
+      state.colourChoice = id
+      applyLayers()
+      return true
+    },
+    useSavedLook() { state.alternateFor = null },
     triggerDrop: () => triggerDrop(),
     triggerAccent: () => !state.listening && state.running && !state.blackout && !state.white && hitTimer == null && flashHit(),
 
     setHold(on) {
       if (state.hold && !on) state.restraintReason = ''
+      if (on) state.program = null
       state.hold = Boolean(on)
     },
 
@@ -969,10 +1015,22 @@ export function createLightingEngine({
       return state.white
     },
 
+    // Transport loss is not a musical event. Drop stale timing even during
+    // Freeze or a manual override, without dispatching from the DJ listener.
+    clearLinkTiming() {
+      state.program = null
+      if (state.linkBpm == null) return
+      state.linkBpm = null
+      state.linkBeatId = null
+      state.linkBeats = 0
+      state.beatInBar = null
+    },
+
     setManualBpm(bpm) {
       const next = Number.isFinite(bpm) && bpm > 0 ? bpm : null
       if (next === state.manualBpm) return
       state.manualBpm = next
+      state.program = null
       if (state.running && !state.blackout) sendBpm({ force: true })
     },
 
@@ -985,12 +1043,14 @@ export function createLightingEngine({
 
     setDropDetection(enabled) {
       state.dropDetection = Boolean(enabled)
+      if (!enabled) state.program = null
       if (!enabled) state.dropAllowed = false
       if (state.running && !state.blackout) applyLayers()
     },
 
     setFrozen(frozen) {
       state.frozen = Boolean(frozen)
+      if (frozen) state.program = null
     },
 
     setBlackout(on) {
@@ -998,6 +1058,7 @@ export function createLightingEngine({
       if (next === state.blackout) return
       if (next) {
         state.blackout = true
+        state.program = null
         cancelDrop()
         if (hitTimer != null) { clearTimer(hitTimer); hitTimer = null }
         if (strobeTimer != null) { clearTimer(strobeTimer); strobeTimer = null }
@@ -1048,6 +1109,9 @@ export function createLightingEngine({
         identity: state.identity,
         matricks: state.matricks,
         layers: state.layers,
+        program: state.program,
+        colourChoice: state.colourChoice,
+        shownMatricks: { ...state.shownMatricks },
       }
     },
   }

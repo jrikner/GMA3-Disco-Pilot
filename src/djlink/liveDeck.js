@@ -1,17 +1,56 @@
+export const DEVICE_TIMEOUT = 10000
+export const MIXER_TIMEOUT = 7000
+
 export function fresh(deck, now) {
   const bpm = deck?.bpm * deck?.multiplier
   return Number.isFinite(bpm) && bpm > 0 && deck.bpm < 655.35 &&
     now >= deck.at && now - deck.at < 120000 / bpm
 }
 
+export function endpoint(device) {
+  return [device.address, device.number].join('/')
+}
+
+export function identity(device) {
+  return { number: device.number, address: device.address, mac: device.mac, name: device.name, role: device.role }
+}
+
+// Pin a logical player, including the player number on multi-deck hardware.
+// Never treat another unit with the same player number as a reconnect.
+export function matchDevice(devices, pair) {
+  if (!pair) return null
+  const matches = devices.filter(d => d.role === pair.role && d.number === pair.number &&
+    (pair.mac ? pair.mac === d.mac : pair.address === d.address))
+  return matches.length === 1 ? matches[0] : null
+}
+
 // One decision per received beat. Counting packets keeps the two bars stable during pitch changes.
 export function liveDeck(devices, channels, previous, now) {
-  const candidates = devices.filter(d => d.number >= 1 && d.number <= 6 &&
-    (!channels || channels[d.number - 1]) && fresh(d, now))
-  const held = candidates.find(d => d.number === previous?.number)
+  const players = devices.filter(d => (!d.role || d.role === 'player') && d.number >= 1 && d.number <= 6)
+  const candidates = players.filter(d => fresh(d, now) && (!channels || channels[d.number - 1]) &&
+    !players.some(other => other !== d && other.number === d.number))
+  const held = previous && candidates.find(d => endpoint(d) === endpoint(previous) &&
+    (!previous.mac || d.mac === previous.mac) && d.count >= previous.firstCount)
   const latest = candidates.reduce((a, b) => !a || b.at > a.at ||
     (b.at === a.at && b.serial > a.serial) ? b : a, null)
   const chosen = held && held.count - previous.firstCount < 8 ? held : latest
   if (!chosen) return null
   return { ...chosen, firstCount: chosen === held ? previous.firstCount : chosen.count }
+}
+
+// Discovery and timing are independent. Audio-only keeps the receiver open.
+// A missing paired deck or mixer must never hand control to an unrelated unit.
+export function selectLink(devices, choice, mixerPair, previous, now) {
+  const mixers = devices.filter(d => d.role === 'mixer' && d.channels &&
+    now >= d.flagsAt && now - d.flagsAt < MIXER_TIMEOUT)
+  const mixer = mixerPair ? matchDevice(mixers, mixerPair) : mixers.length === 1 ? mixers[0] : null
+  const channels = mixer?.channels ?? null
+  const networks = new Set(devices.filter(d => d.role === 'player' || d.role === 'mixer').map(d => d.network))
+  const blocked = networks.size > 1 ? 'Devices found on multiple networks. Choose one network above.'
+    : mixerPair && !mixer ? 'Waiting for the paired mixer'
+    : !mixerPair && mixers.length > 1 ? 'Pair one mixer to use its on-air channels' : ''
+  const player = typeof choice === 'object' && matchDevice(devices, choice)
+  const eligible = choice === 'auto' ? devices : player ? [player] : []
+  const live = blocked ? null : liveDeck(eligible, channels, previous, now)
+  return { mixer, channels, live, blocked }
 }

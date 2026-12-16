@@ -1,3 +1,5 @@
+import { createOnlyCommands } from '../ma3/createOnly.js'
+import { allocateBuild } from '../ma3/allocateBuild.js'
 import { recipeProblem } from '../ma3/recipePolicy.js'
 import { groupProblem } from '../ma3/programGuard.js'
 import React, { useEffect, useMemo, useRef, useState } from 'react'
@@ -8,15 +10,15 @@ import {
 } from '../ma3/showPlan.js'
 import { BUILD_PLUGIN_FILE, generateLuaPlugin, generatePluginXml } from '../ma3/luaExport.js'
 import { importShow, pickReplyAddress, pingConsole } from '../ma3/importShow.js'
-import { buildGate, checkTargets, connectionKey, keepCheck, readRange, scriptTargets, sendChecked, targetsKey } from '../ma3/clobber.js'
+import { buildGate, connectionKey, keepCheck, readRange, scriptTargets, sendChecked, targetsKey } from '../ma3/clobber.js'
 import { resumablePassed, sendInParts, splitParts } from '../ma3/buildParts.js'
 import { consoleKey, forgetChecks } from '../ma3/sendGate.js'
 import {
-  pressFromAllowed, BUILT_ADDRESS, LIVE_PORT, PLUGIN_NAME, TILES, buildCommand, installCommands, layoutTiles, liveConfig, parseBuilt,
-  pluginSource, pluginXml, removeCommand,
+  pressFromAllowed, BUILT_ADDRESS, SYNC_ADDRESS, LIVE_PORT, PLUGIN_NAME, TILES, buildCommand, installCommands, layoutMacroCount, liveConfig, parseLayoutReply,
+  pluginSource, pluginXml, removeCommand, layoutTestCommand,
 } from '../ma3/liveLayout.js'
 import {
-  captureInventory, inventoryRange, inventoryRemoval, locallyOwned, removalComplete, reserveSlots, retainedSlots, targetSnapshot, unowned,
+  captureInventory, inventoryRange, inventoryRemoval, locallyOwned, removalComplete, reserveSlots, retainedSlots, targetSnapshot,
 } from '../ma3/buildInventory.js'
 import { BUILD_PART_PAUSE_MS } from '../ma3/buildParts.js'
 import styles from './Wizard.module.css'
@@ -27,7 +29,7 @@ let interrupted = null // { script, host, passed }
 
 export default function BuildShow({ busy, setBusy }) {
   const lastCheck = useRef(null)
-  const { session, updateShow, updateSession, osc } = useStore()
+  const { session, updateShow, updateSession, osc, setWizardStep } = useStore()
   const show = session.show
   const plan = useMemo(() => buildRecipePlan(session), [session])
   const generated = useMemo(() => scriptToText(plan.script), [plan])
@@ -72,7 +74,6 @@ export default function BuildShow({ busy, setBusy }) {
   }, [session.buildInventory, check])
   const targets = useMemo(() => scriptTargets(commands), [commands])
   const removal = check && check.host === consoleId ? inventoryRemoval(inventory, endpoint, check.dump) : []
-  const conflicts = gate.ok ? unowned(inventory, endpoint, check.dump, targets) : []
   const retained = gate.ok ? retainedSlots(inventory, endpoint, check.dump, targets) : []
   const current = () => connectionKey(oscClient.getStatus()) === consoleId && oscClient.matchesDestination(osc)
   const clearCheck = () => { lastCheck.current = null; setCheckState(null) }
@@ -102,7 +103,9 @@ export default function BuildShow({ busy, setBusy }) {
 
   const readFor = async (expectedShow) => {
     if (!current()) return { success: false, error: 'Connection changed.' }
-    const result = await importShow(readRange(inventoryRange(targets, inventory)))
+    const range = readRange(inventoryRange(targets, inventory))
+    if (range.seqTo > 1200 && !expectedShow) range.seqTo = Math.min(9999, range.seqTo + 300)
+    const result = await importShow(range)
     if (!result.success) return result
     if (!current() || !result.dump?.show?.trim?.() || (expectedShow && expectedShow !== result.dump.show)) {
       return { success: false, error: 'Console or show changed, or show name unavailable. Check again.' }
@@ -118,10 +121,13 @@ export default function BuildShow({ busy, setBusy }) {
     setProgress(null)
     const result = await readFor()
     if (!result.success) { setCheckError(result.error); return }
-    const checked = { host: consoleId, key: targetsKey(targets), result: checkTargets(result.dump, targets), dump: result.dump }
+    setInPreviewNow(Boolean(result.dump.preview))
+    const allocated = allocateBuild(session, result.dump)
+    if (allocated.moves.length) updateShow(allocated.changes)
+    const checked = { host: consoleId, key: targetsKey(allocated.targets),
+      result: allocated.result, moves: allocated.moves, dump: result.dump }
     lastCheck.current = checked
     setCheckState(checked)
-    setInPreviewNow(Boolean(result.dump.preview))
   })
 
   const push = (list, { intervalMs } = {}) => exclusive(async () => {
@@ -140,13 +146,14 @@ export default function BuildShow({ busy, setBusy }) {
     const fast = Boolean(window.__dpFastBuild)
     let reserved = false
     let lastUpdate = 0
+    const protect = building ? createOnlyCommands(expected, buildId) : null
     const run = (part, offset) => {
       if (!reserved && !stopRef.current && current()) {
         if (building) reserveSlots(window.localStorage, buildId, endpoint, expected, targets)
         else if (!locallyOwned(window.localStorage, inventory)) throw Error('Build ownership changed. Check Console again.')
         reserved = true
       }
-      return oscClient.runScript(part, {
+      return oscClient.runScript(protect ? part.map(protect) : part, {
         intervalMs: fast ? 1 : intervalMs,
         onProgress: (sent) => {
           if (Date.now() - lastUpdate < 100) return
@@ -233,6 +240,7 @@ export default function BuildShow({ busy, setBusy }) {
     URL.revokeObjectURL(url)
   }
 
+  const [showOptions, setShowOptions] = useState(false)
   const [exporting, setExporting] = useState(false)
   const [exportResults, setExportResults] = useState({})
   const exportPair = async (name, generate) => {
@@ -265,16 +273,20 @@ export default function BuildShow({ busy, setBusy }) {
     return pickReplyAddress(status.host, status.localAddresses) || '127.0.0.1'
   }
 
-  const changeLayout = (remove) => exclusive(async () => {
+  const changeLayout = (operation) => exclusive(async () => {
+    const remove = operation === 'remove'
+    const test = operation === 'test'
     const api = window.electronAPI
     const record = session.layoutInventory
     const config = liveConfig(show, plan)
-    setLayoutState({ busy: true })
+    setLayoutState({ busy: true, remove, test })
     const ping = await pingConsole({ action: 'build' })
-    if (!ping.success || ping.preview !== false || !ping.show || !current()) throw Error('Confirm the show and leave Preview before changing layouts.')
-    if (remove && (!record || record.endpoint !== endpoint || record.show !== ping.show)) throw Error('The saved layout belongs to a different show or destination.')
+    if (!ping.success || ping.preview !== false || !ping.show || !current()) throw Error(ping.error || 'Confirm the show and leave Preview before changing layouts.')
+    if ((remove || test) && (!record || record.endpoint !== endpoint || record.show !== ping.show)) throw Error('The saved layout belongs to a different show or destination.')
     const token = remove ? record.token : crypto.randomUUID().replaceAll('-', '')
-    const list = remove ? [removeCommand(record)] : installCommands({ host: replyHost(), config: { ...config, token } })
+    const list = remove ? [removeCommand(record)] :
+      test ? [layoutTestCommand(record, ping.replyHost, token)] :
+      installCommands({ host: ping.replyHost, show: ping.show, config: { ...config, token } })
     const listening = await api.oscStartReceive({ port: LIVE_PORT })
     if (!listening?.success) throw Error(listening?.error || `Could not listen on port ${LIVE_PORT}.`)
     let settle, timer
@@ -283,15 +295,20 @@ export default function BuildShow({ busy, setBusy }) {
       const status = oscClient.getStatus()
       if (!current() || !pressFromAllowed(from, { consoleHost: status.host, localAddresses: status.localAddresses })) return
       const value = String(args?.[0] || '')
+      if (test) {
+        if (address !== SYNC_ADDRESS) return
+        if (value === token + ' 1 ok') settle(true)
+        if (value.startsWith(token + ' 1 error ')) settle({ error: value.slice(token.length + 9) })
+        return
+      }
       if (address !== BUILT_ADDRESS || !value.startsWith(token + ' ')) return
       const payload = value.slice(token.length + 1)
       if (payload.startsWith('error ')) { settle({ error: payload.slice(6) }); return }
       if (remove) {
         if (payload === `removed ${record.layout} ${record.macros[0]} ${record.appearances[0]}`) settle(true)
       } else {
-        const built = parseBuilt(payload)
-        if (built && built.macros[1] - built.macros[0] + 1 === pressTiles &&
-            built.appearances[1] - built.appearances[0] + 1 === TILES.length) settle(built)
+        const built = parseLayoutReply(payload, config.available)
+        if (built) settle(built)
       }
     })
     try {
@@ -301,7 +318,8 @@ export default function BuildShow({ busy, setBusy }) {
       const built = await answer
       if (built?.error) throw Error(built.error)
       if (!built || !current()) throw Error('No layout reply on UDP 9124. Check the console history and Plugins pool for DiscoPilotDinner before retrying.')
-      updateSession({ layoutInventory: remove ? null : { ...built, token, plugin: PLUGIN_NAME, endpoint, show: ping.show, available: config.available } })
+      if (test) { setLayoutState({ tested: record.layout }); return }
+      updateSession({ layoutInventory: remove ? null : { ...built, endpoint, show: ping.show } })
       updateShow({ liveLayout: !remove })
       setLayoutState(remove ? null : { built })
     } finally { clearTimeout(timer); listener?.() }
@@ -319,8 +337,9 @@ export default function BuildShow({ busy, setBusy }) {
   }
 
   const layoutConfig = liveConfig(show, plan)
-  const pressTiles = layoutTiles(layoutConfig.available).filter((tile) => tile.action).length
+  const macroCount = layoutMacroCount(layoutConfig.available)
 
+  const needsGroups = !session.fixtureGroups?.some(group => String(group.maGroupName ?? '').trim())
   const field = { flex: 1, minWidth: 140 }
 
   const pct = progress ? Math.round((progress.sent / Math.max(progress.total, 1)) * 100) : 0
@@ -333,16 +352,22 @@ export default function BuildShow({ busy, setBusy }) {
       </div>}
       <fieldset disabled={busy} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
       <h2 className={styles.stepTitle}>Build the show</h2>
-      <p className={styles.stepDesc}>
-        Every cue uses recipes. Each line references a fixture group and a preset.
-        Disco Pilot automatically combines the layers during playback.
-      </p>
-      <p className={styles.stepDesc}>
-        This build writes sequences {plan.seqStart}–{last}
-        {matricksNos.length ? `, MAtricks ${Math.min(...matricksNos)}–${Math.max(...matricksNos)}` : ''}
-        {plan.presets.length ? ` and ${plan.presets.length} generated presets` : ''}.
-        {` It sets speed masters ${Object.values(plan.speedMasters || {}).join(' and ')}.`}
-      </p>
+      {needsGroups ? <div className={styles.card}>
+        <div className={styles.missing}>
+          <p>Choose at least one grandMA3 fixture group to see the recipes and console slots for this show.</p>
+          <button className={styles.btnPrimary} onClick={() => setWizardStep(1)}>Add Fixture Groups</button>
+        </div>
+        <button className={styles.btnSecondary} aria-expanded={showOptions} onClick={() => setShowOptions(!showOptions)}>
+          {showOptions ? 'Hide' : 'Show'} Build and Layout Options
+        </button>
+      </div> : !plan.groups.length && <p className={styles.notice}>No fixture groups match this plan. Check the stage map and group attributes.</p>}
+      {(!needsGroups || showOptions) && <>
+      <dl className={styles.buildPlan} aria-label="Planned console objects">
+        <div><dt>Sequences</dt><dd>{plan.seqStart}–{last}</dd></div>
+        {matricksNos.length > 0 && <div><dt>MAtricks</dt><dd>{matricksNos.join(', ')}</dd></div>}
+        <div><dt>Generated presets</dt><dd>{plan.presets.length}</dd></div>
+        <div><dt>Speed masters</dt><dd>{Object.values(plan.speedMasters || {}).join(' and ')}</dd></div>
+      </dl>
       {targets.presetRefs.length > 0 && <p className={styles.stepDesc}>
         Recipes also reference your existing presets {targets.presetRefs.join(', ')}.
       </p>}
@@ -406,11 +431,11 @@ export default function BuildShow({ busy, setBusy }) {
         <div className={styles.label} style={{ marginTop: 14 }}>Library size</div>
         <label className={styles.checkboxLabel}>
           <input type="radio" checked={show.library !== 'compact'} onChange={() => updateShow({ library: 'full' })} />
-          Full includes all 9 ways to spread each effect over the fixtures.
+          Full · 9 MAtricks patterns
         </label>
         <label className={styles.checkboxLabel}>
           <input type="radio" checked={show.library === 'compact'} onChange={() => updateShow({ library: 'compact' })} />
-          Compact keeps phase spread, unison, reverse spread and two wings. It omits half spread, two blocks, two groups, shuffle and four wings.
+          Compact · phase spread, unison, reverse spread and two wings
         </label>
       </div>
 
@@ -422,7 +447,7 @@ export default function BuildShow({ busy, setBusy }) {
               <div className={styles.label}>First sequence</div>
               <input
                 type="number" min={1} className={styles.input} value={show.seqStart}
-                onChange={(e) => updateShow({ seqStart: Number(e.target.value) })}
+                onChange={(e) => updateShow({ seqStart: Number(e.target.value), presetStarts: {}, matricksSlots: {} })}
               />
             </div>
             <div style={field}>
@@ -476,7 +501,7 @@ export default function BuildShow({ busy, setBusy }) {
           </div>
           {exportFeedback(BUILD_PLUGIN_FILE)}
           <p className={styles.hint}>
-            Adjust the settings above to regenerate the script. Sending and Lua export use the same recipes.
+            Send and Lua export use the same recipes.
           </p>
         </div>
       </details>
@@ -492,8 +517,7 @@ export default function BuildShow({ busy, setBusy }) {
         No verified removal available. Check the original show, destination and local build record. Changed inventory blocks removal.
       </p>}
       {check && <details className={styles.advanced}>
-        <summary>{check.dump.show} · {endpoint} · {removal.length} verified removal commands · {conflicts.length} unverified replacements</summary>
-        {conflicts.length > 0 && <><strong>Review before replacing</strong><pre>{conflicts.join('\n')}</pre></>}
+        <summary>{check.dump.show} · {endpoint} · {removal.length} verified removal commands</summary>
         {retained.length > 0 && <><strong>Shared or uncertain objects retained after rebuild</strong><pre>{retained.join('\n')}</pre></>}
         {inventory?.retained?.length > 0 && <><strong>Protected from removal</strong><pre>{inventory.retained.join('\n')}</pre></>}
         <strong>Removal commands for the last verified build</strong>
@@ -507,8 +531,7 @@ export default function BuildShow({ busy, setBusy }) {
 
       <div className={styles.card}>
         <p style={{ marginBottom: 12 }}>
-          Build during setup. Disco Pilot stores presets and recipes in <strong>Preview</strong>.
-          Check Console verifies the fixture groups, preset references and destination slots before sending.
+          Check Console verifies groups and presets. Send creates new objects in <strong>Preview</strong> using free slots only.
         </p>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
           <button
@@ -522,24 +545,22 @@ export default function BuildShow({ busy, setBusy }) {
             className={`${styles.btnPrimary} ${styles.btnLarge}`}
             disabled={running || !commands.length || !ready || !gate.ok}
             onClick={() => { if (!gate.ok) return
-              if (conflicts.length && !window.confirm(`These labelled objects may belong to another setup. Overwrite them and record them in this setup on ${check.dump.show}?\n${conflicts.join('\n')}`)) return
               push(commands) }}
           >
             {running ? `Sending ${progress.sent} of ${progress.total}${progress.part ? `, ${progress.part}` : ''}…` : `Send to Console (${osc.host})`}
           </button>
           {!ready && (
-            <span style={{ color: 'var(--orange)' }}>Connect to the console in step 1 first.</span>
+            <button className={styles.btnSecondary} onClick={() => setWizardStep(0)}>Set Up Console</button>
           )}
         </div>
         {ready && !problem && (
           <div className={`${styles.notice} ${gate.ok ? styles.ok : styles.warn}`} style={{ marginTop: 12 }} role="status">
-            {gate.ok ? (conflicts.length ? 'Review unverified replacements before sending.' : removal.length ? 'Console checked. Build will replace matching objects.' : 'Console checked: the numbers Build writes are free.') : gate.reason}
+            {gate.ok ? (check.moves?.length ? 'Free slots selected automatically. ' + check.moves.join(' · ') : 'Console checked: the numbers Build writes are free.') : gate.reason}
           </div>
         )}
         {(inPreviewNow || check?.dump?.preview) && !running && (
           <div className={`${styles.notice} ${styles.warn}`} style={{ marginTop: 12 }} role="alert">
-            The console is in Preview, perhaps left there by a build that was cut short or by onPC coming back at
-            an autosave. Nothing is sent while it is.{' '}
+            Console in Preview. Sending blocked.{' '}
             <button className={styles.btnSecondary} disabled={!ready} onClick={leavePreview}>Leave Preview on the Console</button>
           </div>
         )}
@@ -559,32 +580,44 @@ export default function BuildShow({ busy, setBusy }) {
       <div className={styles.card}>
         <div className={styles.label}>Live layout on the console</div>
         <p style={{ marginBottom: 12 }}>
-          Adds a layout called <strong>Disco Pilot Dinner</strong> to your show: tempo, genre and look at a glance, and
-          tiles to lock a genre, fire a drop, black out, freeze or switch effects, right on the console screen.
-          Existing plugin files, layouts and tiles are never automatically replaced. It uses one plugin, {pressTiles} macros and {TILES.length} appearances, placed in free slots.
+          <strong>Disco Pilot Dinner</strong> · 1 plugin, {macroCount} macros and {TILES.length} appearances in free slots.
+          Clear the fixture selection first. Reinstalling reconnects to a matching layout.
         </p>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
           <button
             className={styles.btnPrimary}
             disabled={layoutState?.busy || running || !ready}
-            onClick={() => changeLayout(false)}
+            onClick={() => changeLayout('install')}
           >
-            {layoutState?.busy ? 'Installing…' : 'Install Layout on Console'}
+            {layoutState?.busy && !layoutState.test ? (layoutState.remove ? 'Removing…' : 'Connecting…') : 'Install Layout on Console'}
           </button>
+          {session.layoutInventory?.protocol === 2 && (
+            <button className={styles.btnSecondary} disabled={!ready || running} onClick={() => changeLayout('test')}>
+              {layoutState?.test ? 'Testing…' : 'Test Layout Sync'}
+            </button>
+          )}
           <label className={styles.checkboxLabel}>
             <input
               type="checkbox" checked={Boolean(show.liveLayout)}
               onChange={(e) => updateShow({ liveLayout: e.target.checked })}
             />
-            Keep it up to date during the show
+            Sync display and accept presses while armed
           </label>
         </div>
         {layoutState?.built && (
           <div className={`${styles.notice} ${styles.ok}`} style={{ marginTop: 12 }} role="status">
-            Built Layout {layoutState.built.layout} (macros {layoutState.built.macros.join('–')},
+            {layoutState.built.linked ? 'Reconnected to' : 'Built'} Layout {layoutState.built.layout} (macros {layoutState.built.macros.join('–')},
             appearances {layoutState.built.appearances.join('–')}). On the console, add a Layout window and
             pick “Disco Pilot Dinner”.
           </div>
+        )}
+        {layoutState?.tested && (
+          <div className={`${styles.notice} ${styles.ok}`} role="status">
+            Layout {layoutState.tested} confirmed all {TILES.length} tiles. Look for “SYNC TEST OK” on the console. Playback is disarmed.
+          </div>
+        )}
+        {!layoutState && session.layoutInventory && (
+          <p className={styles.hint}>Saved Layout {session.layoutInventory.layout} · {session.layoutInventory.show} · {session.layoutInventory.endpoint}</p>
         )}
         {layoutState?.error && (
           <div className={`${styles.notice} ${styles.bad}`} style={{ marginTop: 12 }} role="status">
@@ -625,7 +658,7 @@ export default function BuildShow({ busy, setBusy }) {
               className={`${styles.btnSecondary} ${styles.btnDestructive}`}
               disabled={!session.layoutInventory || !ready}
               onClick={() => {
-                if (window.confirm('Delete the saved layout, macros and appearances? The plugin and library files stay installed.')) changeLayout(true)
+                if (window.confirm('Delete the saved layout, macros and appearances? The plugin and library files stay installed.')) changeLayout('remove')
               }}
             >
               Remove from Console…
@@ -639,6 +672,7 @@ export default function BuildShow({ busy, setBusy }) {
           </p>
         </details>
       </div>
+      </>}
       </fieldset>
     </div>
   )

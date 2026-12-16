@@ -3,7 +3,7 @@
  * the full command log.
  */
 
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import * as oscClient from '../osc/client.js'
 import { listActions } from '../engine/lightingEngine.js'
 import { testCommand } from '../ma3/commands.js'
@@ -14,8 +14,11 @@ import styles from './Dashboard.module.css'
 
 export default function ConsolePanel({ control, plan, onClose, locked, rehearsal }) {
   const [preview, setPreview] = useState('')
-  const [tab, setTab] = useState('actions')
-  const actions = listActions(plan)
+  const [tab, setTab] = useState('connection')
+  const [query, setQuery] = useState('')
+  const term = query.trim().toLowerCase()
+  const actions = listActions(plan).filter(action =>
+    !term || [action.group, action.label, action.command].some(value => String(value ?? '').toLowerCase().includes(term)))
   const groups = [...new Set(actions.map((a) => a.group))]
   const log = oscClient.getLog().slice().reverse()
 
@@ -28,19 +31,21 @@ export default function ConsolePanel({ control, plan, onClose, locked, rehearsal
     liveSend(command, 'test')
   }
 
+  const dialog = useRef(null)
   useEffect(() => {
-    const onKey = (event) => { if (event.key === 'Escape') onClose() }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [onClose])
+    const panel = dialog.current
+    panel.showModal()
+    return () => panel.close()
+  }, [])
 
   return (
-    <div className={styles.scrim} onClick={onClose}>
-      <div className={styles.drawer} role="dialog" aria-modal="true" aria-label="Console" onClick={(e) => e.stopPropagation()}>
+    <dialog ref={dialog} className={styles.scrim} aria-modal="true" aria-label="Console"
+      onCancel={onClose} onClick={event => { if (event.target === dialog.current) onClose() }}>
+      <div className={styles.drawer}>
         <div className={styles.drawerHeader}>
-          <div className={styles.segmented} role="tablist">
-            {[['actions', 'Commands'], ['connection', 'Connection'], ['log', 'Log']].map(([id, label]) => (
-              <button key={id} role="tab" aria-selected={tab === id} className={tab === id ? styles.on : ''} onClick={() => setTab(id)}>
+          <div className={styles.segmented} role="group" aria-label="Console view">
+            {[['connection', 'Connection'], ['actions', 'Commands'], ['log', 'Log']].map(([id, label]) => (
+              <button key={id} aria-pressed={tab === id} className={tab === id ? styles.on : ''} onClick={() => setTab(id)}>
                 {label}
               </button>
             ))}
@@ -50,18 +55,22 @@ export default function ConsolePanel({ control, plan, onClose, locked, rehearsal
           <button className={ui.btnPrimary} onClick={onClose}>Done</button>
         </div>
 
-        <div style={{ flex: 1, overflowY: 'auto', padding: 20 }}>
+        {tab === 'actions' && <div className={styles.search}>
+          <input type="search" className={ui.input} value={query} aria-label="Search commands"
+            placeholder="Search by name, group or command" onChange={event => setQuery(event.target.value)} />
+        </div>}
+        <div key={tab} style={{ flex: 1, overflowY: 'auto', padding: 20 }}>
           {tab === 'connection' && <ConsoleConnection compact />}
 
           {tab === 'actions' && (
             <>
               <p className={ui.stepDesc}>
-                Playback follows the verified recipe sequences automatically. Change looks in the referenced grandMA3 presets.
-                Test previews a generated command in rehearsal only.
+                Edit looks in grandMA3 presets. Test previews commands in rehearsal only.
               </p>
               <p role="status" style={{ overflowWrap: 'anywhere' }}>
                 {locked ? 'Disarm and finish verification or recovery before testing.' : preview && 'Simulation · ' + preview}
               </p>
+              {actions.length === 0 && <p className={ui.hint}>No matching commands.</p>}
               {groups.map((group) => (
                 <div key={group} style={{ marginBottom: 20 }}>
                   <div className={ui.label}>{group}</div>
@@ -86,7 +95,7 @@ export default function ConsolePanel({ control, plan, onClose, locked, rehearsal
             <div style={{ fontFamily: 'var(--mono)', fontSize: 11, lineHeight: 1.7, userSelect: 'text' }}>
               {log.length === 0 && <div style={{ color: 'var(--label-2)' }}>Nothing sent yet.</div>}
               {log.map((entry, i) => (
-                <div key={`${entry.ts}-${i}`} style={{ display: 'flex', gap: 10, color: entry.ok ? 'var(--label)' : 'var(--red)' }}>
+                <div key={`${entry.ts}-${i}`} style={{ display: 'flex', gap: 10, overflowWrap: 'anywhere', color: entry.ok ? 'var(--label)' : 'var(--red)' }}>
                   <span style={{ color: 'var(--label-2)', flexShrink: 0 }}>
                     {new Date(entry.ts).toLocaleTimeString([], { hour12: false })}
                   </span>
@@ -98,6 +107,6 @@ export default function ConsolePanel({ control, plan, onClose, locked, rehearsal
           )}
         </div>
       </div>
-    </div>
+    </dialog>
   )
 }

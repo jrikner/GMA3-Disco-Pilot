@@ -16,13 +16,10 @@ export default function GenreContext() {
 
   return (
     <div>
-      <h2 className={styles.stepTitle}>What's playing tonight?</h2>
-      <p className={styles.stepDesc}>
-        Pick the styles you expect. Disco Pilot leans towards them when it listens, so it
-        recognises the music faster. You can change this during the show.
-      </p>
+      <h2 className={styles.stepTitle}>Genre priority</h2>
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(210px, 1fr))', gap: 8 }}>
+      <p className={styles.stepDesc}>Select the styles you expect to hear. These get more weight during automatic detection.</p>
+      <div className={styles.genreGrid}>
         {TONIGHT_CONTEXTS.map((ctx) => {
           const isSelected = selected.includes(ctx.id)
           return (
@@ -34,17 +31,15 @@ export default function GenreContext() {
               onClick={() => toggle(ctx.id)}
             >
               {ctx.label}
-              {isSelected && <span className={styles.check} aria-hidden="true">✓</span>}
+              <span className={styles.check} aria-hidden="true">{isSelected && '✓'}</span>
             </button>
           )
         })}
       </div>
 
-      {selected.length === 0 && (
-        <p className={styles.hint} style={{ marginTop: 16 }}>
-          Nothing selected: all styles are treated equally. That works, just a little slower.
-        </p>
-      )}
+      <p className={styles.hint} role="status" style={{ marginTop: 16 }}>
+        {selected.length ? `${selected.length} of ${TONIGHT_CONTEXTS.length} styles selected` : 'All genres weighted equally.'}
+      </p>
     </div>
   )
 }

@@ -20,7 +20,7 @@ const rig = (roles, options, show) => ({
 const commands = plan => parseScriptText(scriptToText(plan.script))
 function cue(plan, layer, n) {
   const script = commands(plan)
-  const at = script.indexOf('Store Sequence ' + plan.sequences[layer] + ' Cue ' + n + ' /Overwrite')
+  const at = script.indexOf('Store Sequence ' + plan.sequences[layer] + ' Cue ' + n + '')
   assert.ok(at > 0, layer + ' cue ' + n)
   return script.slice(script.lastIndexOf('ClearSelection', at) + 1, at)
 }

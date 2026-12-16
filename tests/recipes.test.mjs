@@ -89,7 +89,7 @@ test('every recipe line names a group and a preset that exist; effects name a MA
   // effect cues: one line per group, each with its variant's MAtricks
   const plan = buildShowPlan(sessions[0])
   const cmds = plan.script.filter((l) => l.type === 'cmd').map((l) => l.text)
-  const at = cmds.indexOf(`Store Sequence ${plan.sequences.dimmer} Cue 102 /Overwrite`)
+  const at = cmds.indexOf(`Store Sequence ${plan.sequences.dimmer} Cue 102`)
   const lines = cmds.slice(cmds.lastIndexOf('ClearSelection', at) + 1, at)
   assert.deepEqual(lines.filter((c) => c.startsWith('Group')), ['Group "Movers"', 'Group "Pars"'])
   // the variant's MAtricks on each line, by line number, right after the store (keyword_matricks: Assign … At Cue 1 Part 0.1)
@@ -112,7 +112,7 @@ test('the clobber check refuses a preset slot that holds a foreign preset, or pr
   const theirs = checkTargets({ ...dump, presets: [{ pool, no, name: 'Operator preset' }] }, targets)
   assert.equal(theirs.status, 'failed')
   assert.match(theirs.problems.join(' '), new RegExp(`Preset ${ref.replace('.', '\\.')} already holds`))
-  assert.equal(checkTargets({ ...dump, presets: [{ pool, no, name: targets.presets[0].label }] }, targets).status, 'passed', 'its own label passes')
+  assert.equal(checkTargets({ ...dump, presets: [{ pool, no, name: targets.presets[0].label }] }, targets).status, 'failed', 'a matching label is occupied')
   assert.equal(checkTargets({ ...dump, presets: undefined }, targets).status, 'not-checked')
   assert.equal(checkTargets({ ...dump, presetPools: [1, 2, 4] }, targets).status, 'not-checked', 'an unread pool is unknown')
   // a recipe line naming an operator preset or group the console does not have
@@ -181,13 +181,13 @@ test('every recipe sequence starts clean and every cue starts without MAtricks',
   })
 })
 
-test('an earlier build\'s presets (another palette, another slot) are the app\'s own to rebuild and remove', () => {
+test('an earlier build\'s presets (another palette, another slot) stay protected during a new build', () => {
   const plan = buildShowPlan(sessions[0])
   const targets = scriptTargets(commandsOf(sessions[0]))
   const colour = targets.presets.find((p) => p.no.startsWith('4.'))
   const [pool, no] = colour.no.split('.').map(Number)
   const older = { ...dump, presets: [{ pool, no, name: 'DP RGB 1/2/3 mix', users: [] }, { pool: 1, no: 999, name: 'DP Strobe' }] }
-  assert.equal(checkTargets(older, targets).status, 'passed')
+  assert.equal(checkTargets(older, targets).status, 'failed')
   const removal = removalCommands(plan, older)
   assert.ok(removal.includes(`Delete Preset ${colour.no} /NoConfirmation`))
   assert.ok(!removal.includes('Delete Preset 1.999 /NoConfirmation'), 'a labelled preset outside this plan stays put')

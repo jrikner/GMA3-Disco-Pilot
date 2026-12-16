@@ -6,7 +6,7 @@ export function mergeFrame(audioFrame, state, now = Date.now()) {
   return {
     ...audioFrame, audioFrame, source: 'link',
     bpm: deck.bpm * deck.multiplier, tempoConfidence: 1,
-    beatInBar: deck.beatInBar, linkBeatId: [deck.number, deck.at, deck.serial].join('/'),
+    beatInBar: deck.beatInBar, linkBeatId: [deck.address, deck.number, deck.at, deck.serial].join('/'),
     nextBeatMs: deck.nextBeatMs == null ? null : deck.nextBeatMs / deck.multiplier,
   }
 }

@@ -1,0 +1,148 @@
+-- Minimal onPC model. Pool positions are deliberately different from .No,
+-- layout elements have gaps and their appearance is a handle string.
+local pools, files, handles, widgets = {}, {}, {}, {}
+local selected, now, watch, writes, plugin, show = 0, 100, nil, 0, nil, 'practice'
+local function pool(kind)
+  local p = {Name=kind, slots={}}
+  function p:Children()
+    local kids = {}
+    for _,v in pairs(p.slots) do table.insert(kids,v) end
+    table.sort(kids,function(a,b) return a.No < b.No end)
+    return kids
+  end
+  function p:MaxCount() return 9999 end
+  pools[kind] = p
+  return p
+end
+local dp = {Layouts=pool('Layout'), Macros=pool('Macro'), Plugins=pool('Plugin')}
+local sd = {Appearances=pool('Appearance')}
+local function create(kind,n,name)
+  local obj = {Name=name or kind, No=n, kids={}}
+  function obj:Children() return self.kids end
+  function obj:GetClass() return kind end
+  pools[kind].slots[n]=obj
+  return obj
+end
+create('Layout',1,'Other')
+create('Macro',901,'Other')
+create('Macro',919,'Other')
+create('Macro',929,'Other')
+create('Appearance',901,'Other')
+create('Appearance',921,'Other')
+create('Appearance',940,'Other')
+create('Appearance',949,'Other')
+create('Plugin',1,'Other')
+function DataPool() return dp end
+function ShowData() return sd end
+function Root() return {ManetSocket={Showfile=show}} end
+function Programmer() return {Parent=function() return {Name='Programmer'} end} end
+function SelectionCount() return selected end
+function IsObjectValid(h) return type(h)=='table' end
+function StrToHandle(s) return handles[s] end
+function GetObject(a)
+  local kind,n = a:match('^(%a+) (%d+)$')
+  return pools[kind].slots[tonumber(n)]
+end
+function Timer(f) watch=f end
+function Printf() end
+function ErrPrintf() end
+os.time=function() return now end
+Enums={PathType={CustomPluginLibrary=1}}
+function GetPath() return 'plugins' end
+function GetPathSeparator() return '/' end
+io.open=function(file,mode)
+  if mode=='r' and not files[file] then return end
+  return {close=function() return true end,write=function(_,s)
+    assert(not files[file])
+    files[file]=s
+    writes=writes+1
+    return true
+  end}
+end
+package.loaded.socket={udp=function()
+  return {close=function() end, sendto=function(_,packet,host,port)
+    local address,typ,payload = packet:match('^([^%z]+)%z+([^%z]+)%z+([^%z]+)')
+    assert(typ==',s' and #packet%4==0)
+    print(address, payload,host,port)
+    return #packet
+  end}
+end}
+function Cmd(c)
+  local file,slot=c:match('^Import Plugin Library "([%w_]+%.xml)" At Plugin (%d+)$')
+  if file then
+    assert(not GetObject('Plugin '..slot))
+    local xml=assert(files['plugins/'..file])
+    local lua=assert(xml:match('FileName="([^"]+)"'))
+    local p=create('Plugin',tonumber(slot),xml:match('UserPlugin Name="([^"]+)"'))
+    p.Author,p.Version=xml:match('Author="([^"]+)" Version="([^"]+)"')
+    p.kids={{Name=xml:match('ComponentLua Name="([^"]+)"'),FileName=lua}}
+    plugin=assert(load(files['plugins/'..lua]))()
+    writes=writes+1
+    return 'OK'
+  end
+  local target,arg=c:match('^Plugin ([^ ]+) "(.*)"$')
+  if target then
+    assert(target=="'DiscoPilotDinner'" or target=='2',target)
+    plugin(nil,arg)
+    return 'OK'
+  end
+  writes=writes+1
+  local verb,kind,n=c:match('^(%a+) (%a+) (%d+) /NoConfirmation$')
+  if verb then
+    n=tonumber(n)
+    local obj=pools[kind].slots[n]
+    if verb=='Delete' then
+      assert(obj and obj.Name~='Other')
+      pools[kind].slots[n]=nil
+    elseif verb=='Store' and not obj then
+      create(kind,n)
+    else
+      assert(verb=='Store' and kind=='Macro' and obj.Name~='Other')
+      table.insert(obj.kids,{Set=function(self,k,v) self[k]=v end,Get=function(self,k) return self[k] end})
+    end
+    return 'OK'
+  end
+  local m,l=c:match('^Assign Macro (%d+) At Layout (%d+)$')
+  if m then
+    local kids=GetObject('Layout '..l).kids
+    local el={OBJECT=assert(GetObject('Macro '..m)),No=2*#kids+3}
+    table.insert(kids,el)
+    widgets[#kids]=el
+    return 'OK'
+  end
+  local a,l,e=c:match('^Assign Appearance (%d+) At Layout (%d+)%.(%d+)$')
+  if a then
+    for _,el in ipairs(GetObject('Layout '..l).kids) do
+      if el.No==tonumber(e) then
+        handles['#'..a]=assert(GetObject('Appearance '..a))
+        el.APPEARANCE='#'..a
+        return 'OK'
+      end
+    end
+  end
+  error(c)
+end
+io.stdout:setvbuf('line')
+for c in io.lines() do
+  local raw=c:match('^Lua "(.*)"$')
+  if raw then assert(load(raw))()
+  elseif c=='!counts' then print('counts',writes,#dp.Layouts:Children(),#dp.Macros:Children(),#sd.Appearances:Children())
+  elseif c=='!reorder' then
+    local kids=GetObject('Layout 2').kids
+    kids[1],kids[2]=kids[2],kids[1]
+  elseif c=='!rename' then widgets[6].OBJECT.Name='Changed'
+  elseif c=='!change' then widgets[6].OBJECT.kids[1].Command='Changed'
+  elseif c=='!selection' then selected=1-selected
+  elseif c=='!wrongshow' then show='other'
+  elseif c=='!conflict' then create('Plugin',10,'DiscoPilotDinner')
+  elseif c=='!timeout' then now=now+30 watch()
+  elseif c:match('^!press ') then
+    local m=widgets[tonumber(c:sub(8))].OBJECT
+    local argument=assert(m.kids[1].Command:match("^Plugin 'DiscoPilotDinner' '(.+)'$"))
+    plugin(nil,argument)
+  elseif c:match('^!tile ') then
+    local el=widgets[tonumber(c:sub(7))]
+    local a=StrToHandle(el.APPEARANCE)
+    print('tile',c:sub(7),el.CUSTOMTEXTTEXT,a.BACKR,a.BACKG,a.BACKB)
+  else Cmd(c) end
+end

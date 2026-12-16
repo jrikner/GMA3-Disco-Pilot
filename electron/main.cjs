@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, session, systemPreferences } = require('electron')
+const { app, BrowserWindow, Menu, MenuItem, ipcMain, session, systemPreferences } = require('electron')
 const path = require('path')
 const { Client, Server } = require('node-osc')
 const { openReceive } = require('./oscReceive.cjs')
@@ -240,25 +240,96 @@ function probeOscHost(host) {
 }
 
 const djLink = require('./djLink.cjs')
-let stopDj
+const trackBridge = require('./trackBridge.cjs')
+let stopDj, djGeneration, djAddress, stopTracks, closingTracks
+function endTracks() {
+  if (stopTracks) closingTracks = stopTracks()
+  stopTracks = null
+  return closingTracks
+}
+app.on('before-quit', () => stopListening())
 function stopListening() {
+  endTracks()
   stopDj?.()
   stopDj = null
+  djGeneration = null
 }
 function currentFrame(event) {
   return mainWindow && !mainWindow.isDestroyed() && event.senderFrame === mainWindow.webContents.mainFrame
 }
 ipcMain.handle('djlink:interfaces', event => currentFrame(event) ? djLink.interfaces() : [])
-ipcMain.handle('djlink:stop', event => { if (currentFrame(event)) stopListening() })
-ipcMain.handle('djlink:start', (event, address) => {
+ipcMain.handle('djlink:stop', (event, generation) => {
+  if (currentFrame(event) && generation === djGeneration) stopListening()
+})
+ipcMain.handle('djlink:start', async (event, address, generation) => {
   if (!currentFrame(event)) return { error: 'Unknown window.' }
   stopListening()
   try {
+    djGeneration = generation
+    djAddress = address
+    if (closingTracks) await closingTracks
+    if (djGeneration !== generation || !currentFrame(event)) return
     stopDj = djLink.listen(address, state => {
-      if (!event.sender.isDestroyed()) event.sender.send('djlink:state', state)
+      if (generation !== djGeneration || event.sender.isDestroyed()) return
+      if (state.error) endTracks()
+      event.sender.send('djlink:state', { ...state, generation })
     })
     return { success: true }
   } catch (error) { return { error: error.message } }
+})
+
+ipcMain.handle('djlink:tracks', async (event, enabled, generation) => {
+  if (!currentFrame(event) || generation !== djGeneration || !stopDj) return { error: 'Select a DJ network first.' }
+  if (!enabled) { await endTracks(); return {} }
+  const network = djLink.interfaces().find(i => i.address === djAddress && !i.internal)
+  if (!network) return { error: 'Select the network connected to the players.' }
+  if (closingTracks) await closingTracks
+  if (generation !== djGeneration || !currentFrame(event) || stopTracks) return {}
+  const reader = stopDj
+  const archive = app.isPackaged ? path.join(process.resourcesPath, 'beat-link', 'bridge.jar')
+    : path.join(app.getAppPath(), 'release', 'track-intel', 'bridge', 'bridge.jar')
+  const send = packet => {
+    if (reader === stopDj && !event.sender.isDestroyed()) event.sender.send('djlink:track', { ...packet, generation })
+  }
+  try {
+    reader.delegateDiscovery(true)
+    stopTracks = trackBridge.launch(archive, network.address, packet => {
+      if (packet.type === 'device') reader.announce(packet)
+      else send(packet)
+    }, error => {
+      if (reader !== stopDj) return
+      stopTracks = null
+      try { reader.delegateDiscovery(false) } catch { /* disconnected */ }
+      send({ type: 'stopped', error })
+    })
+    return {}
+  } catch (error) {
+    try { reader.delegateDiscovery(false) } catch { /* disconnected */ }
+    return { error: error.message }
+  }
+})
+
+// Keep the native File menu and the setup toolbar on the same save path.
+// No menu command can operate the console or change playback.
+let saveSetupItem
+function addSetupMenu() {
+  const menu = Menu.getApplicationMenu()
+  const file = menu?.items.find(item => item.role === 'filemenu' || item.label === 'File')
+  if (!file?.submenu) return
+  saveSetupItem = new MenuItem({
+    id: 'save-setup', label: 'Save Setup…', accelerator: 'CommandOrControl+S', enabled: false,
+    click: () => {
+      if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isFocused()) {
+        mainWindow.webContents.send('setup:save')
+      }
+    },
+  })
+  file.submenu.insert(0, new MenuItem({ type: 'separator' }))
+  file.submenu.insert(0, saveSetupItem)
+  Menu.setApplicationMenu(menu)
+}
+ipcMain.on('setup:can-save', (event, enabled) => {
+  if (saveSetupItem && currentFrame(event)) saveSetupItem.enabled = enabled === true
 })
 
 function createWindow() {
@@ -276,6 +347,10 @@ function createWindow() {
     },
   })
 
+  const disableSave = () => { if (saveSetupItem) saveSetupItem.enabled = false }
+  mainWindow.on('closed', disableSave)
+  mainWindow.webContents.on('did-start-loading', disableSave)
+  mainWindow.webContents.on('render-process-gone', disableSave)
   mainWindow.on('closed', stopListening)
   mainWindow.webContents.on('did-start-loading', stopListening)
   mainWindow.webContents.on('render-process-gone', stopListening)
@@ -417,14 +492,16 @@ ipcMain.handle('file:save', async (_, { defaultName, content, fileType }) => {
 const profilesDir = path.join(app.getPath('userData'), 'profiles')
 
 function profilePath(name) {
-  const safe = String(name || '').replace(/[^\w .-]/g, '_').slice(0, 80) || 'session'
-  return path.join(profilesDir, `${safe}.json`)
+  if (typeof name !== 'string') return null
+  const safe = name.normalize('NFC')
+  if (!/^[\p{L}\p{M}\p{N} ._-]{1,80}$/u.test(safe) || !safe.trim() || safe === '.' || safe === '..') return null
+  return path.join(profilesDir, safe + '.json')
 }
 
 ipcMain.handle('profile:save', (_, { name, data, overwrite }) => {
   if (!fs.existsSync(profilesDir)) fs.mkdirSync(profilesDir, { recursive: true })
   const filePath = profilePath(name)
-  if (path.basename(filePath, '.json') !== name) return { success: false, error: 'Use letters, numbers, spaces, dots, underscores or dashes, up to 80 characters.' }
+  if (!filePath) return { success: false, error: 'Use letters, numbers, spaces, dots, underscores or dashes, up to 80 characters.' }
   if (fs.existsSync(filePath) && !overwrite) return { success: false, error: 'This setup already exists. Refresh and confirm replacement.' }
   const temp = filePath + '.tmp'
   fs.writeFileSync(temp, JSON.stringify(data, null, 2), 'utf8')
@@ -434,7 +511,7 @@ ipcMain.handle('profile:save', (_, { name, data, overwrite }) => {
 
 ipcMain.handle('profile:load', (_, { name }) => {
   const filePath = profilePath(name)
-  if (!fs.existsSync(filePath)) return { success: false, error: 'Not found' }
+  if (!filePath || !fs.existsSync(filePath)) return { success: false, error: 'Not found' }
   const data = JSON.parse(fs.readFileSync(filePath, 'utf8'))
   return { success: true, data }
 })
@@ -442,7 +519,7 @@ ipcMain.handle('profile:load', (_, { name }) => {
 ipcMain.handle('profile:list', () => {
   if (!fs.existsSync(profilesDir)) return { success: true, profiles: [] }
   const files = fs.readdirSync(profilesDir).filter(f => f.endsWith('.json'))
-  return { success: true, profiles: files.map(f => f.slice(0, -5)) }
+  return { success: true, profiles: files.map(f => f.slice(0, -5).normalize('NFC')) }
 })
 
 // ── Remote JSON Fetch (CORS-safe fixture library access) ───────────────────
@@ -472,6 +549,7 @@ else app.on('second-instance', () => {
 })
 
 if (ownsProfile) app.whenReady().then(async () => {
+  addSetupMenu()
   registerContentSecurityPolicy()
   registerPermissionHandlers()
   // Window first, so the macOS microphone prompt appears over the app, not over nothing.

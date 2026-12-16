@@ -147,6 +147,6 @@ export default function Calibration({ visible, session, plan, saved, control, sh
       <span role="status">{showLocked ? 'Setup locked' : status || (dirty ? 'Unsaved changes' : '')}</span>
       <button className={styles.save} disabled={!dirty || showLocked} onClick={save}>{control.example ? 'Apply to example' : 'Save calibration'}</button>
     </div>
-    <p>Each taught reference limits its neighbours. Forget one to widen the range. {!control.example && 'Save again from Home to update a named copy.'}</p>
+    <p>Each taught reference limits its neighbours. Forget one to widen the range. {!control.example && 'Use Save Setup to update a named copy.'}</p>
   </section>
 }

@@ -29,7 +29,7 @@ test('beam presets: frost open by its channel set, frosted only where open is at
   const cmds = plan.script.filter((l) => l.type === 'cmd').map((l) => l.text)
   const preset = (label) => {
     const ref = plan.presets.find((p) => p.label === `DP ${label}`).ref
-    const at = cmds.indexOf(`Store Preset ${ref} /Global /Overwrite /NoConfirmation`)
+    const at = cmds.indexOf(`Store Preset ${ref} /Global /NoConfirmation`)
     const chunk = cmds.slice(cmds.lastIndexOf('ClearActive', at), at)
     const by = {}
     let g = null

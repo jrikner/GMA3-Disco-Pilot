@@ -23,7 +23,8 @@
  */
 
 import { programGroups } from '../engine/composition.js'
-import { colourEntryColors, colourIndex, genrePalette, NAMED_COLORS, nearestNamedColor } from './colourPlan.js'
+import { wadaLabel } from '../profiles/wada.js'
+import { wadaPlan, colourEntryColors, colourIndex, genrePalette, NAMED_COLORS, nearestNamedColor } from './colourPlan.js'
 export { colourEntryColors, colourIndex, genrePalette, NAMED_COLORS, nearestNamedColor }
 import { groupRef, quote } from './commands.js'
 import { isOwnName, isOwnPresetName, privatePreset } from './clobber.js'
@@ -55,7 +56,7 @@ export const SEQUENCE_SLOTS = LAYER_SLOTS
  */
 export const PRESET_POOLS = { dimmer: 1, position: 2, colour: 4, beam: 21 }
 
-/** The MAtricks pool has this many slots (grandMA3 2.5); sequences go to 9999. */
+/** Conservative suggestion for older imports. Live builds require the actual MaxCount. */
 export const MATRICKS_POOL_SIZE = 1000
 
 export const matricksLabel = (variant) => `DP MAtricks ${variant.label}`
@@ -161,11 +162,12 @@ export function buildShowPlan(session = {}, protectAll = false) {
   const movers = groups.filter((g) => g.attributes?.pt)
   const colorGroups = groups.filter(hasColor)
   const seqStart = Math.max(1, Math.floor(Number(config.seqStart) || DEFAULT_SHOW_CONFIG.seqStart))
+  const presetStart = pool => Number(config.presetStarts?.[pool]) || seqStart
   // The app's own movement presets (Position pool, from seqStart) are relative phasers, never a position:
   // a list saved from an import of an earlier Disco Pilot build may still name them.
   const notOwnMove = (ref) => {
     const [pool, no] = ref.split('.').map(Number)
-    return !(pool === PRESET_POOLS.position && no >= seqStart && no < seqStart + MOVEMENT_POOL.length)
+    return !(pool === PRESET_POOLS.position && no >= presetStart(pool) && no < presetStart(pool) + MOVEMENT_POOL.length)
   }
   const usablePositions = (text) => positionList(text).filter(notOwnMove)
   const positions = movers.length ? usablePositions(config.positionPreset) : []
@@ -187,7 +189,7 @@ export function buildShowPlan(session = {}, protectAll = false) {
   if (!groups.some(hasBeam)) sequences.beam = null
   if (sequences.movement != null || sequences.dimmer != null) {
     MATRICKS_POOL.forEach((variant, i) => {
-      if (config.library !== 'compact' || COMPACT_MATRICKS.includes(variant.id)) matricks[variant.id] = seqStart + i
+      if (config.library !== 'compact' || COMPACT_MATRICKS.includes(variant.id)) matricks[variant.id] = Number(config.matricksSlots?.[variant.id]) || seqStart + i
     })
   }
 
@@ -216,18 +218,21 @@ export function buildShowPlan(session = {}, protectAll = false) {
     cmd(`Set Sequence ${sequences[key]} Property "OffWhenOverridden" "No"`)
   }
   // Layers: the label right after a sequence's first cue, so a build cut short leaves a half-built
-  // sequence that reads as the app's own and is rebuilt on resume (buildParts.js).
+  // sequence that can be identified on readback. A new build skips occupied slots.
   const store = (key, cue = 1) => {
-    cmd(`Store Sequence ${sequences[key]} Cue ${cue} /Overwrite`)
+    cmd(`Store Sequence ${sequences[key]} Cue ${cue}`)
     label(key)
   }
   const labelCue = (key, cue, text) => cmd(`Label Sequence ${sequences[key]} Cue ${cue} ${quote(text)}`)
   let ownPresets = [] // the presets the layered build stores: { ref, label }
   let beamIds = null // Populated only when a recipe program is produced.
   let colourSignatures = {}
+  const wada = sequences.colour == null ? null : wadaPlan(session)?.slots
+  if (wada && !Object.keys(wada).length) warnings.push('No Wada combinations fit the colour preferences. Using standard palettes.')
   const plan = () => ({
     restricted,
     colourSignatures,
+    ...(wada && Object.keys(wada).length ? { wada } : {}),
     presets: ownPresets,
     mode: 'layers',
     seqStart,
@@ -263,12 +268,12 @@ export function buildShowPlan(session = {}, protectAll = false) {
   }
 
   const lastSeq = seqStart + slots.length - 1
-  const matricksNos = Object.values(matricks)
-  if (matricksNos.some((no) => no > MATRICKS_POOL_SIZE)) {
-    warnings.push(`MAtricks ${matricksNos[0]}–${matricksNos[matricksNos.length - 1]} do not exist: the MAtricks pool ends at ${MATRICKS_POOL_SIZE}. Start the sequences at ${MATRICKS_POOL_SIZE - MATRICKS_POOL.length + 1} or lower.`)
+  const matricksNos = Object.values(matricks).sort((a,b) => a - b)
+  if (matricksNos.some((no) => no > 9999)) {
+    warnings.push(`MAtricks ${matricksNos[0]}–${matricksNos[matricksNos.length - 1]} exceed 9999. Choose an earlier starting number.`)
   }
   const matricksText = matricksNos.length ? `, MAtricks ${matricksNos[0]}–${matricksNos[matricksNos.length - 1]}` : ''
-  warnings.push(`Building writes over sequences ${seqStart}–${lastSeq}${matricksText} and speed masters ${config.beatSpeedMaster} and ${config.moveSpeedMaster}. It runs only after the console check finds them empty or already Disco Pilot's.`)
+  warnings.push(`Check Console keeps free numbers and finds the next available block for occupied ones. Existing objects stay in place.`)
   comment(`Disco Pilot show — sequences ${seqStart}–${lastSeq}${matricksText}`)
   comment('Generated program. Each layered cue references presets through recipe lines.')
   comment('Built in Preview, so your programmer and the stage are left as they are.')
@@ -291,14 +296,14 @@ export function buildShowPlan(session = {}, protectAll = false) {
    */
   function recipeLayers() {
     const own = [] // { ref, label } of every preset the plan stores
-    const next = Object.fromEntries(Object.keys(PRESET_POOLS).map((k) => [k, seqStart]))
+    const next = Object.fromEntries(Object.keys(PRESET_POOLS).map((k) => [k, presetStart(PRESET_POOLS[k])]))
     const ownPreset = (kind, label, option, values) => {
       const ref = `${PRESET_POOLS[kind]}.${next[kind]++}`
       fresh()
       values()
       // /NoConfirmation: without it a store can open a pop-up (store mode, or preset mode when the values
       // suggest another) that blocks every later command, and only the last option counted (onPC 2.5.1.1).
-      cmd(`Store Preset ${ref} /${option} /Overwrite /NoConfirmation`)
+      cmd(`Store Preset ${ref} /${option} /NoConfirmation`)
       cmd(`Label Preset ${ref} ${quote(`DP ${label}`)}`)
       own.push({ ref, label: `DP ${label}` })
       return ref
@@ -313,7 +318,7 @@ export function buildShowPlan(session = {}, protectAll = false) {
 
     // ── The app's own presets ───────────────────────────────────────────────
     comment('')
-    comment(`Presets ${Object.values(PRESET_POOLS).map((p) => `${p}.${seqStart}…`).join(', ')} — the values every cue refers to`)
+    comment(`Presets ${Object.values(PRESET_POOLS).map((p) => `${p}.${presetStart(p)}…`).join(', ')} — the values every cue refers to`)
     const full = ownPreset('dimmer', 'Full', 'Universal', () => { select(groups); cmd('Attribute "Dimmer" At 100') })
     const rgbPresets = new Map()
     /** The preset a colour group takes for a colour: the operator's (presets mode) or the app's own RGB preset. */
@@ -341,8 +346,9 @@ export function buildShowPlan(session = {}, protectAll = false) {
     }
     const colourLines = (colours, layout = 'alternate') => {
       const assigned = coloursFor?.(colours[0])
-      return colorGroups.map((group, i) => {
-        const color = assigned ? assigned.get(group.maGroupName) : colours[colourIndex(layout, i, colorGroups.length, colours.length)]
+      const eligible = wada && config.colorMode === 'rgb' ? colorGroups.filter(g => g.attributes?.rgb) : colorGroups
+      return eligible.map((group, i) => {
+        const color = assigned ? assigned.get(group.maGroupName) : colours[colourIndex(layout, i, eligible.length, colours.length)]
         return { group, preset: colourPreset(group, color) }
       }).filter(line => line.preset)
     }
@@ -411,7 +417,7 @@ export function buildShowPlan(session = {}, protectAll = false) {
         // The phase spread lives in the MAtricks object now, not in each cue (keyword_matricks: "SpeedFromX").
         cmd(`Set Selection MAtricks "PhaseFromX" ${variant.phase[0]}`)
         cmd(`Set Selection MAtricks "PhaseToX" ${variant.phase[1]}`)
-        cmd(`Store MAtricks ${matricks[variant.id]} /Overwrite`)
+        cmd(`Store MAtricks ${matricks[variant.id]}`)
         cmd(`Label MAtricks ${matricks[variant.id]} ${quote(matricksLabel(variant))}`)
       })
       cmd('Reset Selection MAtricks')
@@ -449,7 +455,7 @@ export function buildShowPlan(session = {}, protectAll = false) {
       return list.length ? [{ group: g, preset: list[i % list.length] }] : []
     })
     recipeSequence('base', 'DP Base — intensity (+ position)', [{ cue: 1, lines: [...groups.map((g) => ({ group: g, preset: full })), ...positionLines(0)] }])
-    recipeSequence('colour', 'DP Colour — one cue per palette', colourCues.map((lines, i) => ({ cue: i + 1, lines: lines.length ? lines : groups.map((g) => ({ group: g, preset: full })), text: COLOUR_POOL[i].label })))
+    recipeSequence('colour', 'DP Colour — one cue per palette', colourCues.map((lines, i) => ({ cue: i + 1, lines: lines.length ? lines : groups.map((g) => ({ group: g, preset: full })), text: (wada?.[COLOUR_POOL[i].id] ? wadaLabel(wada[COLOUR_POOL[i].id].number) + ' · ' : '') + COLOUR_POOL[i].label })))
     recipeSequence('position', 'DP Position — one cue per position', Array.from({ length: sequences.position == null ? 0 : positionCount }, (_, i) => ({
       cue: i + 1, lines: positionLines(i), text: `Position ${positionLines(i).map((l) => `${l.group.maGroupName} ${l.preset}`).join(', ')}`,
     })))

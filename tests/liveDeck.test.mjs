@@ -37,6 +37,6 @@ test('subnet filtering, beat exceptions to throttling, expiry and device removal
   reader.receive(50001, buildOnAir({ channels: [false, false, false, false] }), nic.address, 80)
   reader.tick(150)
   assert.equal(states.at(-1).live, null)
-  reader.tick(7050)
+  reader.tick(10081)
   assert.equal(states.at(-1).devices.length, 0)
 })

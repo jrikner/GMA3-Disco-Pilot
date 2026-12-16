@@ -35,7 +35,7 @@ export async function testOperator(page) {
     await click('Audition')
     await click('DJ Link')
     await page.getByLabel('DJ interface').selectOption(nic.address)
-    await page.getByRole('dialog').getByText(/listening, 0 devices/).waitFor({ timeout: 3000 })
+    await page.getByRole('dialog').getByText('Listening for players and mixers…').waitFor({ timeout: 3500 })
     await click('Close')
     fake = spawn(process.execPath, ['scripts/fake-djlink.mjs'], { stdio: ['ignore','pipe','inherit'] })
     for await (const line of createInterface({ input: fake.stdout })) {
@@ -44,9 +44,10 @@ export async function testOperator(page) {
       const latency = await page.evaluate(b => window.timestamps[b], bpm) - at
       console.log('DJ Link', bpm, latency, 'ms')
       assert(latency >= 0 && latency < 60000 / bpm)
+      await page.getByText('Source DJ Link', { exact: true }).waitFor({ timeout: 1200 })
     }
     await page.getByLabel('no tempo yet').waitFor({ timeout: 2200 })
-    await page.getByText(/Tempo audio/).waitFor({ timeout: 1200 })
+    await page.getByText('Source Audio', { exact: true }).waitFor({ timeout: 1200 })
     await click('Tools')
     await click('Timeline')
     await click('Incorrect drop')

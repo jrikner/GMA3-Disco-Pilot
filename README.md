@@ -1,8 +1,12 @@
 # GMA3 Disco Pilot
 
-**After Dinner rehearsal build** · Read the [current operator guide](docs/operator-guide.md) first. Use **Rehearse offline** to try Band and DJ without a console. Take Over before dinner and speeches. Check any remaining looks at the desk. Resume Preview stays offline until you verify and arm again.
+**After Dinner rehearsal build** · Read the [current operator guide](docs/operator-guide.md) first. Use **Try Band Example** to try Band and DJ without a console. Take Over before dinner and speeches. Check any remaining looks at the desk. Resume Preview stays offline until you verify and arm again.
 
 An Electron app that listens to the room, follows the tempo and genre of the music, and runs a grandMA3 show to it over OSC — looks per genre, beat-synced dimmer pulse, mover patterns, and a flash on drops.
+
+## Pro DJ Link
+
+Follow the [operator guide](docs/operator-guide.md#pro-dj-link) to scan and pair players and mixers. For track metadata, beat grids, phrase analysis and possible drop warnings, choose one DJ network and select **Start Track Data**. See the [Beat Link helper](tools/beat-link/README.md) for Java requirements and offline checks.
 
 ## How it works
 
@@ -28,7 +32,7 @@ Use the generated plan for the exact sequence and MAtricks ranges, preset pools 
 
 1. **Console** — *Menu → In & Out → OSC*: add a line with *Receive* and *Receive Command* = Yes, port `8000`, empty prefix, and enable *Enable Input*. Set *Send* = No on that line if its destination is this same machine (otherwise the console echoes its own playback messages back in). If the console requires a prefix, enter it under Advanced in the app. Make sure the laptop and console are on the same network.
 2. `npm install`, then `npm run dev`.
-3. **Get Started** (or **New Setup**) → enter the console IP → **Test Connection** (a line appears in the console's Command Line History / System Monitor).
+3. **Set Up Console** (or **New Setup**) → enter the console IP → **Test Connection** (a line appears in the console's Command Line History / System Monitor).
 4. Enter your fixture groups (group number or name, and whether they are movers / colour / dimmer-only), colour preferences and tonight's genres.
 5. **Build the show** → **Check Console**. Review every proposed sequence, preset, MAtricks and both speed masters. The app reads back target metadata. It cannot verify the artistic content or uncover every use elsewhere in your show. Choose unused slots and inspect the script before sending it. Stop if anything is ambiguous.
 6. **Open Dashboard**, pick the audio input, and let it listen (**Start Listening** if it is not already).
@@ -66,12 +70,16 @@ Without the genre model the app still runs: tempo, drops and looks work, and gen
 
 ### Live layout on the console
 
-In **Setup → Build the show**, **Install Layout on Console** adds a layout called **Disco Pilot** to your show: tempo, genre, look and app status, plus tiles to lock a genre, go back to automatic, step the look, fire a drop, all white, black out, freeze, resync and switch each effect. Add a Layout window on the console and pick "Disco Pilot".
+1. In **Setup → Console**, use **Test Connection** and confirm the intended grandMA3 show. Leave Preview and clear the fixture selection.
+2. In **Build the show**, choose **Install Layout on Console**. This changes the open show. It uses free slots for the **Disco Pilot Dinner** layout, the `DiscoPilotDinner` plugin, 23 appearances and up to 20 macros. Installing again reconnects to a matching layout. The app leaves a conflicting plugin in place and reports the conflict.
+3. On the desk, open a Layout window and select **Disco Pilot Dinner** at the number the app reports.
+4. Choose **Test Layout Sync** in the app. Look for **DISARMED** and **SYNC TEST OK** on the desk. The app waits for the plugin to confirm all 23 tiles. This check leaves playback disarmed and the console buttons inactive.
 
-- It installs one plugin (`DiscoPilot`), 19 macros and 23 appearances in free slots, and never overwrites anything. **Remove from Console** deletes exactly those.
-- A tile press goes from the console straight to this computer on UDP port 9124, so the console needs no OSC output line. Allow incoming connections for Disco Pilot if the macOS firewall asks.
-- The App tile turns red ("APP LOST") when the console has heard nothing from the app for about 25 seconds.
-- Console not reachable from the app? Use **Export Plugin Files** and import the `.xml` by hand.
+For live operation, leave **Sync display and accept presses while armed** enabled. Once the show is verified and armed, **Synced** means the plugin has confirmed a display update. Press a genre tile to lock it or **Auto** to release it. **Resend to Console** (`R`) resends both the show state and layout. Disarming stops updates and button handling.
+
+If the live connection drops, the app retries and the App tile turns red with **APP LOST** after about 25 seconds. Allow incoming UDP on port 9124 on the computer running Disco Pilot. The plugin sends replies directly, so the desk needs no OSC output line. If you change shows or destinations, check the connection and pair the layout there.
+
+Under **Advanced**, **Export Plugin Files to Downloads** saves a matching `.lua` and `.xml` pair. For manual installation, put both in `gma3_library/datapools/plugins`, import the XML into the Plugins pool and run the build command shown in the app. Once connected, use **Install Layout on Console** to pair it. **Remove from Console** checks the saved objects before deleting the layout, macros and appearances. It leaves the plugin and its library files in place.
 
 ### Building the DMG
 
@@ -368,7 +376,7 @@ npm run check:models
 
 ```bash
 npm run dev            # run the app (Vite + Electron)
-npm run build          # package (DMG on macOS)
+npm run build          # package with the track reader (JDK 17+ needed, DMG on macOS)
 npm test               # unit tests + tempo and drop detection benchmarks
 npm run test:e2e       # full app run in Chromium with a fake microphone (needs `npx vite build` first)
 npm run test:e2e:genre # load the real genre model in Chromium and classify the test track (needs the model files)

@@ -298,3 +298,19 @@ test('six simulated hours through the paced queue with input loss, blackout, sto
     memory: { samples: samples.length, forcedGC: Boolean(global.gc), heapMiB: memoryMiB('heapUsed'), rssMiB: memoryMiB('rss') },
   }))
 })
+
+test('unpair clears cached timing through Freeze and manual tempo without sending commands', () => {
+  const {engine,sent} = rig()
+  engine.onFrame({source:'link', bpm:144, beatInBar:1, linkBeatId:'one', audioFrame:{bpm:115, rms:0.1}})
+  assert.equal(engine.getState().tempoSource,'link')
+  engine.setFrozen(true)
+  engine.setManualBpm(112)
+  const count=sent.length
+  engine.clearLinkTiming()
+  assert.equal(sent.length,count)
+  assert.equal(engine.getState().bpm,112)
+  engine.setManualBpm(null)
+  assert.equal(engine.getState().tempoSource,'audio')
+  assert.equal(engine.getState().frozen,true)
+  assert.equal(engine.getState().beatInBar,null)
+})

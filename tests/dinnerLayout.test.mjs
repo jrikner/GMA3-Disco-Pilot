@@ -24,6 +24,7 @@ test('After Dinner keeps the legacy plugin and prior exports intact', async t =>
   const token = 'a'.repeat(32)
   const commands = installCommands({host:'127.0.0.1',config:{token,macroStart:873,appearanceStart:986}})
   assert.ok(commands.every(c => c.length <= 1500))
-  assert.ok(commands.at(-1).includes('DiscoPilotDinner_' + token + '.xml'))
+  assert.ok(commands.at(-1).includes('DiscoPilotDinner_' + token + '.lua'))
+  assert.ok(commands.join('').includes("file .. '.xml'"))
   assert.match(removeCommand({token, plugin:PLUGIN_NAME,layout:1,macros:[873],appearances:[986]}), /^Plugin DiscoPilotDinner "/)
 })

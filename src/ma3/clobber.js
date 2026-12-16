@@ -1,7 +1,6 @@
 /**
  * Clobber check — Build writes to the console only after the console said the
- * exact sequences, MAtricks and speed masters it will write are free (or
- * already the app's own, by name). Pure: the dump comes from the show reader (reader.js).
+ * exact sequences, MAtricks and speed masters it will write are free. Pure: the dump comes from the show reader (reader.js).
  *
  * The rule, in one place:
  *   - targets are read from the commands that will be sent, not from settings,
@@ -39,7 +38,7 @@ export function isOwnName(name, label) {
 
 /**
  * Any name the layered build can give a preset, whatever slot it sits in, so a changed palette or a
- * longer pool still rebuilds over, and removes, what an earlier build stored (as for MAtricks, 5e96e3f).
+ * longer pool can still recognise earlier generated data. Never use a match as permission to write.
  */
 export const PRESET_LABELS = ['DP Full', ...[...DIMMER_POOL, STROBE, ...MOVEMENT_POOL, ...BEAM_POOL].map((e) => `DP ${e.label}`)]
 export function isOwnPresetName(name) {
@@ -67,18 +66,18 @@ const ALLOWED = [
   `Attribute ${NAME} At (?:${NUMBER}|Relative ${NUMBER}|Phase ${NUMBER}(?: Thru ${NUMBER})?|Measure ${NUMBER}|SpeedMaster \\d+|ChannelSet \\d+)`,
   'At Preset \\d+\\.\\d+',
   'Step \\d+',
-  'Store Sequence \\d+ Cue \\d+ /Overwrite',
+  'Store Sequence \\d+ Cue \\d+',
   `Label Sequence \\d+(?: Cue \\d+)? ${NAME}`,
   `Set Sequence \\d+ Property ${NAME} ${NAME}`,
   `Label Master 3\\.\\d+ ${NAME}`,
   // MAtricks variants (manual: keyword_matricks, keyword_reset, keyword_store, keyword_call)
   'Reset Selection MAtricks',
   `Set Selection MAtricks ${NAME} ${NUMBER}`,
-  'Store MAtricks \\d+ /Overwrite',
+  'Store MAtricks \\d+',
   `Label MAtricks \\d+ ${NAME}`,
   // Presets and recipes, layered layout (manual: keyword_store, keyword_label, edit-recipe-mode,
   // keyword_editrecipe, keyword_matricks "Assign MAtricks 4 At Cue 1 Part 0.1"), as read back on onPC 2.5.1.1.
-  'Store Preset \\d+\\.\\d+ /(?:Universal|Global) /Overwrite /NoConfirmation',
+  'Store Preset \\d+\\.\\d+ /(?:Universal|Global) /NoConfirmation',
   `Label Preset \\d+\\.\\d+ ${NAME}`,
   'EditRecipe',
   'Assign MAtricks \\d+ At Sequence \\d+ Cue \\d+ Part 0\\.\\d+',
@@ -93,8 +92,12 @@ export function scriptProblems(commands = []) {
     problems.push('The script must start with Preview On and end with Preview Off, so it never uses the live programmer.')
   }
   if (lines.filter((c) => c === 'EditRecipe').length % 2) problems.push('Pair each EditRecipe with a closing EditRecipe.')
+  const stores = new Set()
   const masters = new Set()
   for (const line of lines) {
+    const store = line.match(/^Store (Sequence \d+ Cue \d+|Preset \d+\.\d+|MAtricks \d+)\b/)?.[1]
+    if (store && stores.has(store)) problems.push(`Duplicate store for ${store}.`)
+    if (store) stores.add(store)
     const objectLabel = line.match(/^Label (?:Sequence|Master|MAtricks|Preset) [0-9.]+ "([^"]*)"$/i)
     if (objectLabel && !APP_LABEL.test(objectLabel[1])) {
       problems.push('Keep the DP prefix on stored objects so the build can be verified.')
@@ -217,7 +220,7 @@ export function checkTargets(dump, targets) {
   const unknown = []
   for (const { no, label } of targets.sequences) {
     if (no < first || no > last) unknown.push(`Sequence ${no} is outside the checked block ${first}–${last}.`)
-    else if (used.has(no) && !isOwnName(names.get(no), label)) {
+    else if (used.has(no)) {
       failed.push(`Sequence ${no} already holds ${names.has(no) ? `"${names.get(no)}"` : 'something'}.`)
     }
   }
@@ -225,22 +228,20 @@ export function checkTargets(dump, targets) {
   const mats = dump.mat ? new Map(dump.mat.map((m) => [m.no, m.name])) : null
   for (const { no, label } of targets.matricks || []) {
     if (!mats) unknown.push(`MAtricks ${no} could not be read.`)
-    // The pool has a fixed number of slots: a store past it fails, and the reader sees nothing there.
+    // The reader reports MaxCount, including slots beyond the current allocation.
     else if (!dump.matSize) unknown.push(`The size of the MAtricks pool was not read, so MAtricks ${no} is not known to exist.`)
     else if (no > dump.matSize) failed.push(`MAtricks ${no} cannot exist: the MAtricks pool ends at ${dump.matSize}.`)
     else if (no < first || no > last) unknown.push(`MAtricks ${no} is outside the checked block ${first}–${last}.`)
-    else if (mats.has(no) && !isOwnName(mats.get(no), label)) failed.push(`MAtricks ${no} already holds "${mats.get(no)}".`)
+    else if (mats.has(no)) failed.push(`MAtricks ${no} already holds "${mats.get(no)}".`)
   }
   for (const { no, label } of targets.speedMasters) {
     const master = (dump.speed || []).find((m) => m.no === no)
     if (!master) unknown.push(`Speed master ${no} could not be read.`)
-    else if (isOwnName(master.name, label)) continue
     else if (!(master.refs === 0 && DEFAULT_SPEED_NAME.test(master.name))) failed.push(`Speed master ${no} is in use (${master.name}, used ${master.refs} times).`)
     else if (typeof master.fader !== 'number') unknown.push(`The level of speed master ${no} (${master.name}) was not read.`)
     else if (!speedMasterUntouched(master)) failed.push(`Speed master ${no} (${master.name}) has been moved (level ${master.fader}), so something may use it.`)
   }
-  const owned = new Set(targets.sequences.filter(({ no, label }) => isOwnName(names.get(no), label)).map(row => row.no))
-  // The app's own presets: an empty slot or the app's label, in pools the reader read (`presets`).
+  // A DP label is never evidence that a preset can be replaced.
   for (const { no, label } of targets.presets || []) {
     const [pool, index] = no.split('.').map(Number)
     if (!dump.presets) unknown.push(`Preset ${no} could not be read.`)
@@ -248,10 +249,8 @@ export function checkTargets(dump, targets) {
     else if (index < first || index > last) unknown.push(`Preset ${no} is outside the checked block ${first}–${last}.`)
     else {
       const there = dump.presets.find((p) => p.pool === pool && p.no === index)
-      if (there && !(isOwnName(there.name, label) || (label != null && isOwnPresetName(label) && isOwnPresetName(there.name)))) {
+      if (there) {
         failed.push(`Preset ${no} already holds "${there.name}".`)
-      } else if (there && !privatePreset(there, owned)) {
-        unknown.push(`Preset ${no} has shared or unreadable references. Choose another start number or check the preset on the console.`)
       }
     }
   }

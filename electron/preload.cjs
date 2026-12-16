@@ -2,8 +2,14 @@ const { contextBridge, ipcRenderer } = require('electron')
 
 contextBridge.exposeInMainWorld('electronAPI', {
   djInterfaces: () => ipcRenderer.invoke('djlink:interfaces'),
-  djStart: address => ipcRenderer.invoke('djlink:start', address),
-  djStop: () => ipcRenderer.invoke('djlink:stop'),
+  djStart: (address, generation) => ipcRenderer.invoke('djlink:start', address, generation),
+  djStop: generation => ipcRenderer.invoke('djlink:stop', generation),
+  djTracks: (enabled, generation) => ipcRenderer.invoke('djlink:tracks', enabled, generation),
+  onDjTrack: cb => {
+    const listener = (_, state) => cb(state)
+    ipcRenderer.on('djlink:track', listener)
+    return () => ipcRenderer.removeListener('djlink:track', listener)
+  },
   onDjState: cb => {
     const listener = (_, state) => cb(state)
     ipcRenderer.on('djlink:state', listener)
@@ -36,6 +42,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
   fileSave: (opts) => ipcRenderer.invoke('file:save', opts),
 
   // Profile persistence
+  setSaveEnabled: enabled => ipcRenderer.send('setup:can-save', enabled),
+  onSaveSetup: callback => {
+    const listener = () => callback()
+    ipcRenderer.on('setup:save', listener)
+    return () => ipcRenderer.removeListener('setup:save', listener)
+  },
   profileSave: (opts) => ipcRenderer.invoke('profile:save', opts),
   profileLoad: (opts) => ipcRenderer.invoke('profile:load', opts),
   profileList: () => ipcRenderer.invoke('profile:list'),

@@ -2,14 +2,14 @@
  * Live layout — a Layout on the console that shows what Disco Pilot is doing
  * and lets the operator steer it from the console screen.
  *
- * Console side: one plugin ("DiscoPilot") stored in the show. It builds a
+ * Console side: one plugin ("DiscoPilotDinner") stored in the show. It builds a
  * Layout of tiles; every tile has its own appearance (its colour) and custom
  * text. Press tiles are macros that call the plugin, which sends the press
  * straight to the app as an OSC message over UDP (`/dp/press`), so the
  * console needs no OSC output line.
  *
  * App side: the dashboard sends the tile states as one command
- * (`Plugin DiscoPilot "s …"`), only when something changed, plus the whole
+ * with a session ID and frame number, only when something changed, plus the whole
  * picture every few seconds so a restarted console catches up. The plugin
  * turns the App tile red when those stop arriving.
  *
@@ -25,6 +25,7 @@
 import { GENRES } from './commands.js'
 
 export const LIVE_PORT = 9124 // shared with the show import (reader.js)
+export const SYNC_ADDRESS = '/dp/synced'
 export const PRESS_ADDRESS = '/dp/press'
 
 const plainAddress = (a) => String(a ?? '').trim().toLowerCase().replace(/^::ffff:/, '')
@@ -110,7 +111,7 @@ export const TILES = (() => {
 
 /** The console font is Latin-1 and the text travels inside a quoted command. */
 function tileText(text) {
-  return String(text ?? '').replace(/[^\x20-\x7e\xa0-\xff]/g, '').replace(/["|\\]/g, '').trim().slice(0, 24)
+  return String(text ?? '').replace(/[^\x20-\x7e\xa0-\xff]/g, '').replace(/["|;\\]/g, '').trim().slice(0, 24)
 }
 
 /**
@@ -187,13 +188,36 @@ export function statusCommand(states, previous = [], { full = false, host = '', 
   return `Plugin ${legacy ? 'DiscoPilot' : PLUGIN_NAME} "${head}${parts.join('|')}"`
 }
 
+// Each frame is self-contained, so dropped datagrams and queue clears cannot
+// leave one tile stuck. The plugin compares each property before writing it.
+export function syncCommand(states, { token, session, frame, host, port = LIVE_PORT }) {
+  if (typeof token !== 'string' || !/^\w{1,40}$/.test(token) || !/^[a-f0-9]{32}$/.test(session) ||
+      !Number.isSafeInteger(frame) || frame < 1 || states.length !== TILES.length ||
+      !/^\d{1,3}(?:\.\d{1,3}){3}$/.test(host) || host.split('.').some(n => +n > 255) ||
+      !Number.isInteger(port) || port < 1 || port > 65535) throw Error('Invalid layout sync settings.')
+  const list = states.map((state, index) => `${index + 1}.${state}`).join('|')
+  return `Plugin '${PLUGIN_NAME}' "sync ${token} ${session} ${frame} ${host} ${port} ${list}"`
+}
+
+// An explicit setup check paints only a test card. It never arms the show
+// or starts forwarding button presses from the console.
+export function layoutTestCommand(record, host, session) {
+  const states = layoutTiles(record.available).map(t => {
+    if (t.id === 'app') return `${COLORS.on}.SYNC TEST OK`
+    if (t.id === 'look') return `${COLORS.warn}.DISARMED`
+    return `${COLORS.idle}.${t.label}`
+  })
+  return syncCommand(states, { token: record.token, session, frame: 1, host }).replace('"sync ', '"test ')
+}
+
 /**
  * Carry out a tile press. `controls` is the dashboard's own set of actions,
  * so a press on the console and a click in the app are the same thing.
  * @returns {boolean} whether the action was known
  */
 export function applyPress(action, controls) {
-  const [kind, arg] = String(action ?? '').trim().split(':')
+  if (!action || !TILES.some(t => t.action === action)) return false
+  const [kind, arg] = action.split(':')
   if (kind === 'auto') controls.unlockGenre()
   else if (kind === 'lock' && GENRES.includes(arg)) controls.lockGenre(arg)
   else if (kind === 'next') controls.nextLook()
@@ -218,6 +242,10 @@ export function layoutTiles(available) {
   })
 }
 
+// One empty macro backs all read-only cells. Never append MA objects from Lua.
+export const layoutMacroCount = available => 1 + layoutTiles(available).filter(t => t.action).length
+const layerMask = available => LAYERS.map(key => !available || available.includes(key) ? 1 : 0).join('')
+
 function luaTiles(available) {
   const rows = layoutTiles(available).map((t) => `{'${t.id}','${t.label}','${t.action}',${t.x},${t.y},${t.w},${t.h}}`)
   return `{${rows.join(',')}}`
@@ -228,107 +256,61 @@ local HOST, PORT = '@HOST@', @PORT@
 local TILES = @TILES@
 local COLORS = @COLORS@
 local LAYOUT_NAME, PREFIX = 'Disco Pilot Dinner', 'DPD '
-local QT, NUL = string.char(34), string.char(0)
-local cache = nil
-local lastSeen, watching = 0, false
+local QT, NUL = string.char(39), string.char(0)
+local lastSeen, watching, session, frame, press = 0, false, nil, 0, 0
 
 local function pad(s) return s .. string.rep(NUL, 4 - s:len() % 4) end
-
 local function send(address, text)
-  local ok, socket = pcall(require, 'socket')
-  if not ok then ErrPrintf('Disco Pilot: no network library on this console') return end
-  local udp = socket.udp()
-  udp:sendto(pad(address) .. pad(',s') .. pad(text), HOST, PORT)
+  local udp = assert(require('socket').udp())
+  local n, err = udp:sendto(pad(address) .. pad(',s') .. pad(text), HOST, PORT)
   udp:close()
-end
-
-local function byName(pool, name)
-  for _, o in ipairs(pool:Children()) do
-    if o.Name == name then return o end
-  end
-  return nil
-end
-
-local function find()
-  if cache and IsObjectValid(cache.layout) then return cache end
-  cache = nil
-  local layout = byName(DataPool().Layouts, LAYOUT_NAME)
-  if not layout then return nil end
-  local found = { layout = layout, elements = layout:Children(), apps = {} }
-  local wanted = {}
-  for i = 1, rawlen(TILES) do wanted[PREFIX .. 'tile ' .. i] = i end
-  for _, a in ipairs(ShowData().Appearances:Children()) do
-    local i = wanted[a.Name]
-    if i then found.apps[i] = a end
-  end
-  cache = found
-  return found
-end
-
-local function paint(found, i, color, text)
-  local app, element, rgb = found.apps[i], found.elements[i], COLORS[color]
-  if app and rgb then
-    app.BackR, app.BackG, app.BackB, app.BackAlpha = rgb[1], rgb[2], rgb[3], 255
-  end
-  if element and text and text ~= '' then element.CustomTextText = text end
-end
-
-local function appTile()
-  for i, t in ipairs(TILES) do
-    if t[1] == 'app' then return i end
-  end
-end
-
-local function watch()
-  if os.time() - lastSeen > 25 then
-    watching = false
-    local found = find()
-    if found then paint(found, appTile(), 4, 'APP LOST') end
-    return
-  end
-  Timer(watch, 5, 1)
-end
-
-local function status(list)
-  lastSeen = os.time()
-  if not watching then
-    watching = true
-    Timer(watch, 5, 1)
-  end
-  local found = find()
-  if not found then return end
-  for entry in list:gmatch('[^|]+') do
-    local i, color, text = entry:match('^(%d+)%.(%d+)%.(.*)$')
-    if i then paint(found, tonumber(i), tonumber(color), text) end
-  end
-end
-
-local function freeBlock(pool, from, count)
-  local used = {}
-  for _, o in ipairs(pool:Children()) do used[o.No] = true end
-  local start = math.max(1, from)
-  local i = start
-  while i < start + count do
-    if used[i] then
-      start = i + 1
-      i = start
-    else
-      i = i + 1
-    end
-  end
-  return start
+  assert(n, err)
 end
 
 local function run(command)
   local result = Cmd(command)
-  if result ~= 'OK' then error(command .. ': ' .. tostring(result)) end
+  assert(result == 'OK', command .. ': ' .. tostring(result))
+end
+
+local function number(o) return o and tonumber(tostring(o.No)) end
+local function handle(h)
+  if type(h) == 'string' then h = StrToHandle(h) end
+  if h and IsObjectValid(h) then return h end
+end
+
+local function lookup(kind, no)
+  local h = GetObject(kind .. ' ' .. no)
+  if h and IsObjectValid(h) then
+    assert(number(h) == no, 'Unexpected ' .. kind .. ' number')
+    return h
+  end
+end
+
+local function store(kind, no)
+  local addr = kind .. ' ' .. no
+  assert(not lookup(kind, no), addr .. ' occupied')
+  run('Store ' .. addr .. ' /NoConfirmation')
+  return assert(lookup(kind, no), 'Missing ' .. addr)
+end
+
+local function freeBlock(pool, from, count)
+  local used = {}
+  for _, o in ipairs(pool:Children()) do used[number(o)] = true end
+  local start = math.max(1, from)
+  local i = start
+  while i < start + count do
+    if used[i] then start = i + 1 end
+    i = i + 1
+  end
+  assert(i - 1 <= pool:MaxCount(), 'No free block in ' .. pool.Name)
+  return start
 end
 
 local function check(pool, names, deleting)
   local seen = {}
   for _, o in ipairs(pool:Children()) do
     if names[o.Name] then
-      assert(deleting and not seen[o.Name] and names[o.Name] == o.No, 'Object conflict: ' .. o.Name)
+      assert(deleting and not seen[o.Name] and names[o.Name] == number(o), 'Object conflict: ' .. o.Name)
       seen[o.Name] = true
     end
   end
@@ -337,23 +319,105 @@ local function check(pool, names, deleting)
   end
 end
 
-local function preflight(deleting, L, M, A)
-  local macroNames, appNames = {}, {}
-  local nextMacro = M
+local function preflight(existing, L, M, A)
+  local macroNames, appNames = { [PREFIX .. 'display'] = M }, {}
+  local nextMacro = M + 1
   for i, t in ipairs(TILES) do
     appNames[PREFIX .. 'tile ' .. i] = A + i - 1
     if t[3] ~= '' then macroNames[PREFIX .. t[1]] = nextMacro nextMacro = nextMacro + 1 end
   end
-  check(DataPool().Layouts, { [LAYOUT_NAME] = L }, deleting)
-  check(DataPool().Macros, macroNames, deleting)
-  check(ShowData().Appearances, appNames, deleting)
+  check(DataPool().Layouts, { [LAYOUT_NAME] = L }, existing)
+  check(DataPool().Macros, macroNames, existing)
+  check(ShowData().Appearances, appNames, existing)
   return nextMacro - 1, A + rawlen(TILES) - 1
 end
 
+local function command(action)
+  return 'Plugin ' .. QT .. '@NAME@' .. QT .. ' ' .. QT .. 'p @TOKEN@ ' .. action .. QT
+end
+
+local function verifyMacro(m, t)
+  local lines = m:Children()
+  if t[3] == '' then
+    assert(m.Name == PREFIX .. 'display' and rawlen(lines) == 0, 'Display macro changed')
+  else
+    assert(m.Name == PREFIX .. t[1] and rawlen(lines) == 1 and lines[1]:Get('Command') == command(t[3]), 'Macro changed: ' .. t[1])
+  end
+end
+
+local function find()
+  local layout
+  for _, o in ipairs(DataPool().Layouts:Children()) do
+    if o.Name == LAYOUT_NAME then assert(not layout, 'Duplicate layout name') layout = o end
+  end
+  if not layout then return end
+  local kids = layout:Children()
+  assert(rawlen(kids) == rawlen(TILES), 'Unexpected layout element count')
+  local found = {layout = layout, elements = {}, apps = {}, macros = {}}
+  for _, e in ipairs(kids) do
+    local a = assert(handle(e.APPEARANCE), 'Missing appearance at element ' .. number(e))
+    local i = tonumber(a.Name:match('^DPD tile (%d+)$'))
+    assert(i and TILES[i] and not found.elements[i], 'Unexpected appearance: ' .. a.Name)
+    local m = assert(handle(e.OBJECT), 'Missing macro at tile ' .. i)
+    verifyMacro(m, TILES[i])
+    found.elements[i], found.apps[i], found.macros[i] = e, a, m
+  end
+  local M, A = number(found.macros[1]), number(found.apps[1])
+  local nextMacro = M
+  for i, t in ipairs(TILES) do
+    if t[3] ~= '' then nextMacro = nextMacro + 1 end
+    assert(number(found.macros[i]) == (t[3] == '' and M or nextMacro) and number(found.apps[i]) == A + i - 1, 'Tile assignment changed: ' .. t[1])
+  end
+  found.L, found.M, found.A = number(layout), M, A
+  return found
+end
+
+local function paint(found, i, color, text)
+  local a, e, rgb = found.apps[i], found.elements[i], COLORS[color]
+  if not text or text == '' then text = TILES[i][2] end
+  if e.CUSTOMTEXTTEXT ~= text then e.CUSTOMTEXTTEXT = text end
+  if a.BACKR ~= rgb[1] then a.BACKR = rgb[1] end
+  if a.BACKG ~= rgb[2] then a.BACKG = rgb[2] end
+  if a.BACKB ~= rgb[3] then a.BACKB = rgb[3] end
+  if a.BACKALPHA ~= 255 then a.BACKALPHA = 255 end
+  assert(e.CUSTOMTEXTTEXT == text and tonumber(a.BACKR) == rgb[1] and tonumber(a.BACKG) == rgb[2] and tonumber(a.BACKB) == rgb[3] and tonumber(a.BACKALPHA) == 255, 'Could not paint tile ' .. i)
+end
+
+local function watch()
+  if not watching then return end
+  if os.time() - lastSeen > 25 then
+    watching, session = false, nil
+    local found = find()
+    if found then paint(found, @APP_TILE@, 4, 'APP LOST') end
+    return
+  end
+  Timer(watch, 5, 1)
+end
+
+local function status(list, full, test)
+  local found = assert(find(), 'Layout missing')
+  local updates = {}
+  for entry in list:gmatch('[^|]+') do
+    local i, color, text = entry:match('^(%d+)%.(%d+)%.(.*)$')
+    i, color = tonumber(i), tonumber(color)
+    assert(TILES[i] and COLORS[color] and not updates[i], 'Invalid tile')
+    updates[i] = {color, text}
+  end
+  for i in ipairs(TILES) do
+    local u = updates[i]
+    if full then assert(u, 'Incomplete sync') end
+    if u then paint(found, i, u[1], u[2]) end
+  end
+  if test then lastSeen, watching, session = 0, false, nil return end
+  lastSeen = os.time()
+  if not watching then watching = true Timer(watch, 5, 1) end
+end
+
 local function remove(L, M, A)
-  assert(L and M and A, 'Removal needs a build record')
+  local found = assert(find(), 'Layout missing')
+  assert(found.L == L and found.M == M and found.A == A, 'Layout numbers changed')
   local lastM, lastA = preflight(true, L, M, A)
-  cache = nil
+  session, lastSeen, watching = nil, 0, false
   run('Delete Layout ' .. L .. ' /NoConfirmation')
   for i = M, lastM do run('Delete Macro ' .. i .. ' /NoConfirmation') end
   for i = A, lastA do run('Delete Appearance ' .. i .. ' /NoConfirmation') end
@@ -362,80 +426,103 @@ local function remove(L, M, A)
 end
 
 local function build(macroStart, appStart, layoutNo)
-  preflight(false, layoutNo, macroStart, appStart)
-  local count, presses = rawlen(TILES), 0
-  for _, t in ipairs(TILES) do
-    if t[3] ~= '' then presses = presses + 1 end
-  end
-  local macros, apps = DataPool().Macros, ShowData().Appearances
-  local M = freeBlock(macros, macroStart, presses)
-  local A = freeBlock(apps, appStart, count)
+  local last = preflight(false, layoutNo, macroStart, appStart)
+  local M = freeBlock(DataPool().Macros, macroStart, last - macroStart + 1)
+  local A = freeBlock(ShowData().Appearances, appStart, rawlen(TILES))
   local L = layoutNo
-  if L < 1 or DataPool().Layouts[L] then L = freeBlock(DataPool().Layouts, 1, 1) end
-
-  run('Store Layout ' .. L)
-  local layout = DataPool().Layouts[L]
+  if L < 1 or lookup('Layout', L) then L = freeBlock(DataPool().Layouts, 1, 1) end
+  assert(L <= DataPool().Layouts:MaxCount(), 'Layout number out of range')
+  assert(SelectionCount() == 0, 'Clear the fixture selection before installing')
+  local layout = store('Layout', L)
+  assert(rawlen(layout:Children()) == 0, 'New layout is not empty')
   layout.Name = LAYOUT_NAME
+  local display = store('Macro', M)
+  display.Name = PREFIX .. 'display'
   local macroNo = M
   for i, t in ipairs(TILES) do
     local appNo = A + i - 1
-    run('Store Appearance ' .. appNo)
-    local app, rgb = apps[appNo], COLORS[1]
+    local app = store('Appearance', appNo)
     app.Name = PREFIX .. 'tile ' .. i
-    app.BackR, app.BackG, app.BackB, app.BackAlpha = rgb[1], rgb[2], rgb[3], 255
-
-    local element
-    if t[3] == '' then
-      element = layout:Append()
-    else
-      run('Store Macro ' .. macroNo)
-      local macro = macros[macroNo]
-      macro.Name = PREFIX .. t[1]
-      macro:Append().Command = 'Plugin @NAME@ ' .. QT .. 'p ' .. t[3] .. QT
-      run('Assign Macro ' .. macroNo .. ' At Layout ' .. L)
-      element = layout:Children()[i]
+    local m = display
+    if t[3] ~= '' then
       macroNo = macroNo + 1
+      m = store('Macro', macroNo)
+      m.Name = PREFIX .. t[1]
+      if rawlen(m:Children()) == 0 then run('Store Macro ' .. macroNo .. ' /NoConfirmation') end
+      local line = assert(m:Children()[1], 'Missing macro line ' .. macroNo)
+      line:Set('Command', command(t[3]))
     end
-    element.PosX, element.PosY, element.Width, element.Height = t[4], t[5], t[6], t[7]
-    element.CustomTextText = t[2]
-    element.VisibilityObjectName = 'Hidden'
-    element.VisibilityBar = 'Hidden'
-    element.VisibilityValue = 'Hidden'
-    element.VisibilityIndicatorBar = 'Hidden'
-    run('Assign Appearance ' .. appNo .. ' At Layout ' .. L .. '.' .. i)
+    verifyMacro(m, t)
+    run('Assign Macro ' .. number(m) .. ' At Layout ' .. L)
+    local kids = layout:Children()
+    local e = kids[i]
+    assert(rawlen(kids) == i and e and number(handle(e.OBJECT)) == number(m), 'Macro not assigned at tile ' .. i)
+    e.POSX, e.POSY, e.WIDTH, e.HEIGHT = t[4], t[5], t[6], t[7]
+    e.CUSTOMTEXTTEXT = t[2]
+    e.CUSTOMTEXTSIZE, e.CUSTOMTEXTALIGNMENTH, e.CUSTOMTEXTALIGNMENTV = '14', 'Center', 'Center'
+    e.VISIBILITYOBJECTNAME, e.VISIBILITYBAR, e.VISIBILITYVALUE, e.VISIBILITYINDICATORBAR = false, false, false, false
+    run('Assign Appearance ' .. appNo .. ' At Layout ' .. L .. '.' .. number(e))
+    assert(number(handle(e.APPEARANCE)) == appNo, 'Appearance not assigned at tile ' .. i)
+    local rgb = COLORS[1]
+    app.BACKR, app.BACKG, app.BACKB, app.BACKALPHA = rgb[1], rgb[2], rgb[3], 255
   end
-  preflight(true, L, M, A)
-  local summary = string.format('%d %d %d %d %d', L, M, M + presses - 1, A, A + count - 1)
-  Printf('Disco Pilot: Layout %d, Macros %d-%d, Appearances %d-%d', L, M, M + presses - 1, A, A + count - 1)
-  send('@BUILT@', '@TOKEN@ ' .. summary)
+  return assert(find(), 'Missing layout')
 end
 
 local function Main(display, argument)
   local verb, rest = tostring(argument or 'build'):match('^(%S+)%s*(.*)$')
+  local request, ack = '@TOKEN@', nil
   local ok, problem = pcall(function()
     if verb == 'p' then
-      send('@PRESS@', rest)
+      local action = rest:match('^@TOKEN@ (.+)$')
+      if action and os.time() - lastSeen <= 25 then
+        press = press + 1
+        send('@PRESS@', session and (session .. ' ' .. press .. ' ' .. action) or action)
+      end
+    elseif verb == 'sync' or verb == 'test' then
+      local id, seq, host, port, list = rest:match('^@TOKEN@ (%w+) (%d+) ([%d.]+) (%d+) (.+)$')
+      if not id then return end
+      HOST, PORT = host, tonumber(port)
+      ack = id .. ' ' .. seq
+      seq = tonumber(seq)
+      if session == id and seq <= frame then return end
+      status(list, true, verb == 'test')
+      if verb == 'sync' then session, frame = id, seq end
+      send('@SYNC@', ack .. ' ok')
     elseif verb == 's' then
-      status(rest)
+      if not session then status(rest, false) end
     elseif verb == 'f' then
       local host, port, list = rest:match('^(%S+) (%d+) (.*)$')
-      if host then
-        HOST, PORT = host, tonumber(port)
-        status(list)
-      end
+      if host and not session then HOST, PORT = host, tonumber(port) status(list, true) end
     elseif verb == 'build' then
-      local m, a, l = rest:match('^(%d+) (%d+) (%d+)')
-      build(tonumber(m) or @MACROSTART@, tonumber(a) or @APPSTART@, tonumber(l) or 0)
+      local m, a, l, id, host, port, mask = rest:match('^(%d+) (%d+) (%d+) (%w+) ([%d.]+) (%d+) (%d+)$')
+      if id then
+        request, HOST, PORT = id, host, tonumber(port)
+        assert(mask == '@MASK@', 'Installed layer buttons differ from this setup')
+      else
+        m, a, l = rest:match('^(%d+) (%d+) (%d+)$')
+      end
+      assert(Programmer():Parent().Name ~= 'Preview', 'Leave Preview before installing')
+      local found = find()
+      local state = found and 'linked' or 'built'
+      if not found then found = build(tonumber(m) or @MACROSTART@, tonumber(a) or @APPSTART@, tonumber(l) or 0) end
+      local L, M, A = found.L, found.M, found.A
+      local lastM, lastA = preflight(true, L, M, A)
+      if state == 'built' then paint(found, @APP_TILE@, 3, 'WAITING FOR APP') end
+      local summary = string.format('%d %d %d %d %d', L, M, lastM, A, lastA)
+      Printf('Disco Pilot: Layout %d, Macros %d-%d, Appearances %d-%d', L, M, lastM, A, lastA)
+      send('@BUILT@', request .. ' ' .. state .. ' @TOKEN@ ' .. summary)
     elseif verb == 'remove_@TOKEN@' then
       local L, M, A = rest:match('^(%d+) (%d+) (%d+)$')
       remove(tonumber(L), tonumber(M), tonumber(A))
     else
-      ErrPrintf('Disco Pilot: unknown request %s', tostring(verb))
+      error('Unknown layout request')
     end
   end)
   if not ok then
     ErrPrintf('Disco Pilot: %s', tostring(problem))
-    if verb == 'build' or verb == 'remove_@TOKEN@' then send('@BUILT@', '@TOKEN@ error ' .. tostring(problem)) end
+    if ack then send('@SYNC@', ack .. ' error ' .. tostring(problem)) end
+    if verb == 'build' or verb == 'remove_@TOKEN@' then send('@BUILT@', request .. ' error ' .. tostring(problem)) end
   end
 end
 
@@ -443,7 +530,7 @@ return Main
 `
 
 function checkHost(host) {
-  if (!/^[\w.:-]+$/.test(String(host))) throw new Error('The reply address must be plain text.')
+  if (!/^[\w.:-]{1,64}$/.test(String(host))) throw new Error('The reply address must be plain text.')
   return String(host)
 }
 
@@ -458,6 +545,9 @@ export function pluginSource({ host = '127.0.0.1', port = LIVE_PORT, config = {}
     COLORS: `{${COLOR_RGB.map((c) => `{${c.join(',')}}`).join(',')}}`,
     NAME: PLUGIN_NAME,
     PRESS: PRESS_ADDRESS,
+    SYNC: SYNC_ADDRESS,
+    APP_TILE: TILES.findIndex(t => t.id === 'app') + 1,
+    MASK: layerMask(live.available),
     BUILT: BUILT_ADDRESS,
     MACROSTART: Math.max(1, Math.floor(Number(live.macroStart) || DEFAULT_LIVE_CONFIG.macroStart)),
     APPSTART: Math.max(1, Math.floor(Number(live.appearanceStart) || DEFAULT_LIVE_CONFIG.appearanceStart)),
@@ -469,7 +559,7 @@ export function pluginXml(token) {
   return [
     '<?xml version="1.0" encoding="UTF-8"?>',
     '<GMA3 DataVersion="2.0.0.0">',
-    `  <UserPlugin Name="${PLUGIN_NAME}" Author="Disco Pilot" Version="1.0.0.0">`,
+    `  <UserPlugin Name="${PLUGIN_NAME}" Author="Disco Pilot" Version="2.0.0.0">`,
     `    <ComponentLua Name="${PLUGIN_NAME}" FileName="${pluginFile(token)}.lua" />`,
     '  </UserPlugin>',
     '</GMA3>',
@@ -479,7 +569,11 @@ export function pluginXml(token) {
 
 export function buildCommand(config = {}) {
   const live = { ...DEFAULT_LIVE_CONFIG, ...config }
-  const n = (value) => Math.max(0, Math.floor(Number(value) || 0))
+  const n = value => {
+    const number = Number(value)
+    if (!Number.isInteger(number) || number < 0 || number > 9999) throw Error('Use whole layout pool numbers from 0 to 9999.')
+    return number
+  }
   return `Plugin ${PLUGIN_NAME} "build ${n(live.macroStart) || 1} ${n(live.appearanceStart) || 1} ${n(live.layout)}"`
 }
 
@@ -487,70 +581,93 @@ export function removeCommand(record) {
   const numbers = [record?.layout, record?.macros?.[0], record?.appearances?.[0]]
   if (!numbers.every((n) => Number.isSafeInteger(n) && n > 0)) throw Error('Missing layout build record.')
   if (!/^\w{1,40}$/.test(record.token)) throw Error('Missing layout identifier.')
-  return `Plugin ${record.plugin === PLUGIN_NAME ? PLUGIN_NAME : 'DiscoPilot'} "remove_${record.token} ${numbers.join(' ')}"`
+  const name = record.protocol === 2 ? `'${PLUGIN_NAME}'` : record.plugin === PLUGIN_NAME ? PLUGIN_NAME : 'DiscoPilot'
+  return `Plugin ${name} "remove_${record.token} ${numbers.join(' ')}"`
 }
 
-/**
- * Lua that runs on the console once the plugin source has arrived in DP_SRC:
- * writes the two plugin files into the console's plugin folder and imports
- * them only when no previous plugin or files exist.
- */
+// Each upload owns a separate staging buffer. Import never reuses a filename
+// or an occupied slot. A compatible plugin can re-link after lost replies,
+// profile changes or explicit layout removal without importing it a second time.
 const INSTALLER_LUA = String.raw`
-local src = table.concat(DP_SRC) DP_SRC = nil
-assert(string.len(src) == @SIZE@)
-local dir = GetPath(Enums.PathType.CustomPluginLibrary, true) .. GetPathSeparator()
-local slot, used = 1, {}
-for _, p in ipairs(DataPool().Plugins:Children()) do
-  assert(p.Name ~= '@NAME@', 'Plugin already installed')
+local src, file, xml, request = ...
+@SHOW_GUARD@
+assert(Programmer():Parent().Name ~= 'Preview', 'Leave Preview before installing')
+local plugins = DataPool().Plugins
+local slot, used, existing = 1, {}, nil
+local q = string.char(34)
+local function compatible(p)
+  return p.Name == '@NAME@' and p.Author == 'Disco Pilot' and p.Version == '2.0.0.0' and rawlen(p:Children()) == 1 and p:Children()[1].Name == '@NAME@'
+end
+for _, p in ipairs(plugins:Children()) do
+  if p.Name:lower() == string.lower('@NAME@') then
+    assert(not existing and compatible(p), 'Conflicting or older @NAME@ plugin. Existing plugin kept.')
+    existing = p.No
+  end
   used[p.No] = true
 end
-while used[slot] do slot = slot + 1 end
-for _, ext in ipairs({'.lua','.xml'}) do
-  local f = io.open(dir .. '@FILE@' .. ext, 'r')
-  if f then f:close() error('File already exists') end
+if existing then
+  slot = existing
+else
+  assert(SelectionCount() == 0, 'Clear the fixture selection before installing')
+  for _,o in ipairs(DataPool().Layouts:Children()) do assert(o.Name ~= 'Disco Pilot Dinner', 'Layout already exists without its plugin') end
+  while used[slot] do slot = slot + 1 end
+  assert(slot <= plugins:MaxCount() and not GetObject('Plugin ' .. slot), 'No free plugin slot')
+  assert(load(src))
+  local dir = GetPath(Enums.PathType.CustomPluginLibrary, true) .. GetPathSeparator()
+  for _, ext in ipairs({'.lua','.xml'}) do
+    local f = io.open(dir .. file .. ext, 'r')
+    if f then f:close() error('File already exists') end
+  end
+  local function write(ext, text)
+    local f = assert(io.open(dir .. file .. ext, 'w'))
+    assert(f:write(text)) assert(f:close())
+  end
+  write('.lua', src)
+  write('.xml', (xml:gsub(string.char(39), q)))
+  assert(Cmd('Import Plugin Library ' .. q .. file .. '.xml' .. q .. ' At Plugin ' .. slot) == 'OK', 'Plugin import failed')
 end
-local function write(ext, text)
-  local f = assert(io.open(dir .. '@FILE@' .. ext, 'w'))
-  assert(f:write(text)) assert(f:close())
-end
-local q = string.char(34)
-write('.lua', src)
-write('.xml', ([[@XML@]]):gsub(string.char(39), q))
-assert(Cmd('Import Plugin Library ' .. q .. '@FILE@.xml' .. q .. ' At Plugin ' .. slot) == 'OK')
-assert(DataPool().Plugins[slot].Name == '@NAME@')
-Cmd('Plugin ' .. slot .. ' ' .. q .. '@BUILD@' .. q)
+local imported = assert(GetObject('Plugin ' .. slot), 'Plugin did not load')
+assert(compatible(imported), 'Check imported plugin in slot ' .. slot)
+assert(Cmd('Plugin ' .. slot .. ' ' .. q .. request .. q) == 'OK', 'Could not start layout plugin')
 `
 
 const flatten = (lua) => lua.trim().replace(/\s*\n\s*/g, ' ')
 const SOURCE_PIECE = 900
+const bytes = s => new TextEncoder().encode(s)
 
-/**
- * Command-line commands that install the plugin on the console and build the
- * layout. Same transport as the show reader: the source goes over in pieces.
- */
-export function installCommands({ host, port = LIVE_PORT, config = {} } = {}) {
+export function installCommands({ host = '127.0.0.1', port = LIVE_PORT, config = {}, show } = {}) {
+  if (!/^\d{1,3}(?:\.\d{1,3}){3}$/.test(host) || host.split('.').some(n => +n > 255) ||
+      !Number.isInteger(port) || port < 1 || port > 65535) throw Error('Use a valid IPv4 reply address and UDP port.')
+  const file = pluginFile(config.token)
+  const token = config.token || 'manual'
+  const buffer = 'DP_LAYOUT_' + token
   const source = flatten(pluginSource({ host, port, config }))
   const xml = pluginXml(config.token).replace(/"/g, "'").replace(/\n/g, ' ')
-  const installer = flatten(INSTALLER_LUA).replace(/@FILE@/g, pluginFile(config.token)).replace(/@NAME@/g, PLUGIN_NAME).replace('@XML@', xml)
-    .replace('@SIZE@', String(new TextEncoder().encode(source).length))
-    .replace('@BUILD@', buildCommand(config).split('"')[1])
-  const token = config.token || 'manual'
-  // Keep the error reporter separate so each command fits on the console.
-  const report = flatten(`
-    DP_SRC={}
-    DP_FAIL=function(reason)
-      local z=string.char(0)
-      local function pad(s) return s .. string.rep(z,4-s:len()%4) end
+  const guard = show ? `assert(Root().ManetSocket.Showfile == string.char(${bytes(show).join(',')}), 'Console show changed')` : ''
+  const installer = flatten(INSTALLER_LUA).replaceAll('@NAME@', PLUGIN_NAME).replace('@SHOW_GUARD@', guard)
+  const request = `${buildCommand(config).split('"')[1]} ${token} ${checkHost(host)} ${Number(port)} ${layerMask(config.available)}`
+  const commands = [`Lua "${buffer}={}"`]
+  const payload = installer + source
+  for (let i = 0; i < payload.length; i += SOURCE_PIECE) {
+    commands.push(`Lua "${buffer}[${1 + i / SOURCE_PIECE}]=[==[${payload.slice(i, i + SOURCE_PIECE)}]==]"`)
+  }
+  const finish = flatten(`
+    local ok,err=pcall(function()
+      local t=table.concat(${buffer})
+      assert(t:len()==${bytes(payload).length},'Incomplete layout transfer. Try again.')
+      local n=${bytes(installer).length}
+      assert(load(t:sub(1,n)))(t:sub(n+1),'${file}',[[${xml}]],'${request}')
+    end)
+    ${buffer}=nil
+    if not ok then
+      local function pad(s) return s .. string.rep(string.char(0),4-s:len()%4) end
       local udp=require('socket').udp()
-      udp:sendto(pad('${BUILT_ADDRESS}') .. pad(',s') .. pad('${token} error ' .. tostring(reason)), '${checkHost(host ?? '127.0.0.1')}', ${Number(port) || LIVE_PORT})
+      udp:sendto(pad('${BUILT_ADDRESS}') .. pad(',s') .. pad('${token} error ' .. tostring(err)), '${host}', ${Number(port)})
       udp:close()
     end
   `)
-  const commands = [`Lua "${report}"`]
-  for (let i = 0; i < source.length; i += SOURCE_PIECE) {
-    commands.push(`Lua "DP_SRC[${1 + i / SOURCE_PIECE}]=[==[${source.slice(i, i + SOURCE_PIECE)}]==]"`)
-  }
-  commands.push(`Lua "local ok,e=pcall(function() ${installer} end) if not ok then DP_FAIL(e) end DP_FAIL=nil"`)
+  commands.push(`Lua "${finish}"`)
+  if (commands.some(c => bytes(c).length > 1500)) throw Error('Layout command too long.')
   return commands
 }
 
@@ -560,4 +677,13 @@ export function parseBuilt(text) {
   if (n.length !== 5 || n.some((x) => !Number.isSafeInteger(x) || x < 1)) return null
   if (n[2] < n[1] || n[4] < n[3]) return null
   return { layout: n[0], macros: [n[1], n[2]], appearances: [n[3], n[4]] }
+}
+
+export function parseLayoutReply(payload, available) {
+  const match = /^(built|linked) (\w{1,40}) (\d+ \d+ \d+ \d+ \d+)$/.exec(payload)
+  if (!match) return null
+  const built = parseBuilt(match[3])
+  if (!built || built.macros[1] - built.macros[0] + 1 !== layoutMacroCount(available) ||
+      built.appearances[1] - built.appearances[0] + 1 !== TILES.length) return null
+  return { ...built, token: match[2], protocol: 2, plugin: PLUGIN_NAME, available, linked: match[1] === 'linked' }
 }

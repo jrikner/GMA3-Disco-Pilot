@@ -20,12 +20,12 @@ export default function Preflight({session, control}) {
   const {show, pending, interrupted, problem} = control.state
   const rows = [
     ['Show', current ? 'pass':'unknown', show || 'Verify the console'],
-    ['Socket', socket.ready ? 'pass':'blocked',socket.ready ? socket.host+' · '+socket.port+' '+cmdAddress(socket.prefix) : 'Disconnected'],
-    ['Reply',current ? 'pass':age == null ? 'unknown':'blocked',age == null ? 'No current verification' : age+' ms'],
-    ['Preview and targets',current && control.canArm ? 'pass':'unknown','Recipe build and preset references'],
-    ['Ownership',session.buildInventory ? 'warning':'unknown',session.buildInventory ? 'Local record only':'No local record'],
+    ['Console connection', socket.ready ? 'pass':'blocked',socket.ready ? socket.host+' · '+socket.port+' '+cmdAddress(socket.prefix) : 'Disconnected'],
+    ['Last reply',current ? 'pass':age == null ? 'unknown':'blocked',age == null ? 'No current verification' : age+' ms'],
+    ['Preview and targets',current && (control.canArm || control.armed) ? 'pass':'unknown','Recipe build and preset references'],
+    ['Build record',session.buildInventory ? 'warning':'unknown',session.buildInventory ? 'Local record only':'No local record'],
     ['Rig',session.fixtureGroups?.length ? 'warning':'unknown','Confirm capabilities in Design'],
-    ['Audio',live.isCapturing ? live.isSilent || live.noSignal ? 'warning':'pass':'blocked',live.audioError || (live.isCapturing ? live.isSilent ? 'Silent':'Monitoring' : 'Unavailable')],
+    ['Audio',live.audioError ? 'blocked' : !live.isCapturing ? 'unknown' : live.isSilent || live.noSignal ? 'warning':'pass',live.audioError || (live.isCapturing ? live.noSignal ? 'No input signal' : live.isSilent ? 'Silent':'Monitoring' : 'Listening stopped')],
     ['DJ timing',live.source === 'link' ? 'pass':'unknown',live.source === 'link' ? 'Passive listener':'Audio or manual timing'],
     ['Queue',oldestMs > 500 ? 'warning':'pass',depth+' queued · oldest '+oldestMs+' ms · '+perSecond+' dispatches/s'],
     ['Renderer',lag > 250 ? 'warning':'pass',Math.round(lag)+' ms timer delay'],
@@ -34,12 +34,11 @@ export default function Preflight({session, control}) {
   ]
   return <>
     <h3>Show preflight</h3>
-    <p>Read-only indicators. Verify and ARM remain separate. Use Home to compare and restore saved setups.</p>
+    <p> {control.armed ? 'Output is armed. Use DISARM to stop sending.' : control.listening ? 'Desk control is active. Resume Preview to return to rehearsal.' : control.blocked || (control.canArm ? 'Console verified. ARM sends the current look.' : 'Use Verify Console on the playback screen to check the show and its targets.')}</p>
     <table><tbody>{rows.map(([name,status,detail]) => <tr key={name}>
       <th scope="row">{name}</th><td data-status={status}>{status}</td><td>{detail}</td>
     </tr>)}</tbody></table>
     {problem && <p role="alert">{problem}</p>}
     <p>Takeover disarms automatic output and releases tracked effects. Ordinary looks can remain on the desk.</p>
-    <button disabled={!control.armed} onClick={() => control.takeOver()}>Take over at console</button>
   </>
 }

@@ -51,7 +51,7 @@ export async function startCapture(deviceId = null) {
     if (audioContext.state === 'suspended') {
       await audioContext.resume()
     }
-    return { audioContext, sourceNode }
+    return { audioContext, sourceNode: inputGainNode, rawSourceNode: sourceNode, stream: micStream }
   }
 
   // Keep the chosen input. Repeating an identical denied request cannot
@@ -79,7 +79,7 @@ export async function startCapture(deviceId = null) {
   inputGainNode.connect(silentMonitorNode)
   silentMonitorNode.connect(audioContext.destination)
 
-  return { audioContext, sourceNode: inputGainNode, rawSourceNode: sourceNode }
+  return { audioContext, sourceNode: inputGainNode, rawSourceNode: sourceNode, stream }
 }
 
 export async function stopCapture() {
@@ -88,12 +88,13 @@ export async function stopCapture() {
     micStream = null
   }
   if (audioContext) {
-    await audioContext.close()
+    const closing = audioContext
     audioContext = null
     sourceNode = null
     inputGainNode = null
     silentMonitorNode = null
     currentDeviceId = null
+    if (closing.state !== 'closed') await closing.close()
   }
 }
 

@@ -1,29 +1,30 @@
-/* Design tokens: macOS dark system palette. Dark only — this runs in a lighting booth. */
+/* Keep output states independent from the selection colour. */
 :root {
   color-scheme: dark;
-
   --bg: #1c1c1e;
-  --sidebar: #232325;
-  --surface: #2c2c2e;
-  --surface-2: #3a3a3c;
-  --inset: #161618;
-  --separator: rgba(255, 255, 255, 0.1);
-
-  --label: rgba(255, 255, 255, 0.92);
-  --label-2: rgba(235, 235, 245, 0.62);
-  --label-3: rgba(235, 235, 245, 0.4); /* placeholders and disabled only */
-
-  --accent: #0a84ff;
-  --accent-soft: rgba(10, 132, 255, 0.2);
-  --green: #30d158;
-  --green-soft: rgba(48, 209, 88, 0.16);
-  --orange: #ff9f0a;
-  --orange-soft: rgba(255, 159, 10, 0.14);
-  --red: #ff453a;
-  --red-soft: rgba(255, 69, 58, 0.16);
-
+  --sidebar: #27272b;
+  --surface: #2a2a2d;
+  --surface-2: #353539;
+  --inset: #1c1c1f;
+  --separator: #454549;
+  --control: #414145;
+  --key-edge: #ffffff10;
+  --key-shadow: 0 1px 2px #0002;
+  --label: #f5f5f7;
+  --label-2: #c4c4cb;
+  --label-3: #aeaeb6;
+  --accent: #73baff;
+  --action: #0067d5;
+  --accent-ink: white;
+  --accent-soft: #1c3959;
+  --green: #70e59c;
+  --green-soft: #163828;
+  --orange: #ffc078;
+  --orange-soft: #412e1a;
+  --red: #ff918b;
+  --red-soft: #4a2224;
   --radius: 10px;
-  --radius-s: 6px;
+  --radius-s: 7px;
   --mono: ui-monospace, 'SF Mono', Menlo, monospace;
 }
 
@@ -41,11 +42,25 @@ body {
 
 button, input, select, textarea { font: inherit; color: inherit; }
 input, textarea { user-select: text; }
-button:disabled { opacity: 0.4; cursor: default; }
+button:enabled, select:enabled, input:is([type=checkbox],[type=radio]):enabled { cursor: pointer; }
+input { accent-color: #3999ff; caret-color: var(--accent); }
+::selection { background: #275b94; color: white; }
+svg { flex: none; }
+dialog {
+  margin: auto;
+  padding: 22px;
+  color: var(--label);
+  background: var(--sidebar);
+  border: none;
+  border-radius: 16px;
+  box-shadow: 0 16px 54px #0007;
+}
+dialog::backdrop { background: #0007; }
+button:disabled { opacity: 0.48; cursor: default; }
 ::placeholder { color: var(--label-3); }
 
 :focus-visible {
-  outline: 3px solid color-mix(in srgb, var(--accent) 60%, transparent);
+  outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
 
@@ -55,7 +70,7 @@ kbd {
   display: inline-block;
   min-width: 20px;
   padding: 1px 5px;
-  border-radius: 5px;
+  border-radius: 2px;
   background: rgba(255, 255, 255, 0.08);
   border: 1px solid var(--separator);
   color: var(--label-2);
@@ -63,7 +78,7 @@ kbd {
   text-align: center;
 }
 
-summary { cursor: default; color: var(--label-2); }
+summary { cursor: pointer; color: var(--label-2); }
 summary:hover { color: var(--label); }
 
 @media (prefers-reduced-motion: reduce) {

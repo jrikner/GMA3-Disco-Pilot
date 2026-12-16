@@ -6,7 +6,8 @@
   "main": "electron/main.cjs",
   "scripts": {
     "dev": "concurrently \"vite\" \"wait-on http://localhost:5173 && electron .\"",
-    "build": "vite build && electron-builder",
+    "build:beat-link": "sh tools/beat-link/build.sh",
+    "build": "npm run build:beat-link && vite build && electron-builder",
     "preview": "vite preview",
     "test": "node --test tests/*.test.mjs && node scripts/test-live-bpm.mjs && node scripts/test-bpm-detection.mjs && node scripts/test-drop-detection.mjs",
     "test:e2e": "node tests/e2e/app.e2e.mjs",
@@ -45,6 +46,9 @@
     "zustand": "^5.0.3"
   },
   "build": {
+    "extraResources": [
+      { "from": "release/track-intel/bridge", "to": "beat-link" }
+    ],
     "afterPack": "scripts/uniqueMacUuid.cjs",
     "appId": "com.jrikner.gma3-disco-pilot",
     "productName": "GMA3 Disco Pilot",
@@ -61,7 +65,7 @@
         }
       ],
       "extendInfo": {
-        "NSLocalNetworkUsageDescription": "Disco Pilot uses the local network to connect to your lighting console and receive its replies.",
+        "NSLocalNetworkUsageDescription": "Disco Pilot uses the local network for lighting console communication and optional Pro DJ Link discovery and track analysis.",
         "NSMicrophoneUsageDescription": "GMA3 Disco Pilot needs microphone access to analyze BPM and detect music genre for live lighting automation."
       },
       "hardenedRuntime": true,

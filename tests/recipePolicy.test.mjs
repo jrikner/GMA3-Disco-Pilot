@@ -39,7 +39,7 @@ test('split parts preserve each group, preset and MAtricks reference in order', 
   const expected = recipeLines(plan.script)
   const { parts } = splitParts(commands(plan), { max: 400 })
   assert.ok(parts.length > 1)
-  assert.deepEqual(Object.assign({}, ...parts.map(p => recipeLines(p.commands))), expected)
+  assert.deepEqual(recipeLines(parts.flatMap(p => p.commands.slice(1, -1))), expected)
   assert.deepEqual(expected[plan.sequences.dimmer][102], ['Mover / L', 17].map(group =>
     ({ group, preset: '1.902', matricks: plan.matricks.unison })))
 })
@@ -58,7 +58,7 @@ test('rejects legacy, empty, malformed and edited builds before checking the con
 const plan = buildRecipePlan(rig({ library: 'compact' }))
 const source = commands(plan)
 const first = source.indexOf('EditRecipe')
-const base = source.indexOf('Store Sequence ' + plan.sequences.base + ' Cue 1 /Overwrite')
+const base = source.indexOf('Store Sequence ' + plan.sequences.base + ' Cue 1')
 const assign = source.findIndex(c => c.startsWith('Assign MAtricks '))
 function reject(at, count, ...replacement) {
   assert.ok(at >= 0)
@@ -91,7 +91,7 @@ test('values, missing stores, misplaced stores and toggle changes cannot bypass 
   reject(base, 0, 'EditRecipe', 'EditRecipe')
   reject(base, 0, source[base])
   reject(first, 0, source[base])
-  reject(first, 0, 'Store Sequence 999 Cue 1 /Overwrite', 'Label Sequence 999 "DP Extra"')
+  reject(first, 0, 'Store Sequence 999 Cue 1', 'Label Sequence 999 "DP Extra"')
   reject(base, 1, source[base].replace('Cue 1', 'Cue 2'))
 })
 
@@ -123,7 +123,7 @@ test('a complete cue list still needs its hit and every declared sequence', () =
 })
 
 test('the same colour presets cannot silently swap fixture groups in cue two', () => {
-  const cue = source.indexOf('Store Sequence ' + plan.sequences.colour + ' Cue 2 /Overwrite')
+  const cue = source.indexOf('Store Sequence ' + plan.sequences.colour + ' Cue 2')
   assert.ok(cue >= 4)
   const script = [...source]
   ;[script[cue - 4], script[cue - 2]] = [script[cue - 2], script[cue - 4]]

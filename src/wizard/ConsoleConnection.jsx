@@ -11,6 +11,7 @@ export default function ConsoleConnection({ compact = false }) {
   const { osc, updateOsc } = useStore()
   const output = React.useSyncExternalStore(onOutputChange, getOutputState)
   const blocked = output.mode === 'armed' || output.interrupted || output.pending.length > 0
+  const fieldId = React.useId()
   const [busy, setBusy] = useState(false)
   const [result, setResult] = useState(null)
 
@@ -87,43 +88,44 @@ export default function ConsoleConnection({ compact = false }) {
   }
   return (
     <div>
-      {!compact && (
-        <>
-          <h2 className={styles.stepTitle}>Connect to your console</h2>
-          <p className={styles.stepDesc}>
-            Disco Pilot controls grandMA3 over the network. It works with a console or with
-            grandMA3 onPC. If onPC runs on this Mac, keep the address 127.0.0.1.
-          </p>
-        </>
-      )}
-
+      {!compact && <h2 className={styles.stepTitle}>grandMA3 connection</h2>}
       <div className={styles.card}>
-        <div className={styles.label}>First, on grandMA3</div>
-        <ol style={{ lineHeight: 1.9, paddingLeft: 20 }}>
-          <li>Open <strong>Menu → In &amp; Out → OSC</strong> and add a line</li>
-          <li>Set <strong>Port</strong> to 8000 and <strong>Mode</strong> to UDP. Leave <strong>Prefix</strong> empty for /cmd.</li>
-          <li>Set <strong>Receive</strong> and <strong>Receive Command</strong> to Yes</li>
-          <li>Turn on <strong>Enable Input</strong> at the top of the OSC menu</li>
-        </ol>
-      </div>
-
-      <div className={styles.card}>
-        <div className={styles.row}>
-          <div style={{ flex: 1 }}>
-            <div className={styles.label}>Console IP address</div>
-            <input
+        <div className={styles.oscFields}>
+          <div>
+            <label className={styles.label} htmlFor={fieldId + '-host'}>Console IP address</label>
+            <input id={fieldId + '-host'}
               className={styles.input}
               placeholder="192.168.1.100"
               value={osc.host}
               disabled={busy || checking || blocked} onChange={(e) => change({ host: e.target.value })}
             />
           </div>
+          <div>
+            <label className={styles.label} htmlFor={fieldId + '-port'}>Port</label>
+            <input id={fieldId + '-port'}
+              type="number"
+              className={styles.input}
+              value={osc.port}
+              disabled={busy || checking || blocked} onChange={(e) => change({ port: Number(e.target.value) })}
+            />
+          </div>
+          <div>
+            <label className={styles.label} htmlFor={fieldId + '-prefix'}>Prefix</label>
+            <input id={fieldId + '-prefix'}
+              className={styles.input}
+              placeholder="(none)"
+              value={osc.prefix}
+              disabled={busy || checking || blocked} onChange={(e) => change({ prefix: e.target.value })}
+            />
+          </div>
+        </div>
+        <div className={styles.row}>
           {window.electronAPI?.networkRoute && (
             <button className={styles.btnSecondary} onClick={checkNetwork} disabled={busy || checking}>
               {checking ? 'Checking…' : 'Check Network'}
             </button>
           )}
-          <button className={styles.btnPrimary} onClick={connect} disabled={busy || checking || blocked} style={{ minWidth: 130 }}>
+          <button className={compact ? styles.btnPrimary : styles.btnSecondary} onClick={connect} disabled={busy || checking || blocked} style={{ minWidth: 130 }}>
             {busy ? 'Sending…' : 'Test Connection'}
           </button>
         </div>
@@ -136,34 +138,19 @@ export default function ConsoleConnection({ compact = false }) {
         </p>}
         {result && <div className={`${styles.notice} ${styles[result.tone]}`} role="status">{result.msg}</div>}
 
-        <details className={styles.advanced} style={{ margin: '10px 0 0' }}>
-          <summary>Advanced</summary>
-          <div className={styles.row}>
-            <div style={{ flex: 1 }}>
-              <div className={styles.label}>Port</div>
-              <input
-                type="number"
-                className={styles.input}
-                value={osc.port}
-                disabled={busy || checking || blocked} onChange={(e) => change({ port: Number(e.target.value) })}
-              />
-            </div>
-            <div style={{ flex: 1 }}>
-              <div className={styles.label}>Prefix</div>
-              <input
-                className={styles.input}
-                placeholder="(none)"
-                value={osc.prefix}
-                disabled={busy || checking || blocked} onChange={(e) => change({ prefix: e.target.value })}
-              />
-            </div>
-          </div>
-          <p className={styles.hint}>
-            Test Connection sends a diagnostic to <code>{oscClient.cmdAddress(osc.prefix)}</code> and waits for a reply.
-            Check Network only identifies the local route.
-          </p>
-        </details>
+        <p className={styles.hint}>
+          Check Network reads the local route. Test Connection sends a diagnostic to <code>{oscClient.cmdAddress(osc.prefix)}</code>.
+        </p>
       </div>
+      <details className={styles.advanced}>
+        <summary>grandMA3 OSC settings</summary>
+        <ol style={{ lineHeight: 1.9, paddingLeft: 20 }}>
+          <li>Open <strong>Menu → In &amp; Out → OSC</strong> and add an input line.</li>
+          <li>Match the UDP port and prefix above. An empty prefix uses /cmd.</li>
+          <li>Enable Receive, Receive Command and Enable Input.</li>
+          <li>For onPC on this Mac, use 127.0.0.1.</li>
+        </ol>
+      </details>
     </div>
   )
 }

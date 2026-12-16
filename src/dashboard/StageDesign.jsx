@@ -62,7 +62,7 @@ export default function StageDesign({ session, draft, edit, armed }) {
   const options = groups.map((g, i) => <option key={g.name} value={g.name}>{i + 1} · {g.name}</option>)
   return <section className={styles.panel} aria-label="Stage design">
     <strong>Stage composition · rehearsal only {armed && '· armed'}</strong>
-    <p>Map edits stay in rehearsal. To program the first picture, Save to setup, choose In layers and Build from the saved stage map in Setup. Review the included groups and verify the rebuild before arming.</p>
+    <p>Place groups on the map, then open 3D rehearsal to preview. To program the first picture, save to setup and rebuild in layers using the saved map.</p>
     {!selected ? <p>Add named fixture groups to design a picture.</p> : <>
       <div className={styles.row}>
         <label>Picture <select value={stage.picture} onChange={e => change({ picture: e.target.value })}>
@@ -83,7 +83,7 @@ export default function StageDesign({ session, draft, edit, armed }) {
         {role}
       </label>)}</div>
       <p>{capabilities(selected.attributes)} · {selected.position ? 'Mapped' : 'Unknown position'} · Artist keys stay visible. Audience and special effects stay held.</p>
-      <details><summary>Stage map · {groups.filter(g => g.position).length} of {groups.length} placed</summary>
+      <details open><summary>Stage map · {groups.filter(g => g.position).length} of {groups.length} placed</summary>
         <MapEditor {...{ groups, selected, select, update }} />
       </details>
       <details>

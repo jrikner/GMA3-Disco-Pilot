@@ -17,6 +17,7 @@ import {
   initGenreDetector, startGenreDetector, stopGenreDetector, getGenreDetectorStatus,
 } from '../audio/genreDetector.js'
 import { createGenrePipeline } from '../audio/genreHeuristics.js'
+import { currentGuidance } from './useTracks.js'
 import useDjLink from './useDjLink.js'
 import { mergeFrame } from '../djlink/mergeFrame.js'
 import { recordFrame } from './recorder.js'
@@ -76,21 +77,24 @@ export default function useAudioPipeline() {
 
   // ── Devices ───────────────────────────────────────────────────────────────
 
+  const deviceRequest = useRef(0)
   const loadAudioDevices = useCallback(async () => {
+    const id = ++deviceRequest.current
     try {
-      const probe = await navigator.mediaDevices.getUserMedia({ audio: true })
-      probe.getTracks().forEach((t) => t.stop())
-      setAudioDevices(await listAudioDevices())
-    } catch (err) {
-      updateLive({ audioError: err?.message || 'Microphone access is unavailable.' })
-    }
-  }, [updateLive])
+      // Enumeration must not open another microphone after Stop Listening.
+      const devices = await listAudioDevices()
+      if (id === deviceRequest.current) setAudioDevices(devices.filter(d => d.deviceId))
+    } catch { /* Capture owns permission errors. Retain the last usable list. */ }
+  }, [])
 
   useEffect(() => {
     loadAudioDevices()
     const onChange = () => { loadAudioDevices() }
     navigator.mediaDevices?.addEventListener?.('devicechange', onChange)
-    return () => navigator.mediaDevices?.removeEventListener?.('devicechange', onChange)
+    return () => {
+      deviceRequest.current++
+      navigator.mediaDevices?.removeEventListener?.('devicechange', onChange)
+    }
   }, [loadAudioDevices])
 
   // ── Genre decisions ───────────────────────────────────────────────────────
@@ -134,6 +138,7 @@ export default function useAudioPipeline() {
         isSilent: frame.isSilent,
       })
     }
+    if (frame.source === 'link' && !frozen && !noSignal) frame.guidance = currentGuidance(link.current?.live, state, now)
     frameStep(frame, { frozen, locked, memo: frameMemoRef.current, pipeline: genrePipelineRef.current, applyGenre, engine })
   }, [applyGenre, updateLive, link])
 
@@ -155,7 +160,11 @@ export default function useAudioPipeline() {
     }
   }
 
+  const detachInput = useRef(null)
   const teardown = async () => {
+    detachInput.current?.()
+    detachInput.current = null
+    engine.clearLinkTiming()
     stopBPMDetector()
     stopGenreDetector()
     await stopCapture()
@@ -171,10 +180,30 @@ export default function useAudioPipeline() {
     updateLive({ genre: 'unknown', genreConfidence: 0, rockBlocked: false, topGenres: [] })
     const token = ++startTokenRef.current
     const stale = () => token !== startTokenRef.current
+    function scheduleRetry() {
+      if (!shouldRunRef.current || useStore.getState().live.isCapturing || retryTimerRef.current) return
+      retryTimerRef.current = window.setTimeout(() => {
+        retryTimerRef.current = null
+        if (shouldRunRef.current && !useStore.getState().live.isCapturing) startAudio()
+      }, AUTO_MIC_RETRY_MS)
+    }
 
     try {
-      const { audioContext, sourceNode } = await startCapture(deviceId)
+      const { audioContext, sourceNode, stream } = await startCapture(deviceId)
       if (stale()) { await stopCapture(); return }
+      void loadAudioDevices()
+      const tracks = stream.getAudioTracks()
+      const ended = async () => {
+        if (stale() || !shouldRunRef.current) return
+        const loss = ++startTokenRef.current
+        updateLive({ isCapturing: false, noSignal: false, source: 'audio', bpm: null,
+          audioError: 'Audio input disconnected. Retrying the selected input…' })
+        await teardown()
+        if (loss === startTokenRef.current && shouldRunRef.current && !startInFlightRef.current) scheduleRetry()
+      }
+      detachInput.current = () => tracks.forEach(t => t.removeEventListener('ended', ended))
+      tracks.forEach(t => t.addEventListener('ended', ended, { once: true }))
+      if (tracks.some(t => t.readyState === 'ended')) { await ended(); return }
       autoGainTargetRef.current = getInputGain()
 
       await startBPMDetector(audioContext, sourceNode, (frame) => {
@@ -194,7 +223,7 @@ export default function useAudioPipeline() {
       if (genreProcessor) sourceNode.connect(genreProcessor)
       if (stale()) { await teardown(); return }
 
-      // A device that disappears ends its track; pick capture back up.
+      // A suspended context can resume without changing the selected input.
       audioContext.addEventListener?.('statechange', () => {
         if (!stale() && audioContext.state === 'suspended') audioContext.resume().catch(() => {})
       })
@@ -206,27 +235,22 @@ export default function useAudioPipeline() {
       if (!failure.retry) shouldRunRef.current = false
       else console.warn('Audio input interrupted, retrying:', err)
       await teardown()
-      updateLive({ isCapturing: false, audioError: failure.message })
+      if (!stale()) updateLive({ isCapturing: false, bpm: null, source: 'audio', audioError: failure.message })
     } finally {
       startInFlightRef.current = false
       setIsStarting(false)
-      if (shouldRunRef.current && !useStore.getState().live?.isCapturing && !retryTimerRef.current) {
-        retryTimerRef.current = window.setTimeout(() => {
-          retryTimerRef.current = null
-          if (shouldRunRef.current && !useStore.getState().live?.isCapturing) startAudio()
-        }, AUTO_MIC_RETRY_MS)
-      }
+      scheduleRetry()
     }
-  }, [handleBpmFrame, handleGenreResult, updateLive])
+  }, [handleBpmFrame, handleGenreResult, loadAudioDevices, updateLive])
 
   const stopAudio = useCallback(async ({ userInitiated = false } = {}) => {
     if (userInitiated) shouldRunRef.current = false
     startTokenRef.current += 1
     clearRetry()
     genrePipelineRef.current = createGenrePipeline()
-    await teardown()
     lastSignalAtRef.current = 0
-    updateLive({ isCapturing: false, noSignal: false, bpm: null, source: 'audio' })
+    updateLive({ isCapturing: false, noSignal: false, bpm: null, source: 'audio', energy: 0 })
+    await teardown()
   }, [updateLive])
 
   useEffect(() => {

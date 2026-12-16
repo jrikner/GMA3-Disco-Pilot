@@ -1,94 +1,136 @@
-/**
- * Keeps the console's Disco Pilot layout (ma3/liveLayout.js) in step with the
- * show, and carries out the tiles the operator presses there.
- */
-
-import { useEffect, useRef } from 'react'
+/** The live layout shares the dashboard's arming gate, send queue and actions. */
+import { useEffect, useRef, useState } from 'react'
 import useStore from '../store/appState.js'
-import { engine, liveSend, getOutputState } from '../engine/show.js'
+import { engine, liveSend, getOutputState, output } from '../engine/show.js'
+import { connectionIdentity } from '../engine/liveOutput.js'
 import * as oscClient from '../osc/client.js'
 import { pickReplyAddress } from '../ma3/importShow.js'
+import { consoleKey } from '../ma3/sendGate.js'
 import {
   applyPress, layoutView, pressFromAllowed, statusCommand, tileStates, KEEPALIVE_MS, LIVE_PORT, PRESS_ADDRESS,
+  SYNC_ADDRESS, syncCommand,
 } from '../ma3/liveLayout.js'
 
-const TICK_MS = 1000 // at most one status command a second reaches the console
-const DROP_LOG_EVERY = 100 // a flood of foreign presses must not push the commands out of the log
+const TICK_MS = 500
+const RETRY_MS = 2000
 
-/**
- * @param {{ enabled: boolean, white: boolean, controls: object }} options
- *   `controls` are the dashboard's own actions (see applyPress).
- */
-export default function useLiveLayout({ enabled, white, controls }) {
+export default function useLiveLayout({ enabled, controls, available }) {
+  const record = useStore(s => s.session.layoutInventory)
   const controlsRef = useRef(controls)
   controlsRef.current = controls
-  const whiteRef = useRef(white)
-  whiteRef.current = white
+  const refresh = useRef(null)
+  const [message, setMessage] = useState('')
 
   useEffect(() => {
-    const api = typeof window !== 'undefined' ? window.electronAPI : null
-    if (!enabled || !api?.oscStartReceive) return undefined
-
-    let cancelled = false
-    const active = () => !cancelled && getOutputState().mode === 'armed'
-    let sent = []
-    let lastFull = 0
-    let soon = null
-    let dropped = 0
-
-    const push = () => {
+    const api = window.electronAPI
+    if (!enabled) { setMessage(''); return }
+    const status = oscClient.getStatus()
+    const host = pickReplyAddress(status.host, status.localAddresses)
+    const state = getOutputState()
+    if (record && (record.endpoint !== consoleKey(status) || record.show !== state.show)) {
+      setMessage('Layout paused. Saved layout belongs to another show or destination.')
+      return
+    }
+    if (!api?.oscStartReceive || !host) {
+      setMessage('Layout paused. No reply address available.')
+      return
+    }
+    const confirmed = record?.protocol === 2
+    // A rebuilt show can have more effects than the installed layout has
+    // buttons. Keep its read-only cells inactive until they have actual macros.
+    const layers = Array.isArray(record?.available)
+      ? available.filter(key => record.available.includes(key))
+      : available
+    const session = crypto.randomUUID().replaceAll('-', '')
+    const active = () => !cancelled && getOutputState().mode === 'armed' &&
+      getOutputState().connection === connectionIdentity(oscClient.getStatus()) && output.diagnostics().current
+    let cancelled = false, timer, soon, stopListening
+    let sent = [], lastFull = 0, pending = null, frame = 0, lastPress = 0, acknowledged = false
+    const label = record ? `Layout ${record.layout}` : 'Layout'
+    const push = (force = false) => {
       if (!active() || !oscClient.isReady()) return
+      const now = Date.now()
       const { live, overrides } = useStore.getState()
       const states = tileStates(layoutView(engine.getState(), {
         manualBpm: overrides.manualBpm,
         disabled: overrides.disabledPhasers,
-        white: whiteRef.current,
         capturing: live.isCapturing,
-        available: useStore.getState().session.layoutInventory?.available,
+        available: layers,
       }))
-      const full = Date.now() - lastFull >= KEEPALIVE_MS
-      const status = oscClient.getStatus()
-      const command = statusCommand(states, sent, {
-        full,
-        legacy: Boolean(useStore.getState().session.layoutInventory && !useStore.getState().session.layoutInventory.plugin),
-        host: pickReplyAddress(status.host, status.localAddresses) || '127.0.0.1',
-      })
-      if (!command) return
-      sent = states
-      if (full) lastFull = Date.now()
-      liveSend(command, 'layout')
+      const full = force || now - lastFull >= KEEPALIVE_MS
+      if (confirmed) {
+        if (pending && !force && now - pending.at < RETRY_MS) return
+        if (!pending && !full && states.every((s, i) => s === sent[i])) return
+        if (pending && !force) {
+          acknowledged = false
+          setMessage(`${label} · No sync reply. Retrying…`)
+        }
+        try {
+          const command = syncCommand(states, { token: record.token, session, frame: ++frame, host })
+          pending = { at: now, states }
+          liveSend(command, 'layout')
+        } catch (error) { setMessage(error.message) }
+      } else {
+        const command = statusCommand(states, sent, { full, host, legacy: Boolean(record && !record.plugin) })
+        if (!command) return
+        sent = states
+        if (full) lastFull = now
+        liveSend(command, 'layout')
+      }
     }
 
-    void api.oscStartReceive({ port: LIVE_PORT }).then((listening) => {
-      // Presses from the console cannot arrive: say so where the operator looks.
-      if (!active() || listening?.success) return
-      oscClient.note(listening?.error || `Could not listen on port ${LIVE_PORT}.`)
-      useStore.getState().updateOsc({ lastError: listening?.error })
-    })
-    const stopListening = api.onOscReceived(({ address, args, from }) => {
-      if (!active() || address !== PRESS_ADDRESS) return
-      const status = oscClient.getStatus()
-      if (!pressFromAllowed(from, { consoleHost: status.host, localAddresses: status.localAddresses })) {
-        dropped += 1
-        if (dropped % DROP_LOG_EVERY === 1) oscClient.note(`Ignored a layout press from ${from || 'an unknown address'}: only the console may press (${dropped} ignored)`)
-        return
-      }
-      const available = useStore.getState().session.layoutInventory?.available
-      const [kind, key] = String(args?.[0] ?? '').split(':')
-      if (available && kind === 'layer' && !available.includes(key)) return
-      if (!applyPress(args?.[0], controlsRef.current)) return
-      // Show the result of a press right away instead of on the next tick.
+    const receive = ({ address, args, from }) => {
+      if (!active() || (address !== PRESS_ADDRESS && address !== SYNC_ADDRESS)) return
+      if (!pressFromAllowed(from, { consoleHost: status.host, localAddresses: status.localAddresses })) return
+      let action = String(args?.[0] ?? '')
+      if (confirmed) {
+        const [id, serial, ...parts] = action.split(' ')
+        if (id !== session) return
+        action = parts.join(' ')
+        if (address === SYNC_ADDRESS) {
+          if (!pending || serial !== String(frame)) return
+          if (action === 'ok') {
+            acknowledged = true
+            sent = pending.states
+            lastFull = pending.at
+            pending = null
+            setMessage(`${label} · Synced`)
+          } else if (action.startsWith('error ')) {
+            acknowledged = false
+            setMessage(`${label} · ${action.slice(6)}`)
+          }
+          return
+        }
+        if (!acknowledged || !Number.isSafeInteger(+serial) || +serial <= lastPress) return
+        lastPress = +serial
+      } else if (address !== PRESS_ADDRESS) return
+      if (action.startsWith('layer:') && !layers.includes(action.slice(6))) return
+      if (!applyPress(action, controlsRef.current)) return
       clearTimeout(soon)
-      soon = setTimeout(push, 80)
+      soon = setTimeout(() => push(action === 'resync'), 80)
+    }
+    setMessage(`${label} · Connecting…`)
+    const start = async () => {
+      const listening = await api.oscStartReceive({ port: LIVE_PORT })
+      if (!active()) return
+      if (!listening?.success) throw Error(listening?.error || `Could not listen on port ${LIVE_PORT}.`)
+      stopListening = api.onOscReceived(receive)
+      refresh.current = () => push(true)
+      if (!confirmed) setMessage(`${label} · Legacy sync, no confirmation`)
+      timer = setInterval(push, TICK_MS)
+      push(true)
+    }
+    start().catch(error => {
+      if (!cancelled) setMessage(`${label} · ${error.message}`)
     })
-    const timer = setInterval(push, TICK_MS)
-    push()
-
     return () => {
       cancelled = true
+      refresh.current = null
       clearInterval(timer)
       clearTimeout(soon)
       stopListening?.()
     }
-  }, [enabled])
+  }, [enabled, record, available])
+
+  return { message, refresh: () => refresh.current?.() }
 }

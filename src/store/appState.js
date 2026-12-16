@@ -91,12 +91,28 @@ function durableSetup(s) {
   }
 }
 
+// Local listening choices belong to this session only, never to a saved show.
+const djDefaults = {
+  djAddress: '', djChoice: 'audio', djMixer: null, djScan: 0, djAttempt: 0,
+  djState: { devices: [], listening: false, status: 'Off' },
+}
+
 const local = createJSONStorage(() => window.localStorage)
 const storage = local && setupStorage(local)
 const useStore = create(persist((set, get) => ({
   // ── Navigation ──────────────────────────────────────────────────────────────
-  djAddress: '',
-  setDjAddress: djAddress => set({ djAddress }),
+  ...djDefaults,
+  setDjAddress: address => set(s => ({
+    ...djDefaults, djAddress: address, djAttempt: s.djAttempt + 1,
+    djChoice: address && address !== '*' && (!s.djAddress || s.djChoice === 'auto') ? 'auto' : 'audio',
+  })),
+  scanDj: () => set(s => ({
+    djAddress: s.djAddress || '*', djScan: Date.now(),
+    // Retry a failed listener. Never restart a healthy source during a scan.
+    djAttempt: s.djAttempt + (s.djState.listening ? 0 : 1),
+  })),
+  chooseDj: djChoice => set({ djChoice }),
+  chooseMixer: djMixer => set({ djMixer }),
   screen: 'home',  // 'home' | 'wizard' | 'dashboard'
   wizardStep: 0,
   setScreen: (screen) => set({ screen }),
@@ -111,7 +127,7 @@ const useStore = create(persist((set, get) => ({
     return {
       beforeExample: s,
       screen: 'dashboard',
-      djAddress: '', history: [], live: initial.live, overrides: initial.overrides,
+      ...djDefaults, history: [], live: initial.live, overrides: initial.overrides,
       session: {
         ...DEFAULT_SESSION,
         name: 'Band example',
@@ -133,7 +149,7 @@ const useStore = create(persist((set, get) => ({
   resetSession: () => get().replaceSession({}),
   replaceSession: (session) => set({
     session: loadSession(session),
-    wizardStep: 0, history: [], djAddress: "",
+    wizardStep: 0, history: [], ...djDefaults,
     overrides: { lockedGenre: null, disabledPhasers: {}, manualBpm: null, blackout: false, holdFreeze: false },
     live: { ...useStore.getInitialState().live },
   }),

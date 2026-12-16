@@ -1,0 +1,49 @@
+.page { max-width: 760px; margin: min(4vh, 36px) auto 0; }
+.heading, .row, .files, .buttons {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+}
+.heading > div { min-width: 0; }
+.heading h1 { font-size: 26px; font-weight: 680; letter-spacing: -.025em; overflow-wrap: anywhere; }
+.heading p, .row p, .compare p { margin-top: 3px; color: var(--label-2); }
+.heading button, .row button { flex: none; }
+.page h2 { margin: 30px 0 9px; font-size: 14px; font-weight: 620; }
+.group { background: var(--surface); border-radius: 12px; overflow: hidden; }
+.group > * + * { border-top: 1px solid var(--separator); }
+.summaryRow {
+  background: none;
+  border: none;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) 15px;
+  align-items: center;
+  text-align: left;
+  width: 100%;
+  gap: 12px;
+  padding: 13px 16px;
+}
+.summaryRow:hover { background: var(--surface-2); }
+.summaryRow:focus-visible { outline-offset: -2px; }
+.summaryRow:active { background: var(--accent-soft); }
+.summaryRow span:last-of-type { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; text-align: right; color: var(--label-2); }
+.summaryRow svg { color: var(--label-3); }
+.row { padding: 15px 16px; }
+.row strong { font-weight: 570; }
+.row p { font-size: 12px; }
+.files { margin-top: 24px; }
+.files select { width: auto; max-width: 64%; }
+.error { color: var(--red); margin: 10px 0; }
+.compare { width: min(690px, 85vw); overflow-wrap: anywhere; }
+.compare h2 { font-size: 18px; }
+.tableWrap { overflow: auto; max-height: 50vh; margin-block: 18px; }
+.tableWrap table { width: 100%; text-align: left; table-layout: fixed; border-collapse: collapse; }
+.tableWrap :is(th,td) { padding: 8px; border-bottom: 1px solid var(--separator); }
+.tableWrap th { position: sticky; top: 0; background: var(--surface-2); }
+.buttons { justify-content: flex-end; gap: 8px; margin-top: 20px; }
+@media (max-height: 780px) {
+  .page { margin-top: 4px; }
+  .page h2 { margin-top: 19px; }
+  .summaryRow, .row { padding-block: 10px; }
+  .files { margin-top: 16px; }
+}

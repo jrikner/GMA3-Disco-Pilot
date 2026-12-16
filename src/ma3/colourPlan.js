@@ -1,3 +1,4 @@
+import { assignWada, wadaChoices } from '../profiles/wada.js'
 import { buildCueFriendlyPalette } from '../profiles/paletteAdapter.js'
 
 /** Named colours the operator can map to their own colour presets. */
@@ -29,6 +30,22 @@ export function nearestNamedColor(color, available = NAMED_COLORS) {
   ))
 }
 
+const books = new WeakMap()
+
+// A new setup edit creates a new session object. Share its resolved palette
+// across the recipe compiler, the operator preview and look auditions.
+export function wadaPlan(session) {
+  const show = session.show
+  if (show?.wada?.enabled !== true || show.stageProgram != null) return null
+  if (!books.has(session)) {
+    const mapped = NAMED_COLORS.filter(c => String(show.colorPresets?.[c.key] ?? '').trim())
+    const choices = wadaChoices(session, show.colorMode === 'presets'
+      ? c => mapped.length ? nearestNamedColor(c, mapped) : null : undefined)
+    books.set(session, { slots:assignWada(session, choices), choices })
+  }
+  return books.get(session)
+}
+
 /** The colours a genre cycles through, darkest "mood" entries dropped. */
 export function genrePalette(genre, session = {}) {
   const palette = buildCueFriendlyPalette(genre, {
@@ -42,6 +59,8 @@ export function genrePalette(genre, session = {}) {
 
 /** Colours of a COLOUR_POOL entry: its own, or its genre's palette rotated. */
 export function colourEntryColors(entry, session = {}) {
+  const slot = wadaPlan(session)?.slots[entry.id]
+  if (slot) return slot.colors
   if (entry.colors) return entry.colors
   const palette = genrePalette(entry.from.genre, session)
   return palette.map((_, i) => palette[(i + entry.from.rotate) % palette.length])

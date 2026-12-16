@@ -290,6 +290,8 @@ export function buildPatch(rec, { groupNos, useColors, usePosition, useNumbers }
     next.groupPositions = Object.fromEntries(own.map((g) => [g.maGroupName, (rec.groupPositions[g.no] || []).map((p) => p.preset).join(', ')]))
   }
   if (useNumbers) {
+    delete next.presetStarts
+    delete next.matricksSlots
     for (const key of ['seqStart', 'beatSpeedMaster', 'moveSpeedMaster']) {
       if (rec.numbers[key] != null) next[key] = rec.numbers[key]
     }

@@ -76,19 +76,19 @@ test('layered plan: one sequence per layer, effect cues per MAtricks variant, MA
   // each MAtricks variant is a pool object, stored and labelled once, called before each effect store
   MATRICKS_POOL.forEach((variant, i) => {
     assert.equal(plan.matricks[variant.id], 901 + i)
-    assert.equal(cmds.filter((c) => c === `Store MAtricks ${901 + i} /Overwrite`).length, 1)
+    assert.equal(cmds.filter((c) => c === `Store MAtricks ${901 + i}`).length, 1)
     assert.ok(cmds.includes(`Label MAtricks ${901 + i} "DP MAtricks ${variant.label}"`))
   })
   assert.ok(cmds.includes('Set Selection MAtricks "XWings" 2'))
   // the variant's phase spread is in its MAtricks object now
   assert.ok(cmds.includes('Set Selection MAtricks "PhaseFromX" 0') && cmds.includes('Set Selection MAtricks "PhaseToX" 360'))
   // an effect cue is recipe lines: the mover group, the form's own preset, the variant's MAtricks
-  const wings = cmds.indexOf(`Store Sequence 904 Cue ${effectCue(MOVEMENT_POOL, 'pan', 'wings2')} /Overwrite`)
+  const wings = cmds.indexOf(`Store Sequence 904 Cue ${effectCue(MOVEMENT_POOL, 'pan', 'wings2')}`)
   const pan = plan.presets.find((p) => p.label === 'DP Pan sweep').ref
   assert.deepEqual(cmds.slice(cmds.lastIndexOf('ClearSelection', wings) + 1, wings).filter((c) => c !== 'Reset Selection MAtricks'), ['Group "Movers"', `At Preset ${pan}`])
   assert.equal(cmds[wings + 1], `Assign MAtricks ${plan.matricks.wings2} At Sequence 904 Cue ${effectCue(MOVEMENT_POOL, 'pan', 'wings2')} Part 0.1`)
   assert.ok(!cmds.some((c) => c.startsWith('Call ')))
-  assert.ok(cmds.indexOf(`Store Preset ${pan} /Universal /Overwrite /NoConfirmation`) < wings, 'the preset is stored before the cue that uses it')
+  assert.ok(cmds.indexOf(`Store Preset ${pan} /Universal /NoConfirmation`) < wings, 'the preset is stored before the cue that uses it')
   // movement on the move master, dimmer and strobe on the beat master; strobe and hit outrank the effects
   assert.ok(cmds.includes('Attribute "Pan" At SpeedMaster 2'))
   assert.ok(cmds.includes('Attribute "Dimmer" At SpeedMaster 1'))
@@ -98,7 +98,7 @@ test('layered plan: one sequence per layer, effect cues per MAtricks variant, MA
   assert.ok(cmds.includes('Set Sequence 908 Property "Priority" "High"'))
   for (let n = 901; n <= 908; n++) assert.ok(cmds.includes(`Set Sequence ${n} Property "OffWhenOverridden" "No"`), String(n))
   // the beam layer only selects groups that have zoom
-  const beam = cmds.slice(cmds.lastIndexOf('ClearSelection', cmds.indexOf('Store Sequence 906 Cue 1 /Overwrite')), cmds.indexOf('Store Sequence 906 Cue 1 /Overwrite'))
+  const beam = cmds.slice(cmds.lastIndexOf('ClearSelection', cmds.indexOf('Store Sequence 906 Cue 1')), cmds.indexOf('Store Sequence 906 Cue 1'))
   assert.ok(beam.includes('Group "Movers"') && !beam.includes('Group "Pars"'))
   assert.equal(cmds.at(-1), 'Preview Off')
   assert.ok(!cmds.some((c) => /ClearAll/.test(c)))
@@ -134,7 +134,7 @@ test('positions per group: each mover group cycles through its own presets; none
   const cmds = plan.script.filter((l) => l.type === 'cmd').map((l) => l.text)
   assert.equal(plan.positions, 3)
   const cue = (n) => {
-    const at = cmds.indexOf(`Store Sequence 903 Cue ${n} /Overwrite`)
+    const at = cmds.indexOf(`Store Sequence 903 Cue ${n}`)
     return cmds.slice(cmds.lastIndexOf('ClearSelection', at) + 1, at).filter((c) => c !== 'Reset Selection MAtricks')
   }
   // recipe lines: each group with its own position preset

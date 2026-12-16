@@ -1,5 +1,18 @@
 import { references, setupCalibration } from '../engine/calibration.js'
 
+// Validate the parts rendered by comparison, setup and the playback pads
+// before replacing the active show. Omitted legacy fields get defaults.
+export function validSetup(session) {
+  const record = value => value && typeof value === 'object' && !Array.isArray(value)
+  const colour = c => record(c) && typeof c.label === 'string' && [c.h, c.s, c.l].every(Number.isFinite)
+  const optionalList = (list, test) => list === undefined || (Array.isArray(list) && list.every(test))
+  return Boolean(record(session) && (session.name == null || typeof session.name === 'string') &&
+    Array.isArray(session.fixtureGroups) && session.fixtureGroups.every(g => record(g) &&
+      (g.maGroupName == null || ['string','number'].includes(typeof g.maGroupName))) &&
+    optionalList(session.avoidColors, colour) && optionalList(session.emphasizeColors, colour) &&
+    optionalList(session.tonightContexts, v => typeof v === 'string'))
+}
+
 function describeCalibration(session) {
   const saved = setupCalibration(session)
   if (!saved) return session.calibration ? 'Inactive · review rig' : 'Default'
@@ -14,7 +27,7 @@ export function compareSetups(a, b) {
     if (JSON.stringify(left) === JSON.stringify(right)) return
     const render = value => {
       if (value == null) return '—'
-      if (Array.isArray(value)) return value.map(v => v.maGroupName ?? v.label ?? String(v)).join(', ') || 'None'
+      if (Array.isArray(value)) return value.map(v => v?.maGroupName ?? v?.label ?? String(v)).join(', ') || 'None'
       if (typeof value === 'object') return Object.keys(value).length + ' entries'
       return String(value)
     }

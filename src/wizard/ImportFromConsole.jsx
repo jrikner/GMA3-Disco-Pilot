@@ -72,24 +72,23 @@ export default function ImportFromConsole() {
 
   return (
     <div className={styles.card}>
-      <div className={styles.label}>Import from grandMA3</div>
-      <p className={styles.hint} style={{ marginTop: 0 }}>
-        Reads the groups, fixture types and presets from the show that is open on the console and
-        suggests a setup. Nothing is changed on the console.
-      </p>
-      <div className={styles.row} style={{ alignItems: 'center' }}>
+      <div className={styles.importHead}>
+        <div>
+          <strong>grandMA3</strong>
+          <span className={styles.hint}> · Read-only import of groups, fixture types and presets</span>
+        </div>
         <button className={styles.btnSecondary} onClick={run} disabled={busy}>
           {busy ? 'Reading the show…' : rec ? 'Import again' : 'Import from console'}
         </button>
-        {state?.dump && (
-          <span className={styles.hint}>
-            {state.dump.show || 'Show'}: {rec.groups.length} groups, {state.dump.color.length} colour presets, {state.dump.pos.length} position presets
-          </span>
-        )}
       </div>
+      {state?.dump && (
+        <p className={styles.hint}>
+          {state.dump.show || 'Show'}: {rec.groups.length} groups, {state.dump.color.length} colour presets, {state.dump.pos.length} position presets
+        </p>
+      )}
       {error && <p className={styles.hint} role="alert" style={{ color: 'var(--red)' }}>{error}</p>}
       <details className={styles.advanced} style={{ margin: '8px 0 0' }}>
-        <summary>Console on another computer</summary>
+        <summary>Reply address</summary>
         <div className={styles.label}>This computer's address, as the console sees it</div>
         <input
           className={styles.input} style={{ maxWidth: 220 }} placeholder="Automatic"

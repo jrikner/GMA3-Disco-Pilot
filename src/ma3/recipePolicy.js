@@ -60,7 +60,7 @@ function readRecipes(commands, plan) {
           lines.push({ group: group[1] ?? Number(group[2]), preset, matricks: null })
         }
         requireLine(lines.length, `Expected a group and preset at recipe command ${i + 1}.`)
-        const store = commands[i++]?.match(/^Store Sequence ([1-9]\d*) Cue ([1-9]\d*) \/Overwrite$/)
+        const store = commands[i++]?.match(/^Store Sequence ([1-9]\d*) Cue ([1-9]\d*)$/)
         requireLine(store, `Expected a recipe cue store at command ${i}. Each line needs a group and a preset.`)
         const [, seq, cue] = store
         sequence ??= seq

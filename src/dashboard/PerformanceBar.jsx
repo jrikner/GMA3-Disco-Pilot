@@ -1,10 +1,11 @@
 import React from 'react'
+import { useCurrentTrack } from './useTracks.js'
 import styles from './Dashboard.module.css'
 
 const profiles = [
-  ['classic','Classic','Original genre response'],
+  ['classic','Classic','Respond to the detected or selected genre'],
   ['band','Band','Longer holds, gentler movement, no automatic flash or strobe'],
-  ['dj','DJ','Rhythmic builds with room for a stronger drop'],
+  ['dj','DJ','Rhythmic builds with stronger drops'],
 ]
 
 export function PerformanceSelector({ value, change, disabled }) {
@@ -15,27 +16,40 @@ export function PerformanceSelector({ value, change, disabled }) {
   </div>
 }
 
-export default function PerformanceBar({ stage, control, live, change }) {
+export default function PerformanceBar({ stage, control, live, starting, change, lockedGenre, manualBpm }) {
   const { listening, takeOver, resumePreview, held, armed, busy } = control
+  const track = useCurrentTrack()
+  const showTrack = track?.playing && live.source === 'link' && live.isCapturing && !manualBpm &&
+    !listening && !stage.blackout && !stage.white && !stage.frozen && !stage.hold && !live.noSignal && !live.isSilent
   const type = stage.performance.type
-  const notice = stage.blackout ? (listening ? 'Preview blackout' : 'Blackout selected') : stage.frozen ? 'Analysis frozen'
-    : !live.isCapturing ? 'Audio stopped' : live.isSilent || live.noSignal ? 'Waiting for music'
-    : stage.hold ? 'Composition held' : 'Following music'
+  const title = listening ? 'Listen Only' : stage.blackout ? 'Blackout' : stage.white ? 'All White'
+    : stage.frozen ? 'Input frozen' : stage.hold ? 'Look held'
+    : lockedGenre ? 'Manual genre' : starting ? 'Starting audio…' : !live.isCapturing ? 'Audio stopped'
+    : live.isSilent || live.noSignal ? 'Waiting for music' : 'Following music'
+  const detail = listening ? 'Use the desk for output. Resume returns to offline rehearsal.'
+    : stage.blackout ? armed ? 'End Blackout restores the look.' : 'Output is disarmed. Check the desk for actual levels.'
+    : stage.white ? 'Select End All White to release the white look.'
+    : stage.frozen ? 'Music updates are paused. Manual controls still work.'
+    : stage.hold ? 'Look changes paused. The beat continues.'
+    : stage.program && !stage.inDrop ? [stage.program.name, stage.program.recalled ? 'Saved look' : 'Phrase lighting'].join(' · ')
+    : stage.performance.direction?.name ? `${stage.performance.direction.name} · Restraint ${stage.performance.restraint}`
+    : profiles.find(([id]) => id === type)?.[2]
   return <div className={styles.performanceBar} data-manual={listening}>
     <PerformanceSelector value={type} change={change} disabled={busy && !listening}/>
     <div className={styles.performanceNote}>
-      {listening ? <>
-        <strong>Desk in control · Output disarmed</strong> · <span>Listen Only</span> · {notice}
-        <small>Resume previews offline. Verify and ARM separately.</small>
-      </> : <>
-        <strong>{stage.performance.direction?.name || 'Follow genre'}</strong>
-        {' · '}{profiles.find(([key]) => key === type)?.[2]}
-        <small>{armed ? 'Take Over before speeches. Flash and strobe release. Other looks stay.' :
-          'Speech can trigger movement. Use Take Over before dinner or speeches.'}</small>
-      </>}
+      <strong>{title}</strong>
+      {manualBpm && !listening && <span> · Tapped tempo</span>}
+      <small>{detail}</small>
     </div>
+    {showTrack && <div className={styles.nowPlaying}>
+      <strong>P{track.number} · {track.title || 'Untitled track'}{track.artist && ' — ' + track.artist}</strong>
+      <small data-warning={!!track.warning}>{track.warning || [track.state, track.label, track.upcoming].filter(Boolean).join(' · ') ||
+        (track.beat ? 'Beat ' + track.beat : 'Position unavailable')}</small>
+    </div>}
     {listening
       ? <button data-handover className={styles.handover} disabled={held} onClick={resumePreview}>Resume Preview</button>
-      : <button data-handover className={styles.handover} onClick={takeOver}>Take Over</button>}
+      : <button data-handover className={styles.handover}
+          title="Switch to manual desk control. Flash and strobe release. Other looks can remain."
+          onClick={takeOver}>Take Over</button>}
   </div>
 }

@@ -20,7 +20,6 @@ export const BUILD_PART_PAUSE_MS = 3000
 
 // Objects a script stores, and the references to them other commands make.
 const DEFINES = /^Store (MAtricks \d+|Preset \d+\.\d+)\b/
-const REFERS = /\b(?:MAtricks \d+|Preset \d+\.\d+)\b/g
 const STORE_SEQ = /^Store Sequence (\d+) Cue (\d+)\b/
 const NAMES_SEQ = /^(?:(?:Label|Set) Sequence|Assign MAtricks \d+ At Sequence) (\d+)\b/
 const NAMES_DEF = /^(?:Store|Label) (MAtricks \d+|Preset \d+\.\d+)\b/
@@ -30,7 +29,7 @@ const NAMES_DEF = /^(?:Store|Label) (MAtricks \d+|Preset \d+\.\d+)\b/
  * `{ key, lines, defines }`: one sequence (`seq:N`), or one object other cues
  * refer to (a MAtricks or preset: `def:MAtricks 901`, `def:Preset 4.901`). A command belongs to the next store it
  * prepares, a Label/Set Sequence line to its sequence; `Label Master` lines are the
- * prelude (every part repeats them), the clean-up after the last store is the tail.
+ * prelude (sent once), the clean-up after the last store is the tail.
  */
 export function scriptSegments(commands) {
   const body = commands.slice(1, -1)
@@ -115,39 +114,17 @@ export function segmentComplete(segment, dump) {
   return want.objects.every((o) => isOwnName(objectName(dump, o.ref), o.label) && (!o.ref.startsWith('Preset ') || hasPresetData(presetOf(dump, o.ref))))
 }
 
-/**
- * The parts to send: each a complete `Preview On … Preview Off` block that repeats the
- * prelude and every definition run it refers to but does not hold, so the clobber check
- * passes it on its own. Segments `skip(segment)` names are left out (resume). A script
- * no bigger than `max` is one part, unchanged. A sequence bigger than `max` on its own
- * is one part, with a warning. Returns `{ parts: [{ commands, segments }], warnings }`.
- */
+// Every definition and master label is written once. Later Preview blocks
+// reference the definitions verified on the desk after earlier blocks.
 export function splitParts(commands, { max = BUILD_PART_MAX, skip = () => false } = {}) {
   const { prelude, tail, segments } = scriptSegments(commands)
   const todo = segments.filter((s) => !skip(s))
   if (todo.length === segments.length && commands.length <= max) return { parts: [{ commands, segments }], warnings: [] }
-  const definedBy = new Map()
-  for (const s of segments) for (const ref of s.defines) definedBy.set(ref, s)
-  const needs = (list) => {
-    const held = new Set(list)
-    const deps = []
-    for (const s of list) {
-      for (const c of s.lines) {
-        for (const [ref] of c.matchAll(REFERS)) {
-          const d = definedBy.get(ref)
-          if (d && !held.has(d) && !deps.includes(d)) deps.push(d)
-        }
-      }
-    }
-    return deps
-  }
-  const assemble = (list) => {
-    const deps = needs(list)
-    // Definitions first, in script order, so a cue never refers to an object stored after it.
-    const ordered = segments.filter((s) => deps.includes(s) || list.includes(s))
-    return ['Preview On', ...prelude, ...ordered.flatMap((s) => s.lines), ...tail, 'Preview Off']
-  }
   const parts = []
+  const assemble = list => [
+    'Preview On', ...(parts.length || todo.length !== segments.length ? [] : prelude),
+    ...list.flatMap(s => s.lines), ...tail, 'Preview Off',
+  ]
   const warnings = []
   let current = []
   for (const segment of todo) {
@@ -206,7 +183,7 @@ export function verifyPart(part, before, after) {
   }
   const written = scriptTargets(part.commands)
   const seqs = new Set(written.sequences.map((t) => t.no))
-  const mats = new Set(written.matricks.map((t) => t.no))
+  const mats = new Set(written.matricks.filter(t => t.label).map(t => t.no))
   const pres = new Set((written.presets || []).map((t) => t.no))
   const same = (a = [], b = [], skipSet, id) => {
     const map = new Map(b.map((x) => [id(x), x.name]))
@@ -218,6 +195,18 @@ export function verifyPart(part, before, after) {
   if (!same(before.mat, after.mat, mats, (x) => x.no)) problems.push('MAtricks outside this part changed on the console during the build.')
   if (!same(before.presets, after.presets, pres, (x) => `${x.pool}.${x.no}`)) problems.push('Presets outside this part changed on the console during the build.')
   return problems
+}
+
+// Use only verified segments from the same attempt as references. All other
+// slots, including interrupted and previously labelled stores, must be free.
+export function remainingTargets(targets, done) {
+  return {
+    ...targets,
+    sequences: targets.sequences.filter(t => !done.has('seq:' + t.no)),
+    speedMasters: done.size ? [] : targets.speedMasters,
+    presets: targets.presets.filter(t => !done.has('def:Preset ' + t.no)),
+    matricks: targets.matricks.filter(t => !done.has('def:MAtricks ' + t.no)),
+  }
 }
 
 /**
@@ -241,22 +230,26 @@ export async function sendInParts(commands, { readConsole, pause = async () => {
   if (read.dump.preview) {
     return fail('The console is in Preview, perhaps left there by a build that was cut short. Leave Preview first; nothing was sent.', { sent: 0, preview: true })
   }
-  // Only what an attempt at these same commands saw pass is skipped; any other Send rebuilds everything
-  // (a sequence with the right label and cue count may still hold an older palette).
-  const full = checkTargets(read.dump, targets)
-  if (full.status !== 'passed') return fail(full.problems.join(' '), { sent: 0 })
   const { parts } = resumeParts(commands, read.dump, { max, passed })
-  const badPart = parts.flatMap((part) => scriptProblems(part.commands))
-  if (badPart.length) return fail(badPart.join(' '), { sent: 0 })
   const sending = new Set(parts.flatMap((p) => p.segments.map((s) => s.key)))
-  done = new Set([...done].filter((key) => !sending.has(key)))
+  const segments = scriptSegments(commands).segments
+  done = new Set(segments.filter(s => !sending.has(s.key)).map(s => s.key))
+  const verifyRemaining = () => {
+    const changed = segments.find(s => done.has(s.key) && !segmentComplete(s, read.dump))
+    if (changed) return [changed.key + ' changed since verification. Check Console again.']
+    if (done.size && targets.speedMasters.some(t => !isOwnName(read.dump.speed.find(m => m.no === t.no)?.name, t.label))) {
+      return ['Build speed masters changed. Check Console again.']
+    }
+    const check = checkTargets(read.dump, remainingTargets(targets, done))
+    return check.problems
+  }
   let sent = 0
   for (const [i, part] of parts.entries()) {
     const name = parts.length > 1 ? `Part ${i + 1} of ${parts.length}` : 'The build'
-    // Repeated definitions can still be in use by another part of this build.
-    const check = checkTargets(read.dump, { ...scriptTargets(part.commands), sequences: targets.sequences })
-    if (check.status !== 'passed') {
-      return fail(`${name} was not sent: the console changed since the check. ${check.problems.join(' ')}`, { sent, parts: parts.length, done: i })
+
+    const blocked = verifyRemaining()
+    if (blocked.length) {
+      return fail(`${name} was not sent: the console changed since the check. ${blocked.join(' ')}`, { sent, parts: parts.length, done: i })
     }
     onPart(i, parts.length, sent, part.commands.length)
     // EditRecipe is a toggle: a part cut short between the pair would leave edit recipe mode on.
@@ -275,20 +268,20 @@ export async function sendInParts(commands, { readConsole, pause = async () => {
     const result = await runBuild(part.commands, { ...io, sendOff })
     sent += result.sent ?? 0
     if (!result.success) {
-      const resume = result.cleanupFailed || mode ? '' : ' Send again resumes from the first incomplete sequence.'
+      const resume = result.cleanupFailed || mode ? '' : ' Check Console again to find free slots.'
       return fail(`${name} failed: ${result.error || 'Stopped.'}${mode}${resume}`, { sent, parts: parts.length, done: i })
     }
     await pause(pauseMs)
     const after = await readConsole(commands)
     if (!after?.success) {
-      return fail(`${name} was sent, but the console did not answer afterwards (it may have quit). When it is back, Check Console and Send again: parts that passed their read-back are skipped, this one is sent again.${after?.error ? ` ${after.error}` : ''}`, { sent, parts: parts.length, done: i })
+      return fail(`${name} was sent, but the console did not answer afterwards (it may have quit). When it is back, Check Console and Send again: occupied slots are protected.${after?.error ? ` ${after.error}` : ''}`, { sent, parts: parts.length, done: i })
     }
     if (after.dump?.show !== read.dump.show) return fail('The active show changed. Check Console again.', { sent, parts: parts.length, done: i, passed: [] })
     const unread = readProblems(after.dump, targets)
     if (unread.length) return fail(`${name} read-back failed. ${unread.join(' ')}`, { sent, parts: parts.length, done: i })
     const problems = after.dump.preview ? ['The console is still in Preview.'] : verifyPart(part, read.dump, after.dump)
     if (problems.length) {
-      return fail(`${name} is not complete on the console: ${problems.join(' ')} Send again sends this part again.`, { sent, parts: parts.length, done: i })
+      return fail(`${name} is not complete on the console: ${problems.join(' ')} Check Console again to find free slots.`, { sent, parts: parts.length, done: i })
     }
     for (const segment of part.segments) done.add(segment.key)
     read = after

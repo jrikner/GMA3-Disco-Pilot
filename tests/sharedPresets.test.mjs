@@ -19,7 +19,7 @@ const removal = read => inventoryRemoval(inventory, endpoint, read)
 test('a later recipe outside the build cannot lose its shared preset during removal or overwrite', async () => {
   const commands = removal(dump)
   assert.ok(commands.includes('Delete Preset 4.901 /NoConfirmation'))
-  assert.equal(checkTargets(dump, targets).status, 'passed')
+  assert.equal(checkTargets(dump, targets).status, 'failed')
   for (const users of [[901, 951], [951], [0], ['901'], undefined, null, {}, [901, 901]]) {
     const changed = { ...dump, presets: [{ ...dump.presets[0], users }] }
     assert.notEqual(checkTargets(changed, targets).status, 'passed', JSON.stringify(users))
@@ -119,8 +119,8 @@ test('Lua reader distinguishes nil, empty, own, shared, foreign-pool and unreada
 })
 
 test('exported Lua blocks a shared or unknown overwrite and accepts an ordinary mapped colour', { skip: !hasLua }, () => {
-  const script = ['Preview On', 'Store Preset 4.901 /Global /Overwrite /NoConfirmation',
-    'Label Preset 4.901 "DP RGB 11/41/100 mix"', 'At Preset 4.3', 'Store Sequence 901 Cue 1 /Overwrite',
+  const script = ['Preview On', 'Store Preset 4.901 /Global /NoConfirmation',
+    'Label Preset 4.901 "DP RGB 11/41/100 mix"', 'At Preset 4.3', 'Store Sequence 901 Cue 1',
     'Label Sequence 901 "DP Colour"', 'Preview Off']
   const plugin = generateLuaPlugin(script)
   const output = lua(desk + `
@@ -148,7 +148,13 @@ test('exported Lua blocks a shared or unknown overwrite and accepts an ordinary 
     run(function() return {foreign} end)
     run(nil)
     run(function() error('unreadable') end)
+    pool.Sequences[901]=nil
     run(empty,'DP RGB 11/41/100 mix#2')
+    pool.PresetPools[4][901]=nil
+    pool.PresetPools[4][3]={Name='Operator'}
+    count=0
+    build()
+    print(count)
   `)
-  assert.deepEqual(output.trim().split('\n').map(Number), [script.length, script.length, 0, 0, 0, 0, 0])
+  assert.deepEqual(output.trim().split('\n').map(Number), [0, 0, 0, 0, 0, 0, 0, script.length])
 })

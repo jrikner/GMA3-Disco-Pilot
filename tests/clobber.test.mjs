@@ -113,10 +113,10 @@ test('clobber check against a real show dump', () => {
     mat: [{ no: 903, name: 'DP MAtricks Phase spread' }, { no: 904, name: 'DP MAtricks Unison#2' }],
     speed: dump.speed.map((m) => (m.no === 4 ? { ...m, name: 'DP Beat', refs: 3 } : m.no === 5 ? { ...m, name: 'DP Move', refs: 6 } : m)),
   }
-  assert.equal(checkTargets(built, scriptTargets(commandsOf(free))).status, 'passed')
+  assert.equal(checkTargets(built, scriptTargets(commandsOf(free))).status, 'failed')
   // grandMA3 names a copy "DP Looks#2" when "DP Looks" is taken elsewhere (seen on onPC).
   const suffixed = { ...built, seq: built.seq.map((s) => ({ ...s, name: `${s.name}#2` })) }
-  assert.equal(checkTargets(suffixed, scriptTargets(commandsOf(free))).status, 'passed')
+  assert.equal(checkTargets(suffixed, scriptTargets(commandsOf(free))).status, 'failed')
   assert.ok(isOwnName('DP Hit#12', 'DP Hit'))
   for (const name of ['DP Hit #2', 'DP Hit#', 'DP Hit#2x', 'DP Hitter', 'X DP Hit', undefined]) assert.ok(!isOwnName(name, 'DP Hit'), name)
   // An edited script that labels a number with the operator's own name does not make it the app's.
@@ -152,7 +152,7 @@ test('clobber check against a real show dump', () => {
   assert.equal(past.status, 'failed')
   assert.match(past.problems.join(' '), /MAtricks 1001 cannot exist/)
   assert.ok(!/MAtricks 1000 /.test(past.problems.join(' ')))
-  assert.match(buildShowPlan(high).warnings.join(' '), /pool ends at 1000/)
+  assert.doesNotMatch(buildShowPlan(high).warnings.join(' '), /pool ends at 1000/)
   assert.equal(checkTargets({ ...dump, matSize: undefined }, scriptTargets(commandsOf(free))).status, 'not-checked', 'pool size unread: nothing known')
   assert.equal(checkTargets({ ...dump, speed: dump.speed.map(({ fader, ...m }) => m) }, scriptTargets(commandsOf(free))).status, 'not-checked')
   // A console in Preview fails the check: Build would use the operator's preview programmer.
@@ -467,7 +467,9 @@ test('the Lua plugin runs the same check and refuses on a clash', { skip: !hasLu
       function Programmer() return { Parent = function() return { Name = env } end } end
       local seqs = {${sequences.map(([no, name]) => `[${no}] = { Name = '${name}' }`).join(', ')}}
       local speed = {${speed.map(([no, name, refs, level = 50]) => `[${no}] = { Name = '${name}', GetReferences = function() return {${Array(refs).fill('1').join(',')}} end, GetFader = function() ${level === 'error' ? "error('no fader')" : `return ${level}`} end }`).join(', ')}}
-      function DataPool() return { Sequences = seqs, MAtricks = ${mats}, PresetPools = ${presets} } end
+      local matPool = ${mats}
+      if matPool and matPool.MaxCount == nil then matPool.MaxCount = function() return 1000 end end
+      function DataPool() return { Sequences = seqs, MAtricks = matPool, PresetPools = ${presets} } end
       function ShowData() return { Masters = { Speed = speed } } end
       sent = 0
       function Cmd(c)
@@ -493,29 +495,29 @@ test('the Lua plugin runs the same check and refuses on a clash', { skip: !hasLu
   assert.match(run([], [[4, 'Speed4', 0], [5, 'Speed5', 0, 13]]), /SENT 0/)
   assert.match(run([], [[4, 'Speed4', 0], [5, 'Speed5', 0, 'nil']]), /SENT 0/)
   assert.match(run([], [[4, 'Speed4', 0], [5, 'Speed5', 0, 'error']]), /SENT 0/)
-  assert.match(run([[903, 'DP Colour#2'], [904, 'DP Base']], [[4, 'DP Beat', 9], [5, 'DP Move', 4]]), /SENT [1-9]\d*/)
+  assert.match(run([[903, 'DP Colour#2'], [904, 'DP Base']], [[4, 'DP Beat', 9], [5, 'DP Move', 4]]), /SENT 0/)
   const matClash = run([], defaults, { mats: "{ [906] = { Name = 'Operator wings' } }" })
   assert.match(matClash, /MAtricks 906/)
   assert.match(matClash, /SENT 0/)
-  assert.match(run([], defaults, { mats: "{ [904] = { Name = 'DP MAtricks Unison' } }" }), /SENT [1-9]\d*/)
+  assert.match(run([], defaults, { mats: "{ [904] = { Name = 'DP MAtricks Unison' } }" }), /SENT 0/)
   assert.match(run([], defaults, { mats: 'nil' }), /SENT 0/)
-  // The app's own presets: a foreign preset in a slot it stores refuses, its own label passes.
+  // The app's own presets: a foreign preset in a slot it stores refuses, its own label also refuses.
   const presetClash = run([], defaults, { presets: "{ [1] = { [903] = { Name = 'Operator full' } }, [2] = {}, [4] = {}, [21] = {} }" })
   assert.match(presetClash, /Preset 1\.903/)
   assert.match(presetClash, /SENT 0/)
-  assert.match(run([], defaults, { presets: "{ [1] = { [903] = { Name = 'DP Full' } }, [2] = {}, [4] = {}, [21] = {} }" }), /SENT [1-9]\d*/)
+  assert.match(run([], defaults, { presets: "{ [1] = { [903] = { Name = 'DP Full' } }, [2] = {}, [4] = {}, [21] = {} }" }), /SENT 0/)
   assert.match(run([], defaults, { presets: 'nil' }), /SENT 0/)
-  // A changed palette: the app's own RGB preset with an old label is rebuilt over; anything else is refused, as in checkTargets.
+  // A changed palette: the app's own RGB preset with an old label is occupied, as in checkTargets.
   const rgb = scriptTargets(commandsOf(free)).presets.find((p) => /^DP RGB /.test(p.label))
   const [rgbPool, rgbNo] = rgb.no.split('.')
   const atRgb = (name) => run([], defaults, { presets: `{ [1] = {}, [2] = {}, [4] = {}, [21] = {}, [${rgbPool}] = { [${rgbNo}] = { Name = '${name}', GetReferences = function() return nil end } } }` })
-  for (const name of ['DP RGB 11/41/100 mix', 'DP RGB 11/41/100 mix#2', 'DP Full']) assert.match(atRgb(name), /SENT [1-9]\d*/, name)
+  for (const name of ['DP RGB 11/41/100 mix', 'DP RGB 11/41/100 mix#2', 'DP Full']) assert.match(atRgb(name), /SENT 0/, name)
   for (const name of ['Operator red', 'DP', 'dp x', 'DPX 1', 'DP RGB 1/2 mix', 'DP RGB 1/2/3 mixer', 'DP Fullish']) {
     assert.equal(isOwnPresetName(name), false, name)
     assert.match(atRgb(name), /SENT 0/, name)
   }
-  // As in checkTargets, one own preset label may replace another in any slot the app stores a preset in.
-  assert.match(run([], defaults, { presets: "{ [1] = { [903] = { Name = 'DP RGB 1/2/3 mix' } }, [2] = {}, [4] = {}, [21] = {} }" }), /SENT [1-9]\d*/)
+  // As in checkTargets, old preset labels cannot grant permission to replace a preset.
+  assert.match(run([], defaults, { presets: "{ [1] = { [903] = { Name = 'DP RGB 1/2/3 mix' } }, [2] = {}, [4] = {}, [21] = {} }" }), /SENT 0/)
   assert.match(lua, /local function ownPreset\(name\)/)
   assert.match(lua, /string\.match\(name, '\^DP RGB %d\+\/%d\+\/%d\+ mix'\)/)
   const pastEnd = run([], defaults, { plugin: generateLuaPlugin(commandsOf({ ...free, show: { ...free.show, seqStart: 995 } })) })

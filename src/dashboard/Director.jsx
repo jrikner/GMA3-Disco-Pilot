@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import { engine } from '../engine/show.js'
 import { cues, ratings, signatureEligible, suggestion } from '../engine/director.js'
 import { recordEvent } from './recorder.js'
+import PlaybackDetails from './PlaybackDetails.jsx'
 import styles from './Dashboard.module.css'
 
 const key = 'disco-pilot-director-v1'
@@ -13,7 +14,7 @@ function read() {
   return {enabled:false,scores:ratings()}
 }
 
-export default function Director({enabled, mode}) {
+export default function Director({enabled, mode, onChange}) {
   const [prefs,setPrefs] = useState(read)
   const [message,report] = useState('')
   const [active,setActive] = useState(null)
@@ -34,6 +35,7 @@ export default function Director({enabled, mode}) {
     if (cue.hold && current.hold) engine.setHold(false)
     if (!cue.hold && current.performance === cue.applied) engine.setPerformance({trims:cue.before.trims,energy:cue.before.energy})
     setActive(null)
+    onChange()
   }
   useEffect(() => {
     if (!active && next <= now) return
@@ -58,6 +60,7 @@ export default function Director({enabled, mode}) {
     if (signature) cooldown(t+120000)
     tick(t)
     setActive(running.current)
+    onChange()
     recordEvent({type:'decision',reason:running.current.label+' · 16 seconds'})
   }
   function save(enabled,scores) {
@@ -71,20 +74,27 @@ export default function Director({enabled, mode}) {
   function rate(delta) {
     recordEvent({type:'feedback',reason:(delta > 0 ? 'Liked ' : 'Disliked ')+choice})
     if (prefs.enabled) save(true,{...prefs.scores,[choice]:prefs.scores[choice]+delta})
+    else report('Rating added to Timeline.')
   }
+  const hint = stage.blackout ? 'End Blackout before running a cue.'
+    : !enabled ? 'Return to rehearsal or arm the show to run a cue.'
+    : active ? 'Choose Undo to end this cue early.'
+    : stage.frozen ? 'Resume Input to run a cue.'
+    : stage.hold ? 'Release Hold to run a cue.'
+    : 'Apply a temporary change for 16 seconds, then return to the previous settings.'
   return <>
-    {active && <button className={styles.btnSmall} onClick={end}>Undo {active.label} · {Math.ceil((active.until-now)/1000)}s</button>}
-    <details>
-      <summary>Director cues</summary>
+    <PlaybackDetails title="Director cues" label={active ? active.label + ' · ' + Math.ceil((active.until-now)/1000) + 's' : 'Director cues'}>
+      {active && <button className={styles.btnSmall} onClick={end}>Undo {active.label} · {Math.ceil((active.until-now)/1000)}s</button>}
+      <p>{hint}</p>
       <select aria-label="Director cue" value={choice} onChange={e => choose(e.target.value)}>
         {Object.keys(cues).map(c => <option key={c}>{c}</option>)}
       </select>
       <button className={styles.btnSmall} disabled={!enabled || !!active || stage.hold || stage.blackout || stage.frozen} onClick={() => start(choice)}>Run 16s</button>
-      <p>Layered trims respect locks. Structural changes wait for a boundary.</p>
+      <p>Locked layers stay unchanged. Some changes wait for the next musical phrase.</p>
       <label>Signature <input maxLength={36} value={name} onChange={e => rename(e.target.value)}/></label>
       <button className={styles.btnSmall} disabled={!enabled || !!active || !name.trim() || !signatureEligible(stage,now,next)}
         onClick={() => start(choice,true)}>Run selected cue at Peak</button>
-      <p>{next > now ? Math.ceil((next-now)/1000)+'s until eligible' : 'Manual only · 2 min cooldown'}</p>
+      <p>{next > now ? Math.ceil((next-now)/1000)+'s until eligible' : stage.phase === 3 ? 'Available once every 2 minutes.' : 'Set Night phase to Peak to use a signature cue.'}</p>
       <label><input type="checkbox" checked={prefs.enabled} onChange={e => save(e.target.checked,prefs.scores)}/>Learn from ratings locally</label>
       <button className={styles.btnSmall} onClick={() => rate(1)}>Like</button>
       <button className={styles.btnSmall} onClick={() => rate(-1)}>Dislike</button>
@@ -101,6 +111,6 @@ export default function Director({enabled, mode}) {
         <button className={styles.btnSmall} onClick={() => save(false,ratings())}>Reset ratings</button>
       </>}
       {message}
-    </details>
+    </PlaybackDetails>
   </>
 }

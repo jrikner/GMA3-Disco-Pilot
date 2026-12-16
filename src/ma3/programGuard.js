@@ -7,7 +7,10 @@ import { parseScriptText, scriptToText } from './showPlan.js'
 // Keep the exact generated program alongside its read-back. Matching names and
 // cue counts alone cannot distinguish an old group assignment from a new one.
 export function programProblem(plan, session) {
-  const prior = session.buildInventory?.protectedScript
+  // Earlier verified scripts stored the same cues with an overwrite option.
+  // Compare only. This string is never used as a command source.
+  const saved = session.buildInventory?.protectedScript
+  const prior = typeof saved === 'string' ? saved.replace(/^(Store (?:Sequence \d+ Cue \d+|MAtricks \d+|Preset \d+\.\d+ \/(?:Global|Universal))) \/Overwrite(?= \/NoConfirmation$|$)/gm, '$1') : null
   if (plan.mode !== 'layers') return 'Build a layered recipe show in Setup before arming.'
   if (Object.values(session.actions || {}).some(value => {
     const command = String(value ?? '').trim()

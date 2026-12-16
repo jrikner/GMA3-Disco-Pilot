@@ -74,7 +74,7 @@ test('the plugin survives the MA3 command line', () => {
   for (const command of commands) assert.ok(command.length <= 1500, `${command.length} characters`)
   assert.match(commands.at(-1), /build 300 400 12/)
   assert.ok(!commands.join('').includes('Delete Plugin'))
-  assert.ok(commands.at(-1).includes('File already exists'))
+  assert.ok(commands.join('').includes('File already exists'))
   assert.equal(buildCommand(), 'Plugin DiscoPilotDinner "build 901 901 0"')
 })
 

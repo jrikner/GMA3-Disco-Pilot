@@ -45,7 +45,7 @@ try {
   await connect.click()
   await page.getByText(/grandMA3 [\d.]+ answered/).waitFor({ timeout: 8000 })
   if (shots) await page.screenshot({ path: path.join(shots, 'console-answered.png') })
-  await page.getByRole('button', { name: 'Continue' }).click()
+  await page.getByRole('button', { name: "Next: Lights" }).click()
 
   await page.getByRole('button', { name: 'Import from console' }).click()
   await page.getByText(/\d+ groups, \d+ colour presets/).waitFor({ timeout: 15000 })
@@ -68,7 +68,6 @@ try {
   const reopened = app.waitForEvent('window')
   await app.evaluate(({ app: electronApp }) => electronApp.emit('activate'))
   const again = await reopened
-  await again.getByRole('button', { name: /Edit Setup|Get Started/ }).first().click()
   await again.locator('nav button', { hasText: 'Console' }).click()
   await again.locator('button', { hasText: /connect/i }).first().click()
   await again.getByText(/grandMA3 [\d.]+ answered/).waitFor({ timeout: 8000 })

@@ -56,7 +56,7 @@ export function shapeLayers(layers, section, state, time, built) {
   const t = state.trimState.values
   const density = Math.min(t.density, phase?.density ?? 100)
   state.effectiveTrims = density === t.density ? t : {...t,density}
-  const motif = directPicture(layers, direction, built, state.matricks)
+  const motif = directPicture(layers, direction, built, state.program?.variant ?? state.matricks)
   const variant = t.variation > 65 ? state.matricks : t.variation < 35 && built?.includes('unison') ? 'unison' : motif
   // Legacy presets remain exact at centre. A continuous energy request replaces the preset.
   const factor = t.energy === 50 && state.performance.trims.energy === 50
@@ -83,7 +83,7 @@ export function shapeLayers(layers, section, state, time, built) {
   } else if (state.performance.type === 'dj' && section === 'build') {
     // Scale *after* clipping so even a low-ceiling direction retains headroom.
     // Quantize the ramp to avoid turning continuous detector progress into OSC.
-    const step = Math.floor(Math.max(0, Math.min(1, state.buildPeak || 0)) * 4)
+    const step = Math.floor(Math.max(0, Math.min(1, state.program?.progress ?? state.buildPeak ?? 0)) * 4)
     const portion = 0.60 + 0.05 * step
     if (layers.movement) layers.movement.size = Math.round(layers.movement.size * portion)
     if (layers.dimmer) layers.dimmer.intensity = Math.round(layers.dimmer.intensity * portion)

@@ -1,8 +1,8 @@
 # Pro DJ Link input: roadmap and handoff
 
-The passive listener and offline tools cover phases 0 and 1. **Real equipment acceptance remains open.** Phases 2–5 are proposals. The app does not join as a player, request metadata, read track identities or use rekordbox phrases.
+The passive listener and offline tools cover phases 0 and 1. **Real equipment acceptance remains open.** Parts of phases 2 and 3 are implemented for operator guidance. **Start Track Data** runs the [optional Beat Link helper](../tools/beat-link/README.md) to read metadata, beat grids and song structure. In DJ mode [Follow phrases](phrase-lighting.md) shapes the lighting while audio confirms drops. Warnings only, Classic and Band retain audio section control. The remaining roadmap describes proposals.
 
-On the dashboard, leave output in rehearsal, start audio capture and open **Tools → DJ Link**. Select the IPv4 interface connected to the players. Check the device count, tempo source and BPM. Choose **Off · audio only** to stop listening. If no mixer reports which channels are on air, a cued player can supply tempo.
+Open **DJ Link** beside BPM or **Tools → DJ Link**. Follow the [scan, pair and unpair instructions](operator-guide.md#pro-dj-link). Scanning and pairing remain passive. Track Data joins as a virtual deck until stopped or disconnected. A paired player supplies tempo, a mixer supplies channel flags, and the audio callback still runs the engine.
 
 See [ADR 0002](adr/0002-dj-network-is-a-second-source.md) for the timing decision. Section 6 distinguishes the packet formats used today from future research.
 
@@ -72,7 +72,9 @@ Manual tempo wins over DJ timing. In DJ mode the engine bypasses the audio tempo
 
 ### Live deck selection today
 
-A player numbered 1–6 needs a valid beat less than two effective beat periods old. If mixer flags are available its channel must also be on air. Choose the most recent eligible sender, breaking receipt-time ties by packet serial. Keep the chosen deck for eight further beats from that player unless it becomes stale or goes off air. With no candidate, fall back to audio. Mixer flags expire after seven seconds. Without them, a player heard only in headphones can drive tempo.
+A player numbered 1–6 needs a valid beat less than two effective beat periods old. If mixer flags are available its channel must also be on air. Choose the most recent eligible sender, breaking receipt-time ties by packet serial. Keep the chosen deck for eight further beats from that player unless it becomes stale or goes off air. With no candidate, fall back to audio. Mixer flags expire after seven seconds. Devices disappear after ten seconds without traffic. Identical near-simultaneous beats from the same endpoint count once.
+
+An endpoint combines the sender IP and logical player number. Pairing uses the advertised hardware address and number when available, falling back to the endpoint for beat-only devices. With no hardware address, a replacement at the same endpoint is indistinguishable. Automatic timing skips duplicate player numbers. Multiple DJ networks require an explicit network choice, and multiple active mixers require a mixer choice. Unpairing a player clears linked timing even during Freeze and leaves discovery running. Without them, a player heard only in headphones can drive tempo.
 
 ### Proposed phase 2 selection
 
@@ -98,7 +100,7 @@ Each phase ships on its own and leaves the app better. Do them in order. Do not 
 - `node scripts/fake-djlink.mjs` defaults to loopback. Its 16-beat scenario has two players, a mixer handover and a pitch change from 128 to 136 BPM. It sends keep-alives, on-air flags and beats. Supplying an external interface address enables broadcast, so use that mode only on an isolated test network.
 - `node scripts/capture-djlink.mjs` records UDP 50000–50002 on all interfaces to a new private `djlink-capture.jsonl` in the current directory. Stop with Ctrl+C. The capture includes addresses and device data. Keep it private and outside version control. `node scripts/capture-djlink.mjs --replay [file]` sends the recorded payloads to loopback with their original spacing. Source addresses change on replay. The app itself listens only on 50000 and 50001.
 
-Run the offline checks with `node --test tests/djLinkPackets.test.mjs tests/liveDeck.test.mjs tests/mergeFrame.test.mjs tests/musicEngine.test.mjs`. The accelerated engine endurance test uses synthetic frames and a paced in-memory queue. A six-hour network soak and memory measurements remain separate work.
+Run the offline checks with `node --test tests/djDiscovery.test.mjs tests/djLinkPackets.test.mjs tests/liveDeck.test.mjs tests/mergeFrame.test.mjs tests/musicEngine.test.mjs`. The accelerated engine endurance test uses synthetic frames and a paced in-memory queue. A six-hour network soak and memory measurements remain separate work.
 
 ### Acceptance before phase 2
 
@@ -120,7 +122,7 @@ Done when: tests for the claim sequence against the fake tool including a number
 
 - For the track on each deck, fetch its analysis (beat grid and song structure) from the player that holds the media (section 6.6), cache by `trackKey`, parse.
 - Map beat number to phrase, and phrase to the app's four sections (section 5).
-- Feed `linkSection` to the engine. When present it replaces the audio section detector for that track: inject through the existing `createSections` seam, or branch where the engine calls `sectionDetector.update`. A drop from phrase data is always **confirmed**.
+- Feed `linkSection` to the engine. When present it replaces the audio section detector for that track: inject through the existing `createSections` seam, or branch where the engine calls `sectionDetector.update`. An Up → Chorus transition is only a possible drop. Never confirm a drop from the transition alone.
 - Look-ahead: `barsToNext` and `next` let the engine start a build ramp of the true length and land the drop's strobe and hit on the exact beat. Console latency can be compensated by sending early by a measured, configurable number of milliseconds.
 - Tracks without phrase analysis (not analysed, analysis off, streaming, CD): keep link tempo and beats, sections fall back to the audio detector for that track only.
 
@@ -345,3 +347,9 @@ Things this document could not confirm and that must be checked before the phase
 | NFS ports, procedure numbers and file paths | Phase 3, Route B |
 | "Device Library Plus" and whether the old database is always exported | Phase 3, Route B |
 | prolink-connect's dependencies, maintenance state and phrase support | Section 9 |
+
+### Scan and pair regression checks
+
+After a renderer build, run `node tests/e2e/pairing.e2e.mjs` with fake audio and an in-memory receiver. Run `node tests/e2e/dj-native.e2e.mjs "<packaged executable>"` for the packaged loopback check. Avoid competing listeners on UDP 50000/50001.
+
+Reference checks used the [Deep Symmetry startup notes](https://djl-analysis.deepsymmetry.org/djl-analysis/startup.html), [beat packet analysis](https://djl-analysis.deepsymmetry.org/djl-analysis/beats.html), and the [public CDJ-3000X and DJM-A9 recording](https://github.com/key2/libdjlink/blob/main/captures/reference-20260826-234257.pcap). Replay verification used in-memory windows from 172–180 and 214–222 seconds with eight seconds of preceding data for on-air state. Hardware validation remains open.
