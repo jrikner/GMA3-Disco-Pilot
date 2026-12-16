@@ -305,3 +305,27 @@ test('tempo: a detector flipping between a tempo and its half sends no command p
   assert.ok(sent.length > start)
   assert.ok(firstAt >= 8000 && firstAt <= 10500, `half time sent after ${firstAt} ms`)
 })
+
+test('resync restores latched white, respects blackout and drops transient flashes', () => {
+  const { engine, take, advance } = rig()
+  const on = `On Sequence ${plan.sequences.hit}`
+  const off = `Off Sequence ${plan.sequences.hit}`
+  engine.start()
+  engine.setHit(true)
+  take()
+  engine.resync()
+  assert.ok(take().includes(on))
+  engine.triggerDrop()
+  advance(2000)
+  assert.ok(!take().includes(off))
+  engine.setBlackout(true)
+  engine.resync()
+  assert.ok(!take().includes(on))
+  engine.setBlackout(false)
+  assert.ok(take().includes(on))
+  engine.setHit(false)
+  engine.triggerDrop()
+  take()
+  engine.resync()
+  assert.ok(take().includes(off))
+})

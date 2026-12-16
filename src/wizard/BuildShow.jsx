@@ -39,6 +39,7 @@ export default function BuildShow() {
   const commands = parseScriptText(text)
   const last = plan.sequences.looks + SEQUENCE_SLOTS.length - 1
   const running = progress && !progress.done
+  const consoleBusy = checking || running || layoutState?.busy
   // The check belongs to the live connection, not to what the host field says now.
   const consoleId = connectionKey(oscClient.getStatus())
   const gate = buildGate({ commands, check, host: consoleId })
@@ -261,7 +262,7 @@ export default function BuildShow() {
             </button>
             <button
               className={`${styles.btnSecondary} ${styles.btnDestructive}`}
-              disabled={running || !oscClient.isReady() || removal.length === 0}
+              disabled={consoleBusy || !oscClient.isReady() || removal.length === 0}
               title={removal.length ? '' : 'Check the console first: only sequences it names as Disco Pilot\'s are removed.'}
               onClick={() => {
                 const numbers = removal.filter((c) => c.startsWith('Delete')).map((c) => c.split(' ')[2])
@@ -294,14 +295,14 @@ export default function BuildShow() {
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
           <button
             className={styles.btnSecondary}
-            disabled={checking || running || !oscClient.isReady()}
+            disabled={consoleBusy || !oscClient.isReady()}
             onClick={checkConsole}
           >
             {checking ? 'Checking…' : 'Check Console'}
           </button>
           <button
             className={`${styles.btnPrimary} ${styles.btnLarge}`}
-            disabled={running || !commands.length || !oscClient.isReady() || !gate.ok}
+            disabled={consoleBusy || !commands.length || !oscClient.isReady() || !gate.ok}
             onClick={() => { if (buildGate({ commands, check, host: consoleId }).ok) push(commands) }}
           >
             {running ? `Sending ${progress.sent} of ${progress.total}…` : `Send to Console (${osc.host})`}
@@ -341,7 +342,7 @@ export default function BuildShow() {
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
           <button
             className={styles.btnPrimary}
-            disabled={layoutState?.busy || running || !oscClient.isReady()}
+            disabled={consoleBusy || !oscClient.isReady()}
             onClick={installLayout}
           >
             {layoutState?.busy ? 'Installing…' : 'Install Layout on Console'}
@@ -398,7 +399,7 @@ export default function BuildShow() {
             <button className={styles.btnSecondary} onClick={exportLayoutPlugin}>Export Plugin Files…</button>
             <button
               className={`${styles.btnSecondary} ${styles.btnDestructive}`}
-              disabled={layoutState?.busy || !oscClient.isReady()}
+              disabled={consoleBusy || !oscClient.isReady()}
               onClick={async () => {
                 if (!window.confirm('Delete the Disco Pilot layout, its macros and its appearances on the console?')) return
                 await oscClient.sendCmd(removeCommand(), { action: 'build' })

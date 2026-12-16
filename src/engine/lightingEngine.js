@@ -77,6 +77,7 @@ export function createLightingEngine({
     dropUntil: 0,
     dropDetection: true,
   }
+  let whiteLatched = false
   let hitTimer = null
   let bpmWindow = [] // [{ t, bpm }] of recent non-silent frames
 
@@ -234,7 +235,7 @@ export function createLightingEngine({
     if (hitTimer) clearTimer(hitTimer)
     hitTimer = setTimer(() => {
       hitTimer = null
-      setSequence('hit', false, { force: true })
+      setSequence('hit', whiteLatched, { force: true })
     }, hitMs)
 
     emit('drop', '', { bpm: Math.round(effectiveBpm()) })
@@ -265,6 +266,7 @@ export function createLightingEngine({
 
     stop() {
       state.running = false
+      whiteLatched = false
       if (hitTimer) { clearTimer(hitTimer); hitTimer = null }
       dropDetector.reset()
     },
@@ -280,7 +282,7 @@ export function createLightingEngine({
       state.lastMoveBpmSent = null
       sendLook(getProfile(state.genre).transitionTime)
       applySequences({ force: true })
-      setSequence('hit', false, { force: true })
+      setSequence('hit', whiteLatched, { force: true })
       sendBpm({ force: true })
     },
 
@@ -361,9 +363,10 @@ export function createLightingEngine({
 
     /** Latch the full-white hit look (panic "all white"). */
     setHit(on) {
+      whiteLatched = Boolean(on)
       if (!state.running || state.blackout) return
       if (hitTimer) { clearTimer(hitTimer); hitTimer = null }
-      setSequence('hit', Boolean(on), { force: true })
+      setSequence('hit', whiteLatched, { force: true })
     },
 
     setManualBpm(bpm) {

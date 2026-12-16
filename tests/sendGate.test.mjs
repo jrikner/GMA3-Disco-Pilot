@@ -103,3 +103,13 @@ test('a passed Build check opens the gate for the numbers the dashboard drives',
     assert.equal(numbersKey(checked), numbersKey(planTargets(p)), JSON.stringify(session))
   }
 })
+
+test('shared speed master matches the build and carries only the beat label', () => {
+  const shared = buildShowPlan({
+    fixtureGroups: [{ maGroupName: 'Movers', attributes: { pt: true, rgb: true } }],
+    show: { beatSpeedMaster: 3, moveSpeedMaster: 3 },
+  })
+  const dashboard = planTargets(shared)
+  assert.deepEqual(dashboard.speedMasters, [{ no: 3, label: 'DP Beat' }])
+  assert.equal(numbersKey(dashboard), numbersKey(scriptTargets(parseScriptText(scriptToText(shared.script)))))
+})

@@ -39,6 +39,7 @@ export function runDetectors(samples) {
   startOfflineBPMDetector(SR, (f) => {
     const t = fed / SR
     frames.push({ t, bpm: f.bpm, rms: f.rms, low: f.lowBandEnergy })
+    if (f.isSilent) { dropDetector.reset(); return }
     const r = dropDetector.update({
       nowMs: t * 1000, bpm: f.bpm, energy: f.energy, lowBandEnergy: f.lowBandEnergy ?? 0, isOnset: f.isOnset ?? false,
       onsetStrength: f.onsetStrength ?? 0, onsetThreshold: f.onsetThreshold ?? 0,
