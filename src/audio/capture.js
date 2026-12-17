@@ -3,6 +3,9 @@
  * Provides a shared AudioContext and mic stream for BPM and genre detectors.
  */
 
+import { connectDante, DANTE_INPUT, RATES } from './dante.js'
+
+let pending = null
 let audioContext = null
 let micStream = null
 let sourceNode = null
@@ -42,7 +45,7 @@ export function silentDefaultAlternative(devices = [], chosenId = null) {
   return others.find((d) => /built-?in|internal|macbook/i.test(d.label || '')) || others[0] || null
 }
 
-export async function startCapture(deviceId = null) {
+export async function startCapture(deviceId = null, { route, onStatus } = {}) {
   if (audioContext && sourceNode && currentDeviceId !== deviceId) {
     await stopCapture()
   }
@@ -54,18 +57,30 @@ export async function startCapture(deviceId = null) {
     return { audioContext, sourceNode: inputGainNode, rawSourceNode: sourceNode, stream: micStream }
   }
 
-  // Keep the chosen input. Repeating an identical denied request cannot
-  // relax constraints and risks another OS permission prompt.
-  const audio = { echoCancellation: false, noiseSuppression: false, autoGainControl: false }
-  if (deviceId) audio.deviceId = { exact: deviceId }
-  const stream = await navigator.mediaDevices.getUserMedia({ audio })
-
-  micStream = stream
-  audioContext = new AudioContext()
-  if (audioContext.state === 'suspended') {
-    await audioContext.resume()
+  const controller = pending = new AbortController()
+  const { signal } = controller
+  const network = deviceId === DANTE_INPUT
+  let stream = null
+  if (!network) {
+    const allow = window.electronAPI?.requestMicrophone
+    if (allow && !(await allow())) throw new DOMException('Microphone access denied.', 'NotAllowedError')
+    signal.throwIfAborted()
+    const audio = { echoCancellation: false, noiseSuppression: false, autoGainControl: false }
+    if (deviceId) audio.deviceId = { exact: deviceId }
+    stream = await navigator.mediaDevices.getUserMedia({ audio })
+    if (signal.aborted) {
+      stream.getTracks().forEach(t => t.stop())
+      signal.throwIfAborted()
+    }
+    micStream = stream
   }
-  sourceNode = audioContext.createMediaStreamSource(stream)
+  const context = audioContext = new AudioContext(network && RATES.includes(route?.sampleRate)
+    ? { sampleRate:route.sampleRate } : {})
+  if (context.state === 'suspended') await context.resume()
+  signal.throwIfAborted()
+  const input = network ? await connectDante(context, route, onStatus, signal) : context.createMediaStreamSource(stream)
+  signal.throwIfAborted()
+  sourceNode = input
   inputGainNode = audioContext.createGain()
   currentInputGain = clampInputGain(currentInputGain)
   inputGainNode.gain.value = currentInputGain
@@ -83,6 +98,8 @@ export async function startCapture(deviceId = null) {
 }
 
 export async function stopCapture() {
+  pending?.abort()
+  pending = null
   if (micStream) {
     micStream.getTracks().forEach(t => t.stop())
     micStream = null
@@ -130,6 +147,7 @@ export function getInputGain() {
 }
 
 export function captureFailure(error) {
+  if (error?.retry === false) return {retry:false, message:error.message}
   if (error?.name === 'NotSupportedError') {
     return { retry:false, message:'Audio capture unavailable. Check your input or open the Mac app, then press Start Listening.' }
   }

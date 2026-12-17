@@ -6,6 +6,19 @@ Start in **Rehearsal**. A separate local Operator build has its own profile. Sel
 
 Rehearsal records what the engine would send. Console tests, Verify Console, import, Build and layout installation are separate operations that contact the desk. Use the dashboard without those actions for offline work.
 
+## Dante input on Mac
+
+Disco Pilot can listen directly to an existing Dante multicast flow over Ethernet. You can leave Dante Controller and Dante Virtual Soundcard closed. The app does not change routing or create flows. If the transmitter only sends unicast, configure a multicast flow at the source first. That step may require Dante Controller. AES67 streams are unsupported.
+
+1. Connect the Mac to the Dante network and allow **Local Network** access when prompted.
+2. In **Overview**, open **Dante input**. Select the Ethernet interface by its IP address and choose **Scan**. Pick the flow carrying the mix you want to analyse.
+3. Choose **Input channel** by its position in that flow, starting at 1. For stereo, set **Mix with** to the other channel. The analyser averages the pair to mono.
+4. Choose **Use Dante**. Open Playback in Rehearsal and check the input meter and tempo before arming. To switch during playback, use **Audio & tempo → Dante…** and choose **Listen to Dante**.
+
+If discovery misses a known flow, choose **Enter manually**. Enter the multicast address (`239.255.x.x`, UDP 4321), total channel count, sample rate and bit depth from the transmitter. Check the Ethernet interface and macOS Local Network permission if no audio arrives.
+
+The selection stays on this Mac. If packets stop, the receiver waits for the stream to return without switching to the microphone. To leave Dante, select a local input in Playback or choose **Use system input** in the Overview dialog.
+
 ## Hands-free recipe playback
 
 Select Band or DJ, the intended input and a direction. The dashboard starts listening when it opens. Confirm the level and tempo. After a successful build, Verify Console and ARM once. The engine follows the music, selects recipe cues, varies movement, times dimmer changes, and settles through breaks. It resumes on returning music while still armed. No cue-by-cue GO is required. Take Over before dinner or speech. Speech can look like music. A lost connection, interrupted session or Take Over requires operator action before returning to automatic playback.

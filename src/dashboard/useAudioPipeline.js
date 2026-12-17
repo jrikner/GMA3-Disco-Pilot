@@ -1,3 +1,4 @@
+import { DANTE_INPUT } from '../audio/dante.js'
 import { phraseEvidence } from '../engine/night.js'
 /**
  * Audio pipeline for the dashboard: microphone capture → BPM + genre detectors
@@ -58,6 +59,7 @@ export default function useAudioPipeline() {
   const isCapturing = useStore((s) => s.live.isCapturing)
 
   const [isStarting, setIsStarting] = useState(false)
+  const [danteStatus, setDanteStatus] = useState(null)
   const [audioDevices, setAudioDevices] = useState([])
   const [autoGainStatus, setAutoGainStatus] = useState('')
 
@@ -189,18 +191,26 @@ export default function useAudioPipeline() {
     }
 
     try {
-      const { audioContext, sourceNode, stream } = await startCapture(deviceId)
-      if (stale()) { await stopCapture(); return }
-      void loadAudioDevices()
-      const tracks = stream.getAudioTracks()
-      const ended = async () => {
+      setDanteStatus(null)
+      const ended = async (reason) => {
         if (stale() || !shouldRunRef.current) return
         const loss = ++startTokenRef.current
         updateLive({ isCapturing: false, noSignal: false, source: 'audio', bpm: null,
-          audioError: 'Audio input disconnected. Retrying the selected input…' })
+          audioError: typeof reason === 'string' ? reason : 'Audio input disconnected. Retrying the selected input…' })
         await teardown()
         if (loss === startTokenRef.current && shouldRunRef.current && !startInFlightRef.current) scheduleRetry()
       }
+      const { audioContext, sourceNode, stream } = await startCapture(deviceId, {
+        route:useStore.getState().danteRoute,
+        onStatus:status => {
+          if (stale()) return
+          setDanteStatus(status)
+          if (status.state === 'error') void ended(status.message)
+        },
+      })
+      if (stale()) { await stopCapture(); return }
+      if (deviceId !== DANTE_INPUT) void loadAudioDevices()
+      const tracks = stream?.getAudioTracks() || []
       detachInput.current = () => tracks.forEach(t => t.removeEventListener('ended', ended))
       tracks.forEach(t => t.addEventListener('ended', ended, { once: true }))
       if (tracks.some(t => t.readyState === 'ended')) { await ended(); return }
@@ -246,10 +256,11 @@ export default function useAudioPipeline() {
   const stopAudio = useCallback(async ({ userInitiated = false } = {}) => {
     if (userInitiated) shouldRunRef.current = false
     startTokenRef.current += 1
+    setDanteStatus(null)
     clearRetry()
     genrePipelineRef.current = createGenrePipeline()
     lastSignalAtRef.current = 0
-    updateLive({ isCapturing: false, noSignal: false, bpm: null, source: 'audio', energy: 0 })
+    updateLive({ isCapturing: false, noSignal: false, bpm: null, source: 'audio', energy: 0, rms: 0, audioError:null })
     await teardown()
   }, [updateLive])
 
@@ -339,6 +350,6 @@ export default function useAudioPipeline() {
 
   return {
     isStarting, audioDevices, autoGainStatus, startAudio, stopAudio, setGain,
-    autoGainTargetRef, audioDeviceId,
+    autoGainTargetRef, audioDeviceId, danteStatus,
   }
 }

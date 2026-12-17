@@ -1,3 +1,5 @@
+import DanteInput from './DanteInput.jsx'
+import { DANTE_INPUT, channelLabel } from '../audio/dante.js'
 import { automaticEffects } from './automaticEffects.js'
 import OutputBar from './OutputBar.jsx'
 import PlaybackDetails from './PlaybackDetails.jsx'
@@ -73,14 +75,20 @@ export default function Dashboard() {
     overrides, setLockedGenre, clearLockedGenre,
     setManualBpm, clearManualBpm, togglePhaser, setBlackout, setHoldFreeze,
     setScreen, setWizardStep, session, updateSession, exitExample,
-    setAudioDeviceId, inputGain, autoInputGain, setAutoInputGain,
+    setAudioDeviceId, danteRoute, inputGain, autoInputGain, setAutoInputGain,
     appendHistory, history,
   } = useStore()
 
   const {
-    isStarting, audioDevices, autoGainStatus, startAudio, stopAudio, setGain, autoGainTargetRef, audioDeviceId,
+    isStarting, audioDevices, autoGainStatus, startAudio, stopAudio, setGain, autoGainTargetRef, audioDeviceId, danteStatus,
   } = useAudioPipeline()
   // A silent system default (often a virtual device): offer a real input, never over a chosen one.
+  const [editDante, setEditDante] = useState(false)
+  const dante = audioDeviceId === DANTE_INPUT
+  async function changeInput(id) {
+    await stopAudio()
+    await startAudio(id, { userInitiated:true })
+  }
   const fallbackInput = silentDefaultAlternative(audioDevices, audioDeviceId)
 
   const logVersion = useConsoleLog()
@@ -425,7 +433,7 @@ export default function Dashboard() {
           </div>
         </div>
         <div className={styles.source}>
-          <span>Source <b>{overrides.manualBpm ? 'Manual' : live.source === 'link' ? 'DJ Link' : 'Audio'}</b></span>
+          <span>Source <b>{overrides.manualBpm ? 'Manual' : live.source === 'link' ? 'DJ Link' : dante ? 'Dante' : 'Audio'}</b></span>
           {!example && <button ref={djTrigger} className={styles.djLink} onClick={() => setToolTab('DJ Link')}
             aria-label="Open Pro DJ Link" title="Scan for devices and choose a player">
             DJ Link <b>{djState.status}</b><Icon name="right" size={13}/>
@@ -447,33 +455,39 @@ export default function Dashboard() {
           />
         </div>
 
-          <select
-            className={styles.select}
-            aria-label="Audio input"
-            value={audioDeviceId || ''}
-            onChange={async (e) => {
+        <div className={styles.inputRow}>
+          <select className={styles.select} aria-label="Audio input" value={audioDeviceId || ''}
+            disabled={showLocked || isStarting} onChange={e=>{
               const id = e.target.value || null
               setAudioDeviceId(id)
-              await stopAudio()
-              await startAudio(id, { userInitiated: true })
-            }}
-          >
+              void changeInput(id)
+            }}>
             <option value="">Input: system default</option>
+            {dante && <option value={DANTE_INPUT}>Dante · {danteRoute?.name || danteRoute?.group} · {channelLabel(danteRoute)}</option>}
             {audioDevices.map((d) => (
               <option key={d.deviceId} value={d.deviceId}>{d.label || `Device ${d.deviceId.slice(0, 8)}`}</option>
             ))}
           </select>
+          {window.electronAPI?.danteInterfaces && !example &&
+            <button className={styles.btnSmall} aria-label="Configure Dante input" disabled={showLocked || isStarting}
+              onClick={()=>setEditDante(true)}>Dante…</button>}
+        </div>
+        {editDante && <DanteInput close={()=>setEditDante(false)} listen={changeInput}/>}
+        {dante && danteStatus && !live.audioError && <div role="status" className={styles.footnote}
+          style={{color:danteStatus.state==='receiving'?'var(--green)':'var(--orange)',marginBottom:6}}>
+          {danteStatus.message}
+        </div>}
         {live.audioError && (
           <div className={styles.footnote} style={{ color: 'var(--red)', marginBottom: 8 }} role="alert">
-            {/denied|not ?allowed/i.test(live.audioError)
+            {!dante && /denied|not ?allowed/i.test(live.audioError)
               ? 'Microphone blocked. Allow access in System Settings → Privacy & Security → Microphone.'
               : live.audioError}
           </div>
         )}
 
-        {live.isCapturing && live.noSignal && (
+        {live.isCapturing && live.noSignal && (!dante || danteStatus?.state==='receiving') && (
           <div className={styles.footnote} style={{ color: 'var(--orange)', marginBottom: 8 }} role="status" aria-live="polite">
-            No signal from {audioDeviceId
+            No signal from {dante ? channelLabel(danteRoute) : audioDeviceId
               ? (audioDevices.find((d) => d.deviceId === audioDeviceId)?.label || 'the chosen input')
               : 'the system default input'}. Choose another audio input.
             {fallbackInput && (

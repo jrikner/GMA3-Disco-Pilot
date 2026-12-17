@@ -71,7 +71,7 @@ export function setupStorage(storage) {
     setItem(key, value) {
       const state = value.state
       if (previous && state.session === previous.session && state.audioDeviceId === previous.audioDeviceId
-          && state.inputGain === previous.inputGain && state.autoInputGain === previous.autoInputGain
+          && state.danteRoute === previous.danteRoute && state.inputGain === previous.inputGain && state.autoInputGain === previous.autoInputGain
           && ['host', 'port', 'prefix'].every(k => state.osc[k] === previous.osc[k])) return
       const result = storage.setItem(key, value)
       previous = state
@@ -86,6 +86,7 @@ function durableSetup(s) {
     session: s.session,
     osc: { host: s.osc.host, port: s.osc.port, prefix: s.osc.prefix },
     audioDeviceId: s.audioDeviceId,
+    danteRoute: s.danteRoute,
     inputGain: s.inputGain,
     autoInputGain: s.autoInputGain,
   }
@@ -203,7 +204,8 @@ const useStore = create(persist((set, get) => ({
 
   // ── Audio input ─────────────────────────────────────────────────────────────
   audioDeviceId: null,
-  setAudioDeviceId: (id) => set({ audioDeviceId: id }),
+  danteRoute: null,
+  setAudioDeviceId: (id, route) => set({ audioDeviceId:id, ...(route ? {danteRoute:route} : {}) }),
   inputGain: 1.6,
   autoInputGain: true,
   setInputGain: (value) => set({ inputGain: Math.min(8, Math.max(0.25, value)) }),

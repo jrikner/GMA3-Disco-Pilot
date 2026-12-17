@@ -1,3 +1,5 @@
+import DanteInput from './dashboard/DanteInput.jsx'
+import { DANTE_INPUT, channelLabel } from './audio/dante.js'
 import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { clearRecording } from './dashboard/recorder.js'
 import { forgetOutputTrust, getOutputState, onOutputChange, output } from './engine/show.js'
@@ -28,6 +30,8 @@ export default function Home() {
   const [selected, select] = useState(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const [editDante, setEditDante] = useState(false)
+  const route = useStore(s => s.audioDeviceId === DANTE_INPUT ? s.danteRoute : null)
   const compare = useRef(null)
   const groups = session.fixtureGroups.filter(g => String(g.maGroupName ?? '').trim())
   const hasSession = Boolean(session.name?.trim() || groups.length || session.builtAt ||
@@ -93,6 +97,9 @@ export default function Home() {
             <SummaryRow label="Console address" value={osc.host ? osc.host + ':' + osc.port : 'Not set'} open={() => edit(0)} />
             <SummaryRow label="Fixture groups" value={groups.length ? groups.map(g => g.maGroupName).join(', ') : 'None added'} open={() => edit(1)} />
             <SummaryRow label="Colour preferences" value={session.show?.wada?.enabled && !session.show?.stageProgram ? 'Wada' : avoid || prefer ? prefer + ' preferred, ' + avoid + ' avoided' : 'Default'} open={() => edit(2)} />
+            {window.electronAPI?.danteInterfaces && !recovery && <SummaryRow label="Dante input"
+              value={route ? (route.name || route.group) + ' · ' + channelLabel(route) : 'Set up multicast'}
+              open={()=>setEditDante(true)} />}
             <SummaryRow label="Genre priority" value={priority ? priority + ' selected' : 'All genres equal'} open={() => edit(3)} />
             <SummaryRow label="Last build" value={session.builtAt ? new Date(session.builtAt).toLocaleString() : 'Not built'} open={() => edit(4)} />
           </div>
@@ -146,6 +153,7 @@ export default function Home() {
           </div>
         </dialog>
       )}
+      {editDante && <DanteInput close={()=>setEditDante(false)}/>}
     </WorkspaceBar>
   )
 }

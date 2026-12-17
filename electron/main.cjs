@@ -26,7 +26,7 @@ function closeOscServer() {
   oscServer = null
 }
 let microphonePermissionState = {
-  granted: process.platform !== 'darwin',
+  granted: process.platform === 'darwin' ? null : true,
   error: null,
 }
 
@@ -257,6 +257,15 @@ function stopListening() {
 function currentFrame(event) {
   return mainWindow && !mainWindow.isDestroyed() && event.senderFrame === mainWindow.webContents.mainFrame
 }
+const stopDante = require('./danteIpc.cjs').registerDante(ipcMain, currentFrame)
+app.on('before-quit', stopDante)
+ipcMain.handle('audio:microphone', async event => {
+  if (!currentFrame(event)) return false
+  if (app.commandLine.hasSwitch('use-fake-device-for-media-stream')) return true
+  await requestMicrophoneAccess()
+  sendMicrophonePermissionState()
+  return microphonePermissionState.granted
+})
 ipcMain.handle('djlink:interfaces', event => currentFrame(event) ? djLink.interfaces() : [])
 ipcMain.handle('djlink:stop', (event, generation) => {
   if (currentFrame(event) && generation === djGeneration) stopListening()
@@ -351,6 +360,9 @@ function createWindow() {
   mainWindow.on('closed', disableSave)
   mainWindow.webContents.on('did-start-loading', disableSave)
   mainWindow.webContents.on('render-process-gone', disableSave)
+  mainWindow.on('closed', stopDante)
+  mainWindow.webContents.on('did-start-loading', stopDante)
+  mainWindow.webContents.on('render-process-gone', stopDante)
   mainWindow.on('closed', stopListening)
   mainWindow.webContents.on('did-start-loading', stopListening)
   mainWindow.webContents.on('render-process-gone', stopListening)
@@ -552,11 +564,8 @@ if (ownsProfile) app.whenReady().then(async () => {
   addSetupMenu()
   registerContentSecurityPolicy()
   registerPermissionHandlers()
-  // Window first, so the macOS microphone prompt appears over the app, not over nothing.
+  // Ask for microphone access only if local device capture is requested.
   createWindow()
-  // A synthetic-device rehearsal must never ask macOS for real microphone access.
-  if (!app.commandLine.hasSwitch('use-fake-device-for-media-stream')) await requestMicrophoneAccess()
-  sendMicrophonePermissionState()
 })
 
 app.on('window-all-closed', () => {
