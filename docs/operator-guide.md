@@ -18,9 +18,9 @@ The selection stays on this Mac. Input loss never opens the microphone. To leave
 
 ### Monitoring during playback
 
-Under **Audio & tempo**, choose an output in **Monitor mix**, then click **Monitor on**. The monitor follows the selected feed, including the mono average of Input A and Mix B. Its gain runs from −60 to +42 dB and starts at −12 dB. Start low, especially with a microphone. Use headphones to avoid feedback. **Mute monitor** leaves the lighting analysis running. Stopping listening, changing the source or opening Dante setup turns the monitor off.
+Under **Audio & tempo**, open **Monitor mix**, choose the output device and click **Monitor on**. Click **Done** to return to the controls. The output meter and **Mute** stay on the playback screen. The monitor follows the selected feed, including the mono average of Input A and Mix B. Its gain runs from −60 to +42 dB and starts at −12 dB. Start low, especially with a microphone. Use headphones to avoid feedback. **Mute** leaves the lighting analysis running. Stopping listening, changing the source or opening Dante setup turns the monitor off.
 
-The separate **Input gain** control changes lighting analysis only. Dante supports up to 64× manually and 32× on Auto. The adjacent dBFS value is the raw incoming peak. Auto checks unamplified audio in three-second windows and holds through silence or low noise. Monitor gain has no effect on the detected tempo.
+The separate **Input gain** control changes lighting analysis only. Dante supports up to 64× manually and 32× on Auto. The dBFS value above the meter is the raw incoming peak. Open **Analysis details** for the full receiver path and network address. Auto checks unamplified audio in three-second windows and holds through silence or low noise. Monitor gain has no effect on the detected tempo.
 
 ## Rehearsal and live output
 

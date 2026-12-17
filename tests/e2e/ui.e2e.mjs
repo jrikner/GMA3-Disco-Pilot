@@ -1,3 +1,4 @@
+import {assertPlaybackFits} from './playbackFit.mjs'
 // Run with the path to the packaged executable. All settings are temporary.
 // Stay in setup or the offline example. Never connect, verify, build or arm.
 import assert from 'node:assert/strict'
@@ -156,9 +157,11 @@ try {
     await noClipping(button('Take Over'))
     await noClipping(button('Tap Tempo'))
     await noClipping(page.getByLabel('Audio input', { exact: true }))
+    await assertPlaybackFits(page)
     await shot('dashboard-' + w)
     await click('Take Over')
     await noClipping(button('Resume Preview'))
+    await assertPlaybackFits(page)
     await noClipping(overrides)
     await noClipping(matrix.getByRole('button'))
     await click('Resume Preview')
@@ -180,6 +183,7 @@ try {
     await page.waitForTimeout(480)
   }
   await page.getByText('BPM · tapped').waitFor()
+  await assertPlaybackFits(page)
   await shot('operator')
   await click('Console')
   await page.getByRole('dialog', { name: 'Console' }).waitFor()

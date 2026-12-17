@@ -1,3 +1,4 @@
+import {assertPlaybackFits} from './playbackFit.mjs'
 // Packaged Electron, temporary settings. Replace the network and Bonjour at
 // the system boundary. The receiver, IPC, worklet and analysis run unmodified.
 import { _electron } from 'playwright'
@@ -105,10 +106,12 @@ try {
   await button('Start Listening').waitFor()
   assert.deepEqual(await stats(),{requests:1,releases:1})
   await click('Start Listening')
-  await page.getByText('Receiving Dante from 10.3.2.6').waitFor()
+  await page.getByTitle('Receiving Dante from 10.3.2.6 · Before input gain').waitFor()
   await page.waitForFunction(()=>Number(document.querySelector('[aria-label="Input level"]').getAttribute('aria-valuenow'))>10)
   // Opt in with an explicit device name. Electron stays muted throughout.
   if(process.env.MONITOR_OUTPUT){
+    const mix=page.getByRole('button',{name:/^Monitor mix/})
+    await mix.click()
     const monitor=page.getByLabel('Monitor output')
     await page.waitForFunction(()=>document.querySelectorAll('[aria-label="Monitor output"] option').length>1)
     const rows=await monitor.locator('option').allTextContents()
@@ -128,10 +131,13 @@ try {
     console.log('Meter before/after',a,b)
     assert(b>a && b<=98)
     assert.equal((await stats()).requests,2)
+    await click('Done')
     await page.getByLabel('Input gain',{exact:true}).press('End')
     assert.equal(await page.getByLabel('Input gain',{exact:true}).inputValue(),'64')
+    await assertPlaybackFits(page)
     await shot('monitor')
     await click('Mute monitor')
+    await mix.click()
     await button('Monitor on').waitFor()
     assert.equal(await meter.count(),0)
     assert.deepEqual(await stats(),{requests:2,releases:1})
@@ -139,9 +145,10 @@ try {
     await click('Monitor on')
     await button('Mute monitor').waitFor()
   }
+  await assertPlaybackFits(page)
   await click('Stop Listening')
   if(process.env.MONITOR_OUTPUT){
-    assert(await button('Monitor on').isDisabled())
+    assert.equal(await button('Mute monitor').count(),0)
     assert.equal(await page.getByRole('meter',{name:'Monitor level'}).count(),0)
   }
   await button('Start Listening').waitFor()

@@ -320,6 +320,12 @@ export default function Dashboard() {
 
   const stage = engine.getState()
   const automatic = automaticEffects(stage, dropDetection, overrides.disabledPhasers, plan.sequences.strobe != null)
+  const raw = dante && live.isCapturing && !live.audioError && danteStatus?.state==='receiving' && danteLevel
+  const rx = danteRoute?.receiver
+  const inputName = rx
+    ? rx.device+' RX '+rx.rx+' ← '+danteRoute.device+' TX '+danteRoute.channel
+    : (danteRoute?.device || danteRoute?.name || danteRoute?.group)+' · '+channelLabel(danteRoute)
+  const signalText = raw && (levelLabel(raw)==='Signal' ? (live.noSignal?'Low input':'Dante') : levelLabel(raw))
   const inputStatus = isStarting ? 'Starting audio…' : !live.isCapturing ? 'Select a genre or start audio'
     : live.noSignal ? 'Waiting for music' : 'Listening…'
   const displayGenre = overrides.lockedGenre ?? (overrides.holdFreeze || stage.hold ? stage.genre : live.genre) ?? 'unknown'
@@ -440,7 +446,9 @@ export default function Dashboard() {
           </div>
         </div>
         <div className={styles.source}>
-          <span>Source <b>{overrides.manualBpm ? 'Manual' : live.source === 'link' ? 'DJ Link' : dante ? 'Dante' : 'Audio'}</b></span>
+          {raw ? <span className={styles.rawLevel} title={danteStatus.message+' · Before input gain'}>
+            {signalText} <b>{dbText(raw.peak)}</b>
+          </span> : <span>{overrides.manualBpm ? 'Manual tempo' : live.source === 'link' ? 'DJ Link tempo' : dante ? 'Dante input' : 'Audio input'}</span>}
           {!example && <button ref={djTrigger} className={styles.djLink} onClick={() => setToolTab('DJ Link')}
             aria-label="Open Pro DJ Link" title="Scan for devices and choose a player">
             DJ Link <b>{djState.status}</b><Icon name="right" size={13}/>
@@ -463,14 +471,14 @@ export default function Dashboard() {
         </div>
 
         <div className={styles.inputRow}>
-          <select className={styles.select} aria-label="Audio input" value={audioDeviceId || ''}
+          <select className={styles.select} aria-label="Audio input" title={dante ? inputName : undefined} value={audioDeviceId || ''}
             disabled={showLocked || isStarting} onChange={e=>{
               const id = e.target.value || null
               setAudioDeviceId(id)
               void changeInput(id)
             }}>
             <option value="">Input: system default</option>
-            {dante && <option value={DANTE_INPUT}>Dante · {danteRoute?.device || danteRoute?.name || danteRoute?.group} · {channelLabel(danteRoute)}</option>}
+            {dante && <option value={DANTE_INPUT}>{rx ? 'RX '+rx.rx+' · '+rx.device : inputName}</option>}
             {audioDevices.map((d) => (
               <option key={d.deviceId} value={d.deviceId}>{d.label || `Device ${d.deviceId.slice(0, 8)}`}</option>
             ))}
@@ -480,7 +488,7 @@ export default function Dashboard() {
               onClick={()=>setEditDante(true)}>Dante…</button>}
         </div>
         {editDante && <DanteInput close={()=>setEditDante(false)} listen={changeInput}/>}
-        {dante && danteStatus && !live.audioError && <div role="status" className={styles.footnote}
+        {dante && danteStatus && !raw && !live.audioError && <div role="status" className={styles.footnote}
           style={{color:danteStatus.state==='receiving'?'var(--green)':'var(--orange)',marginBottom:6}}>
           {danteStatus.message}
         </div>}
@@ -492,9 +500,9 @@ export default function Dashboard() {
           </div>
         )}
 
-        {live.isCapturing && live.noSignal && (!dante || danteStatus?.state==='receiving') && (
+        {live.isCapturing && live.noSignal && !dante && (
           <div className={styles.footnote} style={{ color: 'var(--orange)', marginBottom: 8 }} role="status" aria-live="polite">
-            No signal from {dante ? channelLabel(danteRoute) : audioDeviceId
+            No signal from {audioDeviceId
               ? (audioDevices.find((d) => d.deviceId === audioDeviceId)?.label || 'the chosen input')
               : 'the system default input'}. Choose another audio input.
             {fallbackInput && (
@@ -512,14 +520,8 @@ export default function Dashboard() {
           </div>
         )}
 
-          <div className={styles.meterLabel}>
-            <span>Input gain</span>
-            {dante && live.isCapturing && danteLevel && <span title="Before analysis gain">
-              {levelLabel(danteLevel)} · {dbText(danteLevel.peak)}
-            </span>}
-            <span className={styles.num}>{inputGain.toFixed(2)}×</span>
-          </div>
           <div className={styles.gainControls}>
+            <span>Gain</span>
             <input
               className={styles.gainSlider}
               type="range"
@@ -530,6 +532,7 @@ export default function Dashboard() {
               value={inputGain}
               onChange={(e) => setGain(Number(e.target.value), { immediate: true, trackAsAutoTarget: true })}
             />
+            <span className={styles.num}>{Number(inputGain.toFixed(2))}×</span>
             <label className={styles.inlineCheck} title={dante?'Adjust every 3 seconds from raw Dante levels, up to 32×':'Check the input level every minute and trim the gain'}>
               <input
                 type="checkbox"
@@ -542,7 +545,7 @@ export default function Dashboard() {
               Auto
             </label>
           </div>
-          {autoGainStatus && <div className={styles.footnote}>{autoGainStatus}</div>}
+
           {!example && <MonitorMix listening={live.isCapturing} route={danteRoute} deviceId={audioDeviceId} previewOpen={editDante}/>}
 
       </section>
@@ -612,11 +615,8 @@ export default function Dashboard() {
         <div className={styles.genreName} style={{ color: overrides.lockedGenre ? 'var(--accent)' : genreFlash ? genreColors[displayGenre] : undefined }}>
           {displayGenre === 'unknown' ? inputStatus : profile.label}
         </div>
-        <p className={styles.footnote}>
-          {overrides.lockedGenre ? 'Select Automatic to follow the music again.' :
-            live.genreDetectorStatus && live.genreDetectorStatus.mode !== 'maest' ?
-              live.genreDetectorStatus.reason === 'no_webgl' ? 'WebGL unavailable. Genre follows tempo only.' : 'Genre model unavailable. Genre follows tempo only.' : 'Choose a genre to lock it. Press 0 for automatic.'}
-        </p>
+        {!overrides.lockedGenre && live.genreDetectorStatus && live.genreDetectorStatus.mode !== 'maest' &&
+          <p className={styles.footnote}>Genre follows tempo only.</p>}
         <div data-pads="" className={styles.genreMatrix}>
           <button
             className={`${styles.genreChip} ${!overrides.lockedGenre ? styles.current : ''}`}
@@ -682,7 +682,7 @@ export default function Dashboard() {
           {!listening && !overrides.blackout && <strong>Auto flash {automatic.flash ? 'allowed' : 'off'} · Auto strobe {automatic.strobe ? 'allowed' : 'off'}</strong>}
           <span>{listening ? 'These settings apply when you resume preview. The desk controls effects.' :
             overrides.blackout ? 'Blackout active. Drop and All White are blocked.' :
-            whiteOn ? 'End All White to restore the look.' : !readyForCue ? 'Manual triggers are unavailable while output is held.' : 'Manual Drop and Flash Accent can still fire.'}</span>
+            whiteOn ? 'End All White to restore the look.' : !readyForCue ? 'Manual triggers are unavailable while output is held.' : 'Manual triggers enabled.'}</span>
         </p>
       </section>
 
@@ -716,6 +716,9 @@ export default function Dashboard() {
           </div>
         </PlaybackDetails>
         <PlaybackDetails title="Analysis details">
+          {dante && <p>{inputName}</p>}
+          {dante && danteStatus && <p>{danteStatus.message}</p>}
+          {autoGainStatus && <p>{autoGainStatus}</p>}
           {live.genreDetectorStatus?.mode && live.genreDetectorStatus.mode !== 'maest' &&
             <p>Tempo is the only input to automatic genre selection. A manual genre overrides it.</p>}
           {(live.topGenres || []).filter(g => !live.rockBlocked || g.genre !== 'rock').slice(0, 3).map(({ genre, raw }) => (

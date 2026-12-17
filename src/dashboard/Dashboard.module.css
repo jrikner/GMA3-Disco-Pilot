@@ -7,7 +7,7 @@
   background: #414145;
   display: grid;
   gap: 1px;
-  grid-template-rows: 50px 60px minmax(0, .38fr) minmax(0,.14fr) minmax(0,.48fr) auto;
+  grid-template-rows: 50px 60px minmax(min-content,.38fr) minmax(min-content,.14fr) minmax(min-content,.48fr) auto;
   grid-template-columns: minmax(0,1fr) minmax(0,1.14fr) minmax(0,.94fr);
 }
 .dashboard[data-compact=true] { --pad: 9px; }
@@ -82,11 +82,9 @@ button.oscStatus:hover:enabled { color: var(--label); }
   flex-direction: column;
   min-height: 0;
   min-width: 0;
-  overflow-y: auto;
+  overflow: visible;
   padding: 0 var(--pad) var(--pad);
   background: var(--bg);
-  scrollbar-width: thin;
-  scrollbar-color: #67676b transparent;
 }
 .panel > :not(.genreMatrix, .commandLog) { flex-shrink: 0; }
 .panelHead, .panel > .panelTitle {
@@ -137,7 +135,7 @@ button.oscStatus:hover:enabled { color: var(--label); }
 .meterTrack::after { content: ''; position: absolute; inset: 0; background: repeating-linear-gradient(90deg, transparent 0 8px, var(--sidebar) 8px 10px); }
 .meterFill { height: 100%; }
 .gainControls { display: flex; align-items: center; gap: 12px; margin-bottom: 3px; }
-.gainSlider { flex: 1; cursor: pointer; }
+.gainSlider { min-width:0; flex: 1; cursor: pointer; }
 .inlineCheck { display: flex; align-items: center; gap: 6px; font-size: 12px; }
 .select, .phase select, .controlsPanel select {
   min-height: 31px;
@@ -266,7 +264,7 @@ button.oscStatus:hover:enabled { color: var(--label); }
 .panicBlackout[aria-pressed=true] { background: #bb232e; border-color: #ff887b; }
 .panicBtn[aria-pressed=true] kbd { color: white; }
 @media (max-width: 1160px), (max-height: 800px) {
-  .dashboard { --pad: 12px; grid-template-rows: 44px 52px minmax(0,.38fr) minmax(0,.14fr) minmax(0,.48fr) auto; }
+  .dashboard { --pad: 12px; grid-template-rows: 44px 52px minmax(min-content,.38fr) minmax(min-content,.14fr) minmax(min-content,.48fr) auto; }
   .topBar { padding-left: 78px; gap: 5px; }
   .topBarRight, .bpmRow, .performanceBar { gap: 6px; }
   .topBarRight .btnSmall, .tap { padding-inline: 8px; }
@@ -313,9 +311,34 @@ button.oscStatus:hover:enabled { color: var(--label); }
 .inputRow { display:flex; align-items:center; gap:6px; margin-bottom:10px; }
 .inputRow .select { min-width:0; flex:1; margin:0; }
 .inputRow button { flex:none; }
-.monitorMix { border-top: 1px solid var(--separator); padding-top: 8px; margin-top: 7px; font-size:12px; }
-.monitorMix strong { color:var(--label); font-size:13px; }
-.monitorMix .inputRow { margin-bottom:5px; }
-.monitorMix .gainSlider { min-width:0; }
-.monitorMix .num { min-width:50px; text-align:right; }
-.monitorMix .meterTrack { margin: 4px 0; height:5px; }
+
+.gainControls { color:var(--label-2); font-size:12px; gap:9px; }
+.gainControls .num { font-variant-numeric:tabular-nums; min-width:38px; text-align:right; }
+.rawLevel { font-variant-numeric:tabular-nums; }
+.monitorMix { display:flex; align-items:center; gap:10px; border-top:1px solid var(--separator); margin-top:7px; }
+.monitorMix .detailButton { flex:1; min-width:0; border:0; gap:5px; font-size:13px; padding:0; }
+.monitorState { margin-left:auto; color:var(--label-2); font-size:12px; }
+.monitorMix .details { width:min(340px,42vw); inset:auto auto 39vh calc(max(0px,(100vw - 1900px)/2) + min(33vw,627px)); font-size:13px; }
+.monitorMix .details label { margin:2px 0 6px; }
+.monitorMix .details .gainSlider { width:100%; padding:0; }
+.monitorMix > .btnSmall { min-height:26px; padding:3px 10px; font-size:12px; }
+.monitorActions { display:flex; align-items:center; justify-content:space-between; margin-top:12px; color:var(--label-2); }
+.monitorMeter { width:16%; background:var(--inset); height:6px; border-radius:3px; }
+.monitorMix:has([role=alert]) { flex-wrap:wrap; gap:4px; }
+.monitorMix [role=alert] { width:100%; font-size:12px; }
+.optionsPanel > .detailButton { flex:1 1 0; min-height:26px; }
+.optionsPanel .phase select { max-width:65%; }
+.phasersPanel > .phaserRow { flex:1 1 0; min-height:26px; }
+.audioPanel > .inputRow { margin-bottom:6px; }
+.audioPanel .meterLabel { font-variant-numeric:tabular-nums; }
+@media(max-height:820px) {
+  .panel { padding-bottom:9px; }
+  .swatches { margin-block:7px; }
+  .audioPanel .bpmRow { margin:0 0 3px; }
+  .audioPanel .bpmDisplay { font-size:38px; }
+  .audioPanel .bpmEmpty { font-size:18px; }
+  .audioPanel .tap { min-height:32px; }
+  .monitorMix { margin-top:3px; }
+  .monitorMix .detailButton { min-height:29px; }
+  .optionsPanel > .detailButton { font-size:13px; }
+}

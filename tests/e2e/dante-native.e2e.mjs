@@ -1,3 +1,4 @@
+import {assertPlaybackFits} from './playbackFit.mjs'
 // Packaged Electron, temporary settings. Replace the network and Bonjour at
 // the system boundary. The receiver, IPC, worklet and analysis run unmodified.
 import { _electron } from 'playwright'
@@ -113,7 +114,7 @@ try {
   })
   await click('Rehearse Offline')
   await button('Stop Listening').waitFor()
-  await page.getByText('Receiving Dante from 10.3.2.6').waitFor()
+  await page.getByTitle('Receiving Dante from 10.3.2.6 · Before input gain').waitFor()
   const level = up=>page.waitForFunction(up=>{
     const value=Number(document.querySelector('[aria-label="Input level"]').getAttribute('aria-valuenow'))
     return up?value>10:value===0
@@ -125,7 +126,8 @@ try {
   console.log('Tempo from 128 BPM Dante fixture:',await page.getByTestId('bpm').textContent())
   await shot('audio')
   await app.evaluate(()=>{globalThis.danteFixture.paused=true})
-  await page.getByText(/Waiting for Dante audio/).waitFor()
+  await page.getByRole('status').filter({hasText:/Waiting for Dante audio/}).waitFor()
+  await assertPlaybackFits(page)
   await level(false)
   await app.evaluate(()=>{globalThis.danteFixture.paused=false})
   await level(true)
@@ -140,7 +142,7 @@ try {
   await label('Mix with').selectOption('')
   await click('Listen to Dante')
   await button('Stop Listening').waitFor()
-  await page.getByText('Receiving Dante from 10.3.2.6').waitFor()
+  await page.getByTitle('Receiving Dante from 10.3.2.6 · Before input gain').waitFor()
   await level(false)
   assert.equal(await page.evaluate(()=>window.openedMic),0)
   await label('Audio input').selectOption('')

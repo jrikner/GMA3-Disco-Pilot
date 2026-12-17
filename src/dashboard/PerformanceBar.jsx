@@ -33,13 +33,13 @@ export default function PerformanceBar({ stage, control, live, starting, change,
     : stage.hold ? 'Look changes paused. The beat continues.'
     : stage.program && !stage.inDrop ? [stage.program.name, stage.program.recalled ? 'Saved look' : 'Phrase lighting'].join(' · ')
     : stage.performance.direction?.name ? `${stage.performance.direction.name} · Restraint ${stage.performance.restraint}`
-    : profiles.find(([id]) => id === type)?.[2]
+    : null
   return <div className={styles.performanceBar} data-manual={listening}>
     <PerformanceSelector value={type} change={change} disabled={busy && !listening}/>
     <div className={styles.performanceNote}>
       <strong>{title}</strong>
       {manualBpm && !listening && <span> · Tapped tempo</span>}
-      <small>{detail}</small>
+      {detail && <small>{detail}</small>}
     </div>
     {showTrack && <div className={styles.nowPlaying}>
       <strong>P{track.number} · {track.title || 'Untitled track'}{track.artist && ' — ' + track.artist}</strong>
