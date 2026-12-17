@@ -199,8 +199,12 @@ export function programGroups(session) {
     identity(g.maGroupName) !== identity(g.id.slice(3)))) {
     return { groups: [], restricted: true, warnings: ['An imported group resolves to another number. Import the show again.'] }
   }
-  const blocked = new Set(all.filter(g => g.hazard).flatMap(identities))
-  if (blocked.size) warnings.push('Effects devices are excluded from all generated programming.')
+  const excluded = all.filter(g => g.hazard)
+  const blocked = new Set(excluded.flatMap(identities))
+  for (const g of excluded) {
+    const reason = g.hazardReason || 'Saved effects flag. Use Check Console to verify the fixture type.'
+    warnings.push('Excluded from programming · ' + g.maGroupName + ' · ' + reason)
+  }
   if (stage) {
     for (const [name, data] of Object.entries(stage.groups)) {
       if (data.roles.some(role => ['artist key', 'audience', 'special effects'].includes(role))) blocked.add(identity(name))

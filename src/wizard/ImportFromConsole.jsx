@@ -25,7 +25,7 @@ function GroupRow({ group, checked, onToggle }) {
         <strong>{group.name || `Group ${group.no}`}</strong>
         <span className={styles.hint}> · Group {group.no} · {group.count} × {group.typeName}{group.pure ? '' : ' and others'} · {group.fixtureType}</span>
       </span>
-      {group.hazard && <span className={`${styles.tag} ${styles.bad}`}>Effects device</span>}
+      {group.hazard && <span className={`${styles.tag} ${styles.bad}`}>Excluded · {group.hazardReason}</span>}
     </label>
   )
 }

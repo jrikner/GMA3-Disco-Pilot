@@ -2,6 +2,7 @@ import { createOnlyCommands } from '../ma3/createOnly.js'
 import { allocateBuild } from '../ma3/allocateBuild.js'
 import { recipeProblem } from '../ma3/recipePolicy.js'
 import { groupProblem } from '../ma3/programGuard.js'
+import { refreshAuraGroups } from '../ma3/recommend.js'
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import useStore from '../store/appState.js'
 import * as oscClient from '../osc/client.js'
@@ -124,10 +125,16 @@ export default function BuildShow({ busy, setBusy }) {
     const result = await readFor()
     if (!result.success) { setCheckError(result.error); return }
     setInPreviewNow(Boolean(result.dump.preview))
-    const allocated = allocateBuild(session, result.dump)
-    if (allocated.moves.length) updateShow(allocated.changes)
+    if (useStore.getState().session !== session) throw Error('Setup changed. Check Console again.')
+    const refreshed = refreshAuraGroups(session, result.dump)
+    const allocated = allocateBuild(refreshed, result.dump)
+    const restored = refreshed.fixtureGroups.filter((g, i) => g !== session.fixtureGroups[i]).map(g => g.maGroupName)
+    if (restored.length) {
+      updateSession({ fixtureGroups: refreshed.fixtureGroups, builtAt: null, builtLibrary: null,
+        show: { ...session.show, ...allocated.changes } })
+    } else if (allocated.moves.length) updateShow(allocated.changes)
     const checked = { host: consoleId, key: targetsKey(allocated.targets),
-      result: allocated.result, moves: allocated.moves, dump: result.dump }
+      result: allocated.result, moves: allocated.moves, restored, dump: result.dump }
     lastCheck.current = checked
     setCheckState(checked)
   })
@@ -565,6 +572,9 @@ export default function BuildShow({ busy, setBusy }) {
             Console in Preview. Sending blocked.{' '}
             <button className={styles.btnSecondary} disabled={!ready} onClick={leavePreview}>Leave Preview on the Console</button>
           </div>
+        )}
+        {gate.ok && check?.restored?.length > 0 && (
+          <p role="status" className={styles.notice}>Verified as moving-head wash · {check.restored.join(', ')}. Review the updated plan before sending.</p>
         )}
         {checkError && (
           <div className={`${styles.notice} ${styles.bad}`} style={{ marginTop: 12 }} role="alert">{checkError}</div>

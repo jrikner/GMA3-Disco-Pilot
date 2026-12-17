@@ -13,6 +13,26 @@ const SUBSET_NAME = /\b(odd|even|left|right|inner|outer|every|half|sl|sr|mirror)
 // Flames, CO2, fog and the like must never be driven by a beat detector.
 const HAZARD_NAME = /flame|fire|pyro|co2|jet|spark|confetti|haze|fog|smoke|blower/i
 const HAZARD_ATTRS = /^(Safety|Fog|Haze|Blower|Effects)/
+// MAC Aura XIP Basic exposes onboard light macros as Effects channels.
+// Match the console fixture type and capabilities, never the group label.
+const AURA_FX = /^Effects(?:[12](?:Rate)?|Sync)$/
+function auraWash(type) {
+  return /^MAC Aura XIP$/i.test(type?.name?.trim()) && /^Basic$/i.test(type?.mode?.trim()) &&
+    Array.isArray(type.attrs) && ['Dimmer', 'Pan', 'Tilt', 'ColorRGB_R', 'ColorRGB_G', 'ColorRGB_B']
+      .every(attr => type.attrs.includes(attr))
+}
+
+function effectsReason(name, members, types) {
+  if (HAZARD_NAME.test(name)) return 'Group name matches an effects device'
+  for (const [index] of members) {
+    const type = types[index - 1]
+    if (HAZARD_NAME.test(type?.name)) return type.name
+    const wash = auraWash(type)
+    const attr = type?.attrs?.find(a => HAZARD_ATTRS.test(a) && !(wash && AURA_FX.test(a)))
+    if (attr) return [type.name, attr].filter(Boolean).join(' · ')
+  }
+  return ''
+}
 const COLOR_ALIASES = {
   red: ['red', 'röd'],
   orange: ['orange', 'amber'],
@@ -80,6 +100,7 @@ export function recommendGroups(dump) {
     const type = dump.types[typeIndex - 1]
     const { fixtureType, attributes } = type ? classifyType(type) : { fixtureType: 'Other', attributes: {} }
     const name = String(g.name ?? '')
+    const hazardReason = effectsReason(name, g.t || [], dump.types)
     return {
       no: g.no,
       name,
@@ -88,10 +109,8 @@ export function recommendGroups(dump) {
       typeName: type?.name || 'Unknown',
       pure: Boolean(type) && typeCount / g.n >= 0.9,
       // A single effects device in a mixed group is enough to exclude the group.
-      hazard: HAZARD_NAME.test(name) || (g.t || []).some(([index]) => {
-        const member = dump.types[index - 1]
-        return HAZARD_NAME.test(member?.name || '') || (member?.attrs || []).some((a) => HAZARD_ATTRS.test(a))
-      }),
+      hazard: Boolean(hazardReason),
+      hazardReason,
       fixtureType,
       attributes,
       // By name when the name is safe on the command line, else by number.
@@ -111,6 +130,29 @@ export function recommendGroups(dump) {
   }
   for (const row of best.values()) row.recommended = true
   return rows
+}
+
+// Old setups only stored a boolean. Reconsider it on an explicit console
+// check, and only for a complete, unambiguous single-type Aura group.
+export function refreshAuraGroups(session, dump) {
+  if (!session.fixtureGroups?.some(g => g.hazard && !g.hazardReason)) return session
+  const rows = recommendGroups(dump)
+  let changed = false
+  const fixtureGroups = session.fixtureGroups.map(group => {
+    if (!group.hazard || group.hazardReason || group.fixtureType !== 'Moving Head (Wash)') return group
+    const matches = rows.filter(r => group.id === 'ma-' + r.no)
+    const row = matches[0]
+    if (matches.length !== 1 || row.hazard || row.maGroupName !== group.maGroupName ||
+        !Number.isInteger(row.count) || row.count < 1) return group
+    const members = dump.groups.find(g => g.no === row.no).t
+    const type = dump.types[row.typeIndex - 1]
+    if (members?.length !== 1 || members[0][1] !== row.count || !auraWash(type) ||
+        !type.attrs.some(a => AURA_FX.test(a))) return group
+    changed = true
+    const { hazard, ...wash } = group
+    return wash
+  })
+  return changed ? { ...session, fixtureGroups, builtAt: null, builtLibrary: null } : session
 }
 
 /** Stage colour of a preset from its first fixture's values, or null. */
@@ -326,7 +368,7 @@ export function buildPatch(rec, { groupNos, useColors, usePosition, useNumbers }
       maGroupName: g.maGroupName,
       attributes: { ...g.attributes },
       attributesCustomized: true,
-      ...(g.hazard ? { hazard: true } : {}),
+      ...(g.hazard ? { hazard: true, hazardReason: g.hazardReason } : {}),
     })),
     show: next,
   }
