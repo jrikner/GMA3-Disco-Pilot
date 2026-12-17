@@ -9,7 +9,7 @@ import os from 'node:os'
 const dir = fs.mkdtempSync(path.join(os.tmpdir(),'disco-dante-'))
 const app = await _electron.launch({
   executablePath:path.resolve(process.argv[2]),
-  args:['--user-data-dir='+dir,'--mute-audio','--use-fake-device-for-media-stream',
+  args:['--user-data-dir='+dir,'--mute-audio',...(process.env.MONITOR_OUTPUT?[]:['--use-fake-device-for-media-stream']),
     '--disable-webgl','--disable-background-networking'],
   env:{...process.env,NODE_ENV:'production'},timeout:90000,
 })
@@ -107,7 +107,43 @@ try {
   await click('Start Listening')
   await page.getByText('Receiving Dante from 10.3.2.6').waitFor()
   await page.waitForFunction(()=>Number(document.querySelector('[aria-label="Input level"]').getAttribute('aria-valuenow'))>10)
+  // Opt in with an explicit device name. Electron stays muted throughout.
+  if(process.env.MONITOR_OUTPUT){
+    const monitor=page.getByLabel('Monitor output')
+    await page.waitForFunction(()=>document.querySelectorAll('[aria-label="Monitor output"] option').length>1)
+    const rows=await monitor.locator('option').allTextContents()
+    assert(rows.length>1)
+    const index=rows.findIndex(s=>s.includes(process.env.MONITOR_OUTPUT))
+    assert(index>0)
+    await monitor.selectOption({index})
+    await click('Monitor on')
+    await button('Mute monitor').waitFor()
+    const meter=page.getByRole('meter',{name:'Monitor level'})
+    await page.waitForFunction(()=>Number(document.querySelector('[aria-label="Monitor level"]')?.getAttribute('aria-valuenow'))>65)
+    const read=async()=>Number(await meter.getAttribute('aria-valuenow'))
+    const a=await read()
+    await page.getByLabel('Monitor gain').press('End')
+    await page.waitForTimeout(500)
+    const b=await read()
+    console.log('Meter before/after',a,b)
+    assert(b>a && b<=98)
+    assert.equal((await stats()).requests,2)
+    await page.getByLabel('Input gain',{exact:true}).press('End')
+    assert.equal(await page.getByLabel('Input gain',{exact:true}).inputValue(),'64')
+    await shot('monitor')
+    await click('Mute monitor')
+    await button('Monitor on').waitFor()
+    assert.equal(await meter.count(),0)
+    assert.deepEqual(await stats(),{requests:2,releases:1})
+    await page.getByLabel('Monitor gain').press('Home')
+    await click('Monitor on')
+    await button('Mute monitor').waitFor()
+  }
   await click('Stop Listening')
+  if(process.env.MONITOR_OUTPUT){
+    assert(await button('Monitor on').isDisabled())
+    assert.equal(await page.getByRole('meter',{name:'Monitor level'}).count(),0)
+  }
   await button('Start Listening').waitFor()
   assert.deepEqual(await stats(),{requests:2,releases:2})
   assert.deepEqual(errors,[])

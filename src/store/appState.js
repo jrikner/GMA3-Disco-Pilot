@@ -1,3 +1,4 @@
+import {clampInputGain} from '../audio/inputGain.js'
 /**
  * Global app state (Zustand).
  *
@@ -205,10 +206,10 @@ const useStore = create(persist((set, get) => ({
   // ── Audio input ─────────────────────────────────────────────────────────────
   audioDeviceId: null,
   danteRoute: null,
-  setAudioDeviceId: (id, route) => set({ audioDeviceId:id, ...(route ? {danteRoute:route} : {}) }),
+  setAudioDeviceId: (id, route) => set(s=>({ audioDeviceId:id, inputGain:clampInputGain(s.inputGain,id), ...(route ? {danteRoute:route} : {}) })),
   inputGain: 1.6,
   autoInputGain: true,
-  setInputGain: (value) => set({ inputGain: Math.min(8, Math.max(0.25, value)) }),
+  setInputGain: (value) => set(s=>({ inputGain:clampInputGain(value,s.audioDeviceId) })),
   setAutoInputGain: (value) => set({ autoInputGain: !!value }),
 
   // ── Session history ─────────────────────────────────────────────────────────

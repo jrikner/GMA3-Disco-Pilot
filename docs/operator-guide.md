@@ -14,7 +14,13 @@ Rehearsal records what the engine would send. Console tests, Verify Console, imp
 4. Choose **Use Dante** in Overview, then **Start Listening** in playback. From the playback dialog, **Listen to Dante** applies the input immediately. A unicast input requests a temporary flow from that transmitter. Stop Listening releases it. If the device changes or the scan expires, open the window and scan again. The app does not edit other devices’ subscriptions.
 5. For an existing multicast flow, select the advertised stream and choose channels by position in the flow. **Enter manually** accepts the multicast address (`239.255.x.x`, UDP 4321), channel count, sample rate and bit depth. AES67 streams are unsupported.
 
-The selection stays on this Mac. The analyser does not play audio through the speakers. Only the preview does. Input loss never opens the microphone. To leave Dante, select a local input in Playback or choose **Use system input** in the Overview dialog.
+The selection stays on this Mac. Input loss never opens the microphone. To leave Dante, select a local input in Playback or choose **Use system input** in the Overview dialog.
+
+### Monitoring during playback
+
+Under **Audio & tempo**, choose an output in **Monitor mix**, then click **Monitor on**. The monitor follows the selected feed, including the mono average of Input A and Mix B. Its gain runs from −60 to +42 dB and starts at −12 dB. Start low, especially with a microphone. Use headphones to avoid feedback. **Mute monitor** leaves the lighting analysis running. Stopping listening, changing the source or opening Dante setup turns the monitor off.
+
+The separate **Input gain** control changes lighting analysis only. Dante supports up to 64× manually and 32× on Auto. The adjacent dBFS value is the raw incoming peak. Auto checks unamplified audio in three-second windows and holds through silence or low noise. Monitor gain has no effect on the detected tempo.
 
 ## Rehearsal and live output
 

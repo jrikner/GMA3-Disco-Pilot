@@ -313,3 +313,9 @@ button.oscStatus:hover:enabled { color: var(--label); }
 .inputRow { display:flex; align-items:center; gap:6px; margin-bottom:10px; }
 .inputRow .select { min-width:0; flex:1; margin:0; }
 .inputRow button { flex:none; }
+.monitorMix { border-top: 1px solid var(--separator); padding-top: 8px; margin-top: 7px; font-size:12px; }
+.monitorMix strong { color:var(--label); font-size:13px; }
+.monitorMix .inputRow { margin-bottom:5px; }
+.monitorMix .gainSlider { min-width:0; }
+.monitorMix .num { min-width:50px; text-align:right; }
+.monitorMix .meterTrack { margin: 4px 0; height:5px; }

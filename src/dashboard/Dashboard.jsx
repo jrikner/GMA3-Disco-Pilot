@@ -35,7 +35,10 @@ import { acceptsShortcut } from '../engine/liveOutput.js'
 import { consoleHeader, recentLines } from '../ma3/sendGate.js'
 import useOutputControl from './useOutputControl.js'
 import * as oscClient from '../osc/client.js'
-import useAudioPipeline, { MIN_INPUT_GAIN, MAX_INPUT_GAIN } from './useAudioPipeline.js'
+import useAudioPipeline from './useAudioPipeline.js'
+import {MIN_INPUT_GAIN,maxInputGain} from '../audio/inputGain.js'
+import {dbText,levelLabel} from '../audio/dante.js'
+import MonitorMix from './MonitorMix.jsx'
 import ConsolePanel from './ConsolePanel.jsx'
 import useLiveLayout from './useLiveLayout.js'
 import styles from './Dashboard.module.css'
@@ -80,7 +83,7 @@ export default function Dashboard() {
   } = useStore()
 
   const {
-    isStarting, audioDevices, autoGainStatus, startAudio, stopAudio, setGain, autoGainTargetRef, audioDeviceId, danteStatus,
+    isStarting, audioDevices, autoGainStatus, startAudio, stopAudio, setGain, autoGainTargetRef, audioDeviceId, danteStatus, danteLevel,
   } = useAudioPipeline()
   // A silent system default (often a virtual device): offer a real input, never over a chosen one.
   const [editDante, setEditDante] = useState(false)
@@ -511,6 +514,9 @@ export default function Dashboard() {
 
           <div className={styles.meterLabel}>
             <span>Input gain</span>
+            {dante && live.isCapturing && danteLevel && <span title="Before analysis gain">
+              {levelLabel(danteLevel)} · {dbText(danteLevel.peak)}
+            </span>}
             <span className={styles.num}>{inputGain.toFixed(2)}×</span>
           </div>
           <div className={styles.gainControls}>
@@ -519,12 +525,12 @@ export default function Dashboard() {
               type="range"
               aria-label="Input gain"
               min={MIN_INPUT_GAIN}
-              max={MAX_INPUT_GAIN}
+              max={maxInputGain(audioDeviceId)}
               step={0.05}
               value={inputGain}
               onChange={(e) => setGain(Number(e.target.value), { immediate: true, trackAsAutoTarget: true })}
             />
-            <label className={styles.inlineCheck} title="Check the input level every minute and trim the gain">
+            <label className={styles.inlineCheck} title={dante?'Adjust every 3 seconds from raw Dante levels, up to 32×':'Check the input level every minute and trim the gain'}>
               <input
                 type="checkbox"
                 checked={autoInputGain}
@@ -537,6 +543,7 @@ export default function Dashboard() {
             </label>
           </div>
           {autoGainStatus && <div className={styles.footnote}>{autoGainStatus}</div>}
+          {!example && <MonitorMix listening={live.isCapturing} route={danteRoute} deviceId={audioDeviceId} previewOpen={editDante}/>}
 
       </section>
 

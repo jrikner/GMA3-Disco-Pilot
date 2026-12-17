@@ -1,3 +1,4 @@
+import {MIN_INPUT_GAIN,clampInputGain,danteGainTarget} from '../audio/inputGain.js'
 import { DANTE_INPUT } from '../audio/dante.js'
 import { phraseEvidence } from '../engine/night.js'
 /**
@@ -25,8 +26,6 @@ import { recordFrame } from './recorder.js'
 import { frameStep } from './frameStep.js'
 import { engine } from '../engine/show.js'
 
-export const MIN_INPUT_GAIN = 0.25
-export const MAX_INPUT_GAIN = 8
 const AUTO_GAIN_CHECK_INTERVAL_MS = 60000
 const AUTO_GAIN_MEASUREMENT_WINDOW_MS = 10000
 const AUTO_GAIN_SILENT_RMS_THRESHOLD = 0.005
@@ -59,6 +58,8 @@ export default function useAudioPipeline() {
   const isCapturing = useStore((s) => s.live.isCapturing)
 
   const [isStarting, setIsStarting] = useState(false)
+  const [danteLevel,setDanteLevel]=useState(null)
+  const rawLevels=useRef([])
   const [danteStatus, setDanteStatus] = useState(null)
   const [audioDevices, setAudioDevices] = useState([])
   const [autoGainStatus, setAutoGainStatus] = useState('')
@@ -198,6 +199,8 @@ export default function useAudioPipeline() {
 
     try {
       setDanteStatus(null)
+      setDanteLevel(null)
+      rawLevels.current=[]
       const ended = async (reason) => {
         if (stale() || !shouldRunRef.current) return
         const loss = ++startTokenRef.current
@@ -208,6 +211,13 @@ export default function useAudioPipeline() {
       }
       const { audioContext, sourceNode, stream } = await startCapture(deviceId, {
         route:useStore.getState().danteRoute,
+        gain:useStore.getState().inputGain,
+        onLevel:level=>{
+          if(stale())return
+          setDanteLevel(level)
+          if(rawLevels.current.length>=30)rawLevels.current.shift()
+          rawLevels.current.push(level)
+        },
         onStatus:status => {
           if (stale()) return
           setDanteStatus(status)
@@ -290,8 +300,8 @@ export default function useAudioPipeline() {
   }, [inputGain])
 
   const setGain = useCallback((value, { immediate = true, trackAsAutoTarget = false } = {}) => {
-    const next = clamp(value, MIN_INPUT_GAIN, MAX_INPUT_GAIN)
-    if (trackAsAutoTarget) autoGainTargetRef.current = next
+    const next = clampInputGain(value,useStore.getState().audioDeviceId)
+    if (trackAsAutoTarget) {autoGainTargetRef.current = next; rawLevels.current=[]}
     gainImmediateRef.current = immediate
     setInputGain(next)
     return next
@@ -306,8 +316,18 @@ export default function useAudioPipeline() {
       autoGainCollectingRef.current = false
       autoGainSamplesRef.current = []
     }
+    setAutoGainStatus('')
     if (!isCapturing || !autoInputGain) { stopLoop(); return undefined }
 
+    if (audioDeviceId===DANTE_INPUT) {
+      rawLevels.current=[]
+      autoGainIntervalRef.current=window.setInterval(()=>{
+        const current=getInputGain()
+        const next=danteGainTarget(rawLevels.current.splice(0),current)
+        if(next!==current)setGain(next,{immediate:false})
+      },3000)
+      return stopLoop
+    }
     const measure = () => {
       autoGainCollectingRef.current = true
       autoGainSamplesRef.current = []
@@ -352,10 +372,10 @@ export default function useAudioPipeline() {
 
     autoGainIntervalRef.current = window.setInterval(measure, AUTO_GAIN_CHECK_INTERVAL_MS)
     return stopLoop
-  }, [autoInputGain, isCapturing, setGain])
+  }, [autoInputGain, audioDeviceId, isCapturing, setGain])
 
   return {
     isStarting, audioDevices, autoGainStatus, startAudio, stopAudio, setGain,
-    autoGainTargetRef, audioDeviceId, danteStatus,
+    autoGainTargetRef, audioDeviceId, danteStatus, danteLevel,
   }
 }

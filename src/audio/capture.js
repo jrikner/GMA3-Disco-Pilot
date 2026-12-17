@@ -1,3 +1,4 @@
+import {clampInputGain} from './inputGain.js'
 /**
  * Audio capture via Web Audio API
  * Provides a shared AudioContext and mic stream for BPM and genre detectors.
@@ -14,11 +15,8 @@ let silentMonitorNode = null
 let currentDeviceId = null
 let currentInputGain = 1.6
 
-const MIN_INPUT_GAIN = 0.25
-const MAX_INPUT_GAIN = 8
-
-function clampInputGain(value) {
-  return Math.min(MAX_INPUT_GAIN, Math.max(MIN_INPUT_GAIN, value))
+export function getRawInput() {
+  return sourceNode
 }
 
 export async function listAudioDevices() {
@@ -45,7 +43,7 @@ export function silentDefaultAlternative(devices = [], chosenId = null) {
   return others.find((d) => /built-?in|internal|macbook/i.test(d.label || '')) || others[0] || null
 }
 
-export async function startCapture(deviceId = null, { route, onStatus } = {}) {
+export async function startCapture(deviceId = null, { route, onStatus, onLevel, gain } = {}) {
   if (audioContext && sourceNode && currentDeviceId !== deviceId) {
     await stopCapture()
   }
@@ -78,11 +76,11 @@ export async function startCapture(deviceId = null, { route, onStatus } = {}) {
     ? { sampleRate:route.sampleRate } : {})
   if (context.state === 'suspended') await context.resume()
   signal.throwIfAborted()
-  const input = network ? await connectDante(context, route, onStatus, signal) : context.createMediaStreamSource(stream)
+  const input = network ? await connectDante(context, route, onStatus, signal, false, onLevel) : context.createMediaStreamSource(stream)
   signal.throwIfAborted()
   sourceNode = input
   inputGainNode = audioContext.createGain()
-  currentInputGain = clampInputGain(currentInputGain)
+  currentInputGain = clampInputGain(gain ?? currentInputGain,deviceId)
   inputGainNode.gain.value = currentInputGain
   currentDeviceId = deviceId
 
@@ -124,7 +122,7 @@ export function getSourceNode() {
 }
 
 export function setInputGain(value, { immediate = false } = {}) {
-  currentInputGain = clampInputGain(value)
+  currentInputGain = clampInputGain(value,currentDeviceId)
 
   if (!audioContext || !inputGainNode) {
     return currentInputGain
