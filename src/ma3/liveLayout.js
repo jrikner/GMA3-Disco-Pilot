@@ -43,10 +43,10 @@ export function pressFromAllowed(from, { consoleHost = '', localAddresses = [] }
 }
 export const BUILT_ADDRESS = '/dp/built'
 export const PLUGIN_NAME = 'DiscoPilotDinner'
-const pluginFile = token => {
-  if (!token) return PLUGIN_NAME
+const pluginFile = (token, name) => {
+  if (!token) return name
   if (!/^\w{1,40}$/.test(token)) throw Error('Invalid layout identifier.')
-  return PLUGIN_NAME + '_' + token
+  return name + '_' + token
 }
 export const KEEPALIVE_MS = 10000
 
@@ -190,13 +190,18 @@ export function statusCommand(states, previous = [], { full = false, host = '', 
 
 // Each frame is self-contained, so dropped datagrams and queue clears cannot
 // leave one tile stuck. The plugin compares each property before writing it.
-export function syncCommand(states, { token, session, frame, host, port = LIVE_PORT }) {
+function checkedPlugin(plugin = PLUGIN_NAME) {
+  if (typeof plugin !== 'string' || !/^DiscoPilotDinner(?:[01]{4})?$/.test(plugin)) throw Error('Invalid layout plugin.')
+  return plugin
+}
+
+export function syncCommand(states, { token, session, frame, host, port = LIVE_PORT, plugin }) {
   if (typeof token !== 'string' || !/^\w{1,40}$/.test(token) || !/^[a-f0-9]{32}$/.test(session) ||
       !Number.isSafeInteger(frame) || frame < 1 || states.length !== TILES.length ||
       !/^\d{1,3}(?:\.\d{1,3}){3}$/.test(host) || host.split('.').some(n => +n > 255) ||
       !Number.isInteger(port) || port < 1 || port > 65535) throw Error('Invalid layout sync settings.')
   const list = states.map((state, index) => `${index + 1}.${state}`).join('|')
-  return `Plugin '${PLUGIN_NAME}' "sync ${token} ${session} ${frame} ${host} ${port} ${list}"`
+  return `Plugin '${checkedPlugin(plugin)}' "sync ${token} ${session} ${frame} ${host} ${port} ${list}"`
 }
 
 // An explicit setup check paints only a test card. It never arms the show
@@ -207,7 +212,7 @@ export function layoutTestCommand(record, host, session) {
     if (t.id === 'look') return `${COLORS.warn}.DISARMED`
     return `${COLORS.idle}.${t.label}`
   })
-  return syncCommand(states, { token: record.token, session, frame: 1, host }).replace('"sync ', '"test ')
+  return syncCommand(states, { token: record.token, plugin: record.plugin, session, frame: 1, host }).replace('"sync ', '"test ')
 }
 
 /**
@@ -246,6 +251,15 @@ export function layoutTiles(available) {
 export const layoutMacroCount = available => 1 + layoutTiles(available).filter(t => t.action).length
 const layerMask = available => LAYERS.map(key => !available || available.includes(key) ? 1 : 0).join('')
 
+// Each plugin embeds a fixed set of macros. A changed set needs its own
+// objects, while another install of the same set must reconnect in place.
+export function layoutIdentity(available) {
+  if (!Array.isArray(available)) return { plugin: PLUGIN_NAME, layout: 'Disco Pilot Dinner', prefix: 'DPD ' }
+  const mask = layerMask(available)
+  const initials = LAYERS.filter(k => available.includes(k)).map(k => k[0].toUpperCase()).join('')
+  return { plugin: PLUGIN_NAME + mask, layout: 'Disco Pilot ' + (initials || 'Base'), prefix: 'DPD' + mask + ' ' }
+}
+
 function luaTiles(available) {
   const rows = layoutTiles(available).map((t) => `{'${t.id}','${t.label}','${t.action}',${t.x},${t.y},${t.w},${t.h}}`)
   return `{${rows.join(',')}}`
@@ -255,7 +269,7 @@ const PLUGIN_LUA = String.raw`
 local HOST, PORT = '@HOST@', @PORT@
 local TILES = @TILES@
 local COLORS = @COLORS@
-local LAYOUT_NAME, PREFIX = 'Disco Pilot Dinner', 'DPD '
+local LAYOUT_NAME, PREFIX = '@LAYOUT@', '@PREFIX@'
 local QT, NUL = string.char(39), string.char(0)
 local lastSeen, watching, session, frame, press = 0, false, nil, 0, 0
 
@@ -356,7 +370,7 @@ local function find()
   local found = {layout = layout, elements = {}, apps = {}, macros = {}}
   for _, e in ipairs(kids) do
     local a = assert(handle(e.APPEARANCE), 'Missing appearance at element ' .. number(e))
-    local i = tonumber(a.Name:match('^DPD tile (%d+)$'))
+    local i = tonumber(a.Name:match('^' .. PREFIX .. 'tile (%d+)$'))
     assert(i and TILES[i] and not found.elements[i], 'Unexpected appearance: ' .. a.Name)
     local m = assert(handle(e.OBJECT), 'Missing macro at tile ' .. i)
     verifyMacro(m, TILES[i])
@@ -537,13 +551,16 @@ function checkHost(host) {
 /** The plugin's Lua source. `host`/`port` are where presses are sent (this computer). */
 export function pluginSource({ host = '127.0.0.1', port = LIVE_PORT, config = {} } = {}) {
   const live = { ...DEFAULT_LIVE_CONFIG, ...config }
+  const identity = layoutIdentity(live.available)
   const values = {
     TOKEN: live.token && /^\w{1,40}$/.test(live.token) ? live.token : 'manual',
     HOST: checkHost(host),
     PORT: Number(port) || LIVE_PORT,
     TILES: luaTiles(live.available),
     COLORS: `{${COLOR_RGB.map((c) => `{${c.join(',')}}`).join(',')}}`,
-    NAME: PLUGIN_NAME,
+    NAME: identity.plugin,
+    LAYOUT: identity.layout,
+    PREFIX: identity.prefix,
     PRESS: PRESS_ADDRESS,
     SYNC: SYNC_ADDRESS,
     APP_TILE: TILES.findIndex(t => t.id === 'app') + 1,
@@ -555,12 +572,13 @@ export function pluginSource({ host = '127.0.0.1', port = LIVE_PORT, config = {}
   return `${PLUGIN_LUA.trim().replace(/@(\w+)@/g, (_, key) => String(values[key]))}\n`
 }
 
-export function pluginXml(token) {
+export function pluginXml(token, available) {
+  const { plugin } = layoutIdentity(available)
   return [
     '<?xml version="1.0" encoding="UTF-8"?>',
     '<GMA3 DataVersion="2.0.0.0">',
-    `  <UserPlugin Name="${PLUGIN_NAME}" Author="Disco Pilot" Version="2.0.0.0">`,
-    `    <ComponentLua Name="${PLUGIN_NAME}" FileName="${pluginFile(token)}.lua" />`,
+    `  <UserPlugin Name="${plugin}" Author="Disco Pilot" Version="2.0.0.0">`,
+    `    <ComponentLua Name="${plugin}" FileName="${pluginFile(token, plugin)}.lua" />`,
     '  </UserPlugin>',
     '</GMA3>',
     '',
@@ -574,14 +592,14 @@ export function buildCommand(config = {}) {
     if (!Number.isInteger(number) || number < 0 || number > 9999) throw Error('Use whole layout pool numbers from 0 to 9999.')
     return number
   }
-  return `Plugin ${PLUGIN_NAME} "build ${n(live.macroStart) || 1} ${n(live.appearanceStart) || 1} ${n(live.layout)}"`
+  return `Plugin ${layoutIdentity(live.available).plugin} "build ${n(live.macroStart) || 1} ${n(live.appearanceStart) || 1} ${n(live.layout)}"`
 }
 
 export function removeCommand(record) {
   const numbers = [record?.layout, record?.macros?.[0], record?.appearances?.[0]]
   if (!numbers.every((n) => Number.isSafeInteger(n) && n > 0)) throw Error('Missing layout build record.')
   if (!/^\w{1,40}$/.test(record.token)) throw Error('Missing layout identifier.')
-  const name = record.protocol === 2 ? `'${PLUGIN_NAME}'` : record.plugin === PLUGIN_NAME ? PLUGIN_NAME : 'DiscoPilot'
+  const name = record.protocol === 2 ? `'${checkedPlugin(record.plugin)}'` : record.plugin === PLUGIN_NAME ? PLUGIN_NAME : 'DiscoPilot'
   return `Plugin ${name} "remove_${record.token} ${numbers.join(' ')}"`
 }
 
@@ -609,7 +627,7 @@ if existing then
   slot = existing
 else
   assert(SelectionCount() == 0, 'Clear the fixture selection before installing')
-  for _,o in ipairs(DataPool().Layouts:Children()) do assert(o.Name ~= 'Disco Pilot Dinner', 'Layout already exists without its plugin') end
+  for _,o in ipairs(DataPool().Layouts:Children()) do assert(o.Name ~= '@LAYOUT@', 'Layout already exists without its plugin') end
   while used[slot] do slot = slot + 1 end
   assert(slot <= plugins:MaxCount() and not GetObject('Plugin ' .. slot), 'No free plugin slot')
   assert(load(src))
@@ -638,13 +656,15 @@ const bytes = s => new TextEncoder().encode(s)
 export function installCommands({ host = '127.0.0.1', port = LIVE_PORT, config = {}, show } = {}) {
   if (!/^\d{1,3}(?:\.\d{1,3}){3}$/.test(host) || host.split('.').some(n => +n > 255) ||
       !Number.isInteger(port) || port < 1 || port > 65535) throw Error('Use a valid IPv4 reply address and UDP port.')
-  const file = pluginFile(config.token)
+  const identity = layoutIdentity(config.available)
+  const file = pluginFile(config.token, identity.plugin)
   const token = config.token || 'manual'
   const buffer = 'DP_LAYOUT_' + token
   const source = flatten(pluginSource({ host, port, config }))
-  const xml = pluginXml(config.token).replace(/"/g, "'").replace(/\n/g, ' ')
+  const xml = pluginXml(config.token, config.available).replace(/"/g, "'").replace(/\n/g, ' ')
   const guard = show ? `assert(Root().ManetSocket.Showfile == string.char(${bytes(show).join(',')}), 'Console show changed')` : ''
-  const installer = flatten(INSTALLER_LUA).replaceAll('@NAME@', PLUGIN_NAME).replace('@SHOW_GUARD@', guard)
+  const installer = flatten(INSTALLER_LUA).replaceAll('@NAME@', identity.plugin)
+    .replace('@LAYOUT@', identity.layout).replace('@SHOW_GUARD@', guard)
   const request = `${buildCommand(config).split('"')[1]} ${token} ${checkHost(host)} ${Number(port)} ${layerMask(config.available)}`
   const commands = [`Lua "${buffer}={}"`]
   const payload = installer + source
@@ -685,5 +705,5 @@ export function parseLayoutReply(payload, available) {
   const built = parseBuilt(match[3])
   if (!built || built.macros[1] - built.macros[0] + 1 !== layoutMacroCount(available) ||
       built.appearances[1] - built.appearances[0] + 1 !== TILES.length) return null
-  return { ...built, token: match[2], protocol: 2, plugin: PLUGIN_NAME, available, linked: match[1] === 'linked' }
+  return { ...built, token: match[2], protocol: 2, plugin: layoutIdentity(available).plugin, available, linked: match[1] === 'linked' }
 }

@@ -15,7 +15,7 @@ import { buildGate, connectionKey, keepCheck, readRange, scriptTargets, sendChec
 import { resumablePassed, sendInParts, splitParts } from '../ma3/buildParts.js'
 import { consoleKey, forgetChecks } from '../ma3/sendGate.js'
 import {
-  pressFromAllowed, BUILT_ADDRESS, SYNC_ADDRESS, LIVE_PORT, PLUGIN_NAME, TILES, buildCommand, installCommands, layoutMacroCount, liveConfig, parseLayoutReply,
+  pressFromAllowed, BUILT_ADDRESS, SYNC_ADDRESS, LIVE_PORT, layoutIdentity, TILES, buildCommand, installCommands, layoutMacroCount, liveConfig, parseLayoutReply,
   pluginSource, pluginXml, removeCommand, layoutTestCommand,
 } from '../ma3/liveLayout.js'
 import {
@@ -326,7 +326,7 @@ export default function BuildShow({ busy, setBusy }) {
       timer = setTimeout(() => settle(null), 6000)
       const built = await answer
       if (built?.error) throw Error(built.error)
-      if (!built || !current()) throw Error('No layout reply on UDP 9124. Check the console history and Plugins pool for DiscoPilotDinner before retrying.')
+      if (!built || !current()) throw Error('No layout reply on UDP 9124. Check the console history and Plugins pool for ' + identity.plugin + ' before retrying.')
       if (test) { setLayoutState({ tested: record.layout }); return }
       updateSession({ layoutInventory: remove ? null : { ...built, endpoint, show: ping.show } })
       updateShow({ liveLayout: !remove })
@@ -334,8 +334,8 @@ export default function BuildShow({ busy, setBusy }) {
     } finally { clearTimeout(timer); listener?.() }
   })
 
-  const exportLayoutPlugin = () => exportPair(PLUGIN_NAME, () => [
-    pluginSource({ host: replyHost(), config: liveConfig(show, plan) }), pluginXml(),
+  const exportLayoutPlugin = () => exportPair(identity.plugin, () => [
+    pluginSource({ host: replyHost(), config: layoutConfig }), pluginXml(undefined, layoutConfig.available),
   ])
   const exportFeedback = name => {
     const result = exportResults[name]
@@ -346,6 +346,7 @@ export default function BuildShow({ busy, setBusy }) {
   }
 
   const layoutConfig = liveConfig(show, plan)
+  const identity = layoutIdentity(layoutConfig.available)
   const macroCount = layoutMacroCount(layoutConfig.available)
 
   const needsGroups = !session.fixtureGroups?.some(group => String(group.maGroupName ?? '').trim())
@@ -592,8 +593,8 @@ export default function BuildShow({ busy, setBusy }) {
       <div className={styles.card}>
         <div className={styles.label}>Live layout on the console</div>
         <p style={{ marginBottom: 12 }}>
-          <strong>Disco Pilot Dinner</strong> · 1 plugin, {macroCount} macros and {TILES.length} appearances in free slots.
-          Clear the fixture selection first. Reinstalling reconnects to a matching layout.
+          <strong>{identity.layout}</strong> · 1 plugin, {macroCount} macros and {TILES.length} appearances in free slots.
+          Clear the fixture selection first. Matching layouts reconnect. Different layer buttons get a separate layout in free slots.
         </p>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
           <button
@@ -620,7 +621,7 @@ export default function BuildShow({ busy, setBusy }) {
           <div className={`${styles.notice} ${styles.ok}`} style={{ marginTop: 12 }} role="status">
             {layoutState.built.linked ? 'Reconnected to' : 'Built'} Layout {layoutState.built.layout} (macros {layoutState.built.macros.join('–')},
             appearances {layoutState.built.appearances.join('–')}). On the console, add a Layout window and
-            pick “Disco Pilot Dinner”.
+            pick “{identity.layout}”.
           </div>
         )}
         {layoutState?.tested && (
@@ -676,7 +677,7 @@ export default function BuildShow({ busy, setBusy }) {
               Remove from Console…
             </button>
           </div>
-          {exportFeedback(PLUGIN_NAME)}
+          {exportFeedback(identity.plugin)}
           <p className={styles.hint}>
             Console not reachable from here? Export the two files into the console’s plugin folder
             (<code>gma3_library/datapools/plugins</code>), import the .xml into the Plugins pool, then

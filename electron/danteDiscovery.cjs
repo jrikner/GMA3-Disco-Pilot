@@ -3,6 +3,7 @@ const os = require('node:os')
 const { isIPv4 } = require('node:net')
 
 const SERVICE = '_netaudio-bund._udp'
+const TX = '_netaudio-chan._udp'
 const FAILURE = 'Dante discovery failed. Check the network interface and Local Network access.'
 const rates = [44100, 48000, 88200, 96000, 176400, 192000]
 
@@ -39,6 +40,59 @@ function parseBundle(name, line) {
   return bundle
 }
 
+// Zone format quotes TXT values and escapes spaces and dots in instance names.
+// Channel labels are editable. Only the TXT id identifies a transmitter channel.
+function channelInfo(text) {
+  const values = new Map()
+  for (const match of text.matchAll(/"((?:\\.|[^"\\])*)"/g)) {
+    const [key, value] = match[1].split(/=(.*)/s)
+    if (values.has(key)) return {}
+    values.set(key, value)
+  }
+  const int = key => /^(?:\d{1,8}|0x[\da-f]{1,8})$/i.test(values.get(key)) ? Number(values.get(key)) : null
+  const channel = int('id')
+  const bits = int(values.has('enc') ? 'enc' : 'en')
+  const sampleRate = int('rate')
+  const fpp = /^\d{1,5},\d{1,5}$/.test(values.get('fpp')) ? values.get('fpp').split(',').map(Number) : []
+  const result = { defaultLabel: values.has('default') }
+  if (channel > 0 && channel <= 65535) result.channel = channel
+  if (rates.includes(sampleRate)) result.sampleRate = sampleRate
+  if ([16, 24, 32].includes(bits)) result.bits = bits
+  if (fpp[0] <= 65535 && fpp[0] >= fpp[1] && fpp[1] >= 1) result.fpp = fpp
+  for (const key of ['dbcp', 'dbcp1']) {
+    const value = int(key)
+    if (value > 0 && value <= 65535) result[key] = value
+  }
+  return result
+}
+
+function channelRows(address, channels, hosts) {
+  const unique = new Map()
+  const spans = new Map()
+  for (const item of channels.values()) {
+    if (!item.present) continue
+    const { defaultLabel, ...details } = item.info || {}
+    const { device, name, port } = item
+    const ips = hosts.get(item.host)
+    const source = ips?.size === 1 ? [...ips][0] : undefined
+    const row = { kind: 'unicast', address, source, port, device, name, ...details }
+    const reason = !source ? 'No unique transmitter IPv4 address.' : port !== 4455 ? 'Unsupported transmitter port.'
+      : !row.channel || row.channel > 64 ? 'Missing or unsupported transmitter channel ID.'
+      : !row.sampleRate || !row.bits ? 'Unsupported audio format.'
+      : !row.fpp || !row.dbcp || row.fpp[0] * row.bits / 8 + 9 > 1500 ? 'Unsupported flow settings.' : ''
+    if (reason) Object.assign(row, { disabled: true, reason })
+    const key = JSON.stringify([device, details.channel ?? name, item.host])
+    // Dante may advertise both the assigned label and the default channel number.
+    const rank = (reason ? 0 : 2) + (defaultLabel || /^\d+$/.test(name) ? 0 : 1)
+    if ((unique.get(key)?.rank ?? -1) < rank) unique.set(key, { row, rank })
+    // nchan describes flow capacity. A 16-input Rio can advertise nchan=64.
+    // Use observed IDs, including any gaps, without synthesising new rows.
+    if (row.channel <= 64) spans.set(device, Math.max(spans.get(device) || 0, row.channel))
+  }
+  return [...unique.values()].map(({ row }) => ({ ...row, channels: spans.get(row.device) }))
+    .sort((a, b) => a.device.localeCompare(b.device) || (a.channel ?? Infinity) - (b.channel ?? Infinity) || a.name.localeCompare(b.name))
+}
+
 function createDanteDiscovery({ launch = childProcess.spawn, networks = os.networkInterfaces, duration = 4000 } = {}) {
   let cancel
   function stop() { cancel?.() }
@@ -52,6 +106,8 @@ function createDanteDiscovery({ launch = childProcess.spawn, networks = os.netwo
     return new Promise((resolve, reject) => {
       const tasks = new Set()
       const entries = new Map()
+      const channels = new Map()
+      const hosts = new Map()
       let done = false
       let attempts = 0
       const deadline = setTimeout(() => finish(), duration)
@@ -65,8 +121,13 @@ function createDanteDiscovery({ launch = childProcess.spawn, networks = os.netwo
         for (const item of entries.values()) clearTimeout(item.timer)
         for (const close of tasks) close()
         if (error) return reject(error)
-        const found = [...entries.values()].map(item => item.flow).filter(Boolean)
-        resolve(found.sort((a, b) => a.name.localeCompare(b.name)))
+        const found = []
+        for (const { flow, host } of entries.values()) {
+          if (!flow) continue
+          const ips = hosts.get(host)
+          found.push(ips?.size === 1 ? { ...flow, source: [...ips][0] } : flow)
+        }
+        resolve(found.sort((a, b) => a.name.localeCompare(b.name)).concat(channelRows(address, channels, hosts)))
       }
 
       // Apple ships dns-sd with macOS. Pass all arguments separately and always
@@ -74,7 +135,7 @@ function createDanteDiscovery({ launch = childProcess.spawn, networks = os.netwo
       function run(args, onLine, onExit) {
         let child
         try {
-          child = launch('/usr/bin/dns-sd', ['-i', iface, ...args, SERVICE, 'local.'],
+          child = launch('/usr/bin/dns-sd', ['-i', iface, ...args],
             { shell: false, stdio: ['ignore', 'pipe', 'pipe'] })
         } catch { finish(Error(FAILURE)); return }
         let buffer = ''
@@ -108,7 +169,7 @@ function createDanteDiscovery({ launch = childProcess.spawn, networks = os.netwo
       // total launches and time spent waiting for any single transmitter.
       function pump() {
         for (const item of entries.values()) {
-          if (done || tasks.size >= 5 || attempts >= 48) return
+          if (done || tasks.size >= 7 + hosts.size || attempts >= 48) return
           if (item.started) continue
           item.started = true
           attempts++
@@ -117,7 +178,13 @@ function createDanteDiscovery({ launch = childProcess.spawn, networks = os.netwo
             clearTimeout(item.timer)
             if (!done) pump()
           }
-          item.close = run(['-L', item.name], line => {
+          item.close = run(['-L', item.name, SERVICE, 'local.'], line => {
+            const srv = / can be reached at ([a-z0-9][a-z0-9_-]{0,62}\.local\.):\d+ \(interface \d+\)/i.exec(line)
+            if (srv) {
+              item.host = srv[1].toLowerCase()
+              resolveHost(item.host)
+              return
+            }
             const flow = parseBundle(item.name, line)
             if (flow) {
               item.flow = flow
@@ -128,7 +195,7 @@ function createDanteDiscovery({ launch = childProcess.spawn, networks = os.netwo
         }
       }
 
-      run(['-B'], line => {
+      run(['-B', SERVICE, 'local.'], line => {
         const match = /^\S+\s+(Add|Rmv|Remove)\s+\S+\s+\d+\s+local\.\s+_netaudio-bund\._udp\.?\s+(.+)$/i.exec(line)
         if (!match) return
         const name = match[2]
@@ -144,6 +211,58 @@ function createDanteDiscovery({ launch = childProcess.spawn, networks = os.netwo
           entries.delete(key)
         }
         pump()
+      }, () => finish(Error(FAILURE)))
+
+      // -Z batches channel SRV and TXT resolutions, including channel aliases.
+      // Keep -B as the presence list so unresolved or withdrawn records are handled.
+      function getChannel(fullName) {
+        const separator = fullName.lastIndexOf('@')
+        if (separator <= 0 || separator === fullName.length - 1 || Buffer.byteLength(fullName) > 63 ||
+            /[\x00-\x1f\x7f]/.test(fullName)) return
+        const key = fullName.toLowerCase()
+        if (!channels.has(key) && channels.size < 512) {
+          channels.set(key, { name: fullName.slice(0, separator), device: fullName.slice(separator + 1) })
+        }
+        return channels.get(key)
+      }
+
+      function resolveHost(host) {
+        if (done || hosts.has(host) || hosts.size >= 16) return
+        const ips = new Set()
+        hosts.set(host, ips)
+        run(['-G', 'v4', host], line => {
+          const [, action, , , hostname, ip] = line.split(/\s+/)
+          if (hostname?.toLowerCase() !== host || !isIPv4(ip) || ip === address ||
+              /^(?:0|127)\./.test(ip) || Number(ip.split('.')[0]) >= 224) return
+          if (action === 'Add') ips.add(ip)
+          if (action === 'Rmv') ips.delete(ip)
+        }, () => ips.clear())
+      }
+
+      if (done) return
+      run(['-B', TX, 'local.'], line => {
+        const match = /^\S+\s+(Add|Rmv|Remove)\s+\S+\s+\d+\s+local\.\s+_netaudio-chan\._udp\.?\s+(.+)$/i.exec(line)
+        if (!match) return
+        if (match[1].toLowerCase() !== 'add') return channels.delete(match[2].toLowerCase())
+        const item = getChannel(match[2])
+        if (item) item.present = true
+      }, () => finish(Error(FAILURE)))
+      if (done) return
+      run(['-Z', TX, 'local.'], line => {
+        const match = /^(.+?)\._netaudio-chan\._udp\s+(SRV|TXT)\s+(.+)$/i.exec(line)
+        if (!match) return
+        const fullName = match[1].replace(/\\(\d{3}|.)/g, (_, value) => value.length === 3 ? String.fromCharCode(Number(value)) : value)
+        const item = getChannel(fullName)
+        if (!item) return
+        if (match[2] === 'TXT') {
+          item.info = channelInfo(match[3])
+          return
+        }
+        const srv = /^\d+\s+\d+\s+(\d{1,5})\s+([a-z0-9][a-z0-9_-]{0,62}\.local\.)(?:\s|$)/i.exec(match[3])
+        if (!srv || Number(srv[1]) < 1 || Number(srv[1]) > 65535) return
+        item.port = Number(srv[1])
+        item.host = srv[2].toLowerCase()
+        resolveHost(item.host)
       }, () => finish(Error(FAILURE)))
     })
   }

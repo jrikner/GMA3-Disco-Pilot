@@ -8,16 +8,21 @@ Rehearsal records what the engine would send. Console tests, Verify Console, imp
 
 ## Dante input on Mac
 
-Disco Pilot can listen directly to an existing Dante multicast flow over Ethernet. You can leave Dante Controller and Dante Virtual Soundcard closed. The app does not change routing or create flows. If the transmitter only sends unicast, configure a multicast flow at the source first. That step may require Dante Controller. AES67 streams are unsupported.
+1. Connect the Mac to the Dante network and allow **Local Network** access. Open **Overview → Dante input** or **Audio & tempo → Dante…** during playback. Choose the Ethernet interface by its IP address. The window scans for transmitters and multicast flows.
+2. Select a transmitter and choose **Input A** by TX number or channel label. To average a pair to mono, choose **Mix B** on the same transmitter. Press the selected B button again for mono. Some devices advertise only numeric labels.
+3. **Preview audio** plays the selection through the Mac’s current output. Check your output destination and volume first. The preview has its own meter and stops on a selection change or when you close the dialog.
+4. Choose **Use Dante** in Overview, then **Start Listening** in playback. From the playback dialog, **Listen to Dante** applies the input immediately. A unicast input requests a temporary flow from that transmitter. Stop Listening releases it. If the device changes or the scan expires, open the window and scan again. The app does not edit other devices’ subscriptions.
+5. For an existing multicast flow, select the advertised stream and choose channels by position in the flow. **Enter manually** accepts the multicast address (`239.255.x.x`, UDP 4321), channel count, sample rate and bit depth. AES67 streams are unsupported.
 
-1. Connect the Mac to the Dante network and allow **Local Network** access when prompted.
-2. In **Overview**, open **Dante input**. Select the Ethernet interface by its IP address and choose **Scan**. Pick the flow carrying the mix you want to analyse.
-3. Choose **Input channel** by its position in that flow, starting at 1. For stereo, set **Mix with** to the other channel. The analyser averages the pair to mono.
-4. Choose **Use Dante**. Open Playback in Rehearsal and check the input meter and tempo before arming. To switch during playback, use **Audio & tempo → Dante…** and choose **Listen to Dante**.
+The selection stays on this Mac. The analyser does not play audio through the speakers. Only the preview does. Input loss never opens the microphone. To leave Dante, select a local input in Playback or choose **Use system input** in the Overview dialog.
 
-If discovery misses a known flow, choose **Enter manually**. Enter the multicast address (`239.255.x.x`, UDP 4321), total channel count, sample rate and bit depth from the transmitter. Check the Ethernet interface and macOS Local Network permission if no audio arrives.
+## Rehearsal and live output
 
-The selection stays on this Mac. If packets stop, the receiver waits for the stream to return without switching to the microphone. To leave Dante, select a local input in Playback or choose **Use system input** in the Overview dialog.
+Playback opens offline. To go live after building the show, choose **Verify Console**, check the show and destination, then **ARM**. ARM sends the current look. To go back, choose **DISARM**, then **Rehearsal**. Desk looks may remain active. **Take Over** hands control to the desk. **Resume Preview** returns to offline rehearsal.
+
+## Live layout
+
+Clear the fixture selection, leave Preview and choose **Build the show → Install Layout on Console**. Open the numbered layout shown in the confirmation. The suffix identifies the layer buttons (D for dimmer, M for movement, B for beam, S for strobe). **Test Layout Sync** checks all 23 tiles without arming playback. If a rebuilt show has different layer buttons, install again. The installer uses free slots for the new combination and preserves the previous layout. Repeating an install for the same combination reconnects to its verified layout.
 
 ## Hands-free recipe playback
 
@@ -32,7 +37,7 @@ Older direct-cue setups require a new Build. The app drops custom playback comma
 1. In Console, use **Check Network** to inspect the local route. **Test Connection** sends a diagnostic. Check the actual socket destination, command prefix, last reply and elapsed time. The Operator revision is the renderer asset identifier.
 2. Choose distinct speed masters. Review the Build range, commands, parts and time estimate. Large indivisible sequences can exceed the target part size. Allow extra time for reads and console processing.
 3. Check Console and review conflicts. A partial read, unknown counts, changed show or uncertain Preview state requires another check. Stop interrupts the script between commands. Check Preview and unfinished objects on the desk before continuing.
-4. Save the setup again after building. Build ownership uses local records plus fresh show evidence. Another computer or a legacy setup may need a new verified build. Review replacements carefully. Uncertain and shared objects can be retained during removal. Existing layout plugin files need manual review before reinstallation.
+4. Save the setup again after building. Build ownership uses local records plus fresh show evidence. Another computer or a legacy setup may need a new verified build. Review replacements carefully. Uncertain and shared objects can be retained during removal. Review the layout number after changing the fixture groups.
 5. On the dashboard choose **Verify Console**. Verify the show and destination, then **ARM** sends the current look. A failed or timed-out read keeps playback disarmed. Resolve the cause and verify again.
 
 ### Keep shared presets safe
@@ -48,7 +53,7 @@ In the Mac app, each export creates a new folder in Downloads. Check the folder 
 | Action in Build | Files | Purpose |
 | --- | --- | --- |
 | **Export Lua Plugin to Downloads** | `DiscoPilotBuild.lua` and `DiscoPilotBuild.xml` | Build the recipe program |
-| **Export Plugin Files to Downloads** in the layout settings | `DiscoPilotDinner.lua` and `DiscoPilotDinner.xml` | Create the **Disco Pilot Dinner** layout |
+| **Export Plugin Files to Downloads** in the layout settings | Paired `DiscoPilotDinner` Lua and XML files with a four-digit layer suffix | Create the matching **Disco Pilot** layout |
 
 Export only saves files. If installation times out, check console history and the Plugins pool for `DiscoPilotDinner` before retrying. Leave an existing `DiscoPilot` installation in place until you have checked which setup uses it.
 

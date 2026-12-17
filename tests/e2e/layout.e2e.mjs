@@ -10,7 +10,7 @@ import path from 'node:path'
 import assert from 'node:assert/strict'
 import { recipeFixture } from './recipeFixture.mjs'
 import { buildRecipePlan } from '../../src/ma3/showPlan.js'
-import { installCommands, liveConfig, layoutMacroCount } from '../../src/ma3/liveLayout.js'
+import { layoutIdentity, installCommands, liveConfig, layoutMacroCount } from '../../src/ma3/liveLayout.js'
 
 const executablePath = path.resolve(process.argv[2])
 const profile = fs.mkdtempSync(path.join(os.tmpdir(),'disco-layout-'))
@@ -48,7 +48,8 @@ server.on('message', ([address,cmd]) => {
         reply('/dp/built',id+' '+action+' '+token+' 8 949 '+(948+layoutMacroCount(config.available))+' 973 995')
       }
     }
-    const match = cmd.match(/^Plugin 'DiscoPilotDinner' "(sync|test) (\w+) (\w+) (\d+) 127\.0\.0\.1 9124 (.*)"$/)
+    if (cmd.startsWith("Plugin '")) assert.ok(cmd.startsWith("Plugin '" + layoutIdentity(config.available).plugin + "' "))
+    const match = cmd.match(/^Plugin 'DiscoPilotDinner[01]{4}' "(sync|test) (\w+) (\w+) (\d+) 127\.0\.0\.1 9124 (.*)"$/)
     if (match) {
       const [,verb,id,run,n,payload]=match
       assert.equal(id,token)

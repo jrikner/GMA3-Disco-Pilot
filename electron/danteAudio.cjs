@@ -1,5 +1,6 @@
-// Receive an existing native Dante multicast flow for analysis only. No
-// transmitter control, route changes, clock announcements or audio output.
+// Analysis only. Listen to existing multicast or request one temporary
+// unicast flow for the selected transmitter. No clock or audio transmission.
+const { createUnicastFlow } = require('./danteUnicast.cjs')
 const dgram = require('node:dgram')
 const { isIPv4 } = require('node:net')
 const os = require('node:os')
@@ -36,11 +37,29 @@ const positive = (n, max) => Number.isInteger(n) && n > 0 && n <= max
 function validateRoute(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return null
   const { address, group, sampleRate, bits, channels, channel, secondChannel, framesPerPacket, source } = input
-  if (!unicast(address) || typeof group !== 'string' || !isIPv4(group) || !group.startsWith('239.255.') ||
-      !sampleRates.includes(sampleRate) || ![16, 24, 32].includes(bits) || !positive(channels, 64) ||
-      !positive(channel, channels) || (input.port != null && input.port !== PORT)) return null
-  const route = { address, group, sampleRate, bits, channels, channel }
-  if (framesPerPacket != null) {
+  const direct = input.kind === 'unicast'
+  if (input.kind != null && !direct && input.kind !== 'multicast') return null
+  if (!unicast(address) || !sampleRates.includes(sampleRate) || ![16, 24, 32].includes(bits) ||
+      !positive(channels, 64) || !positive(channel, channels)) return null
+  const route = { address, sampleRate, bits, channels, channel }
+  if (direct) {
+    const { port, fpp, dbcp, dbcp1, device, name } = input
+    if (group != null || !unicast(source) || source === address || port !== 4455 ||
+        !Array.isArray(fpp) || fpp.length !== 2 ||
+        !positive(fpp[0], (MAX_BYTES - HEADER) / ((secondChannel == null ? 1 : 2) * bits / 8)) ||
+        !positive(fpp[1], fpp[0]) || !positive(dbcp, 0xffff) ||
+        (dbcp1 != null && !positive(dbcp1, 0xffff)) ||
+        (framesPerPacket != null && framesPerPacket !== fpp[0])) return null
+    Object.assign(route, { kind:'unicast', source, port, dbcp, fpp:[...fpp] })
+    if (dbcp1 != null) route.dbcp1 = dbcp1
+    if (typeof device === 'string') route.device = device.slice(0, 255)
+    if (typeof name === 'string') route.name = name.slice(0, 255)
+  } else {
+    if (typeof group !== 'string' || !isIPv4(group) || !group.startsWith('239.255.') ||
+        (input.port != null && input.port !== PORT)) return null
+    route.group = group
+  }
+  if (!direct && framesPerPacket != null) {
     if (!positive(framesPerPacket, (MAX_BYTES - HEADER) / (channels * bits / 8))) return null
     route.framesPerPacket = framesPerPacket
   }
@@ -140,6 +159,7 @@ function createDanteReceiver({
     if (!current) return
     active = null
     if (current.timer != null) cancel(current.timer)
+    current.flow?.stop()
     try { current.socket.close() } catch { /* socket never bound */ }
     if (!current.ready) current.reject(Error(reason))
   }
@@ -150,19 +170,25 @@ function createDanteReceiver({
   async function start(config) {
     stop()
     const route = validateRoute(config)
-    if (!route) throw Error('Check the Dante multicast address, channels and audio format.')
+    if (!route) throw Error('Check the Dante multicast or unicast address, channels and audio format.')
     const available = () => listInterfaces().some(row => row.address === route.address)
     if (!available()) throw Error('Dante network unavailable. Check your Ethernet connection.')
     return new Promise((resolve, reject) => {
-      const socket = createSocket({ type: 'udp4', reuseAddr: true })
+      const direct = route.kind === 'unicast'
+      const socket = createSocket(direct ? { type: 'udp4' } : { type: 'udp4', reuseAddr: true })
       const session = { socket, reject, ready: false }
       active = session
       let last = -Infinity
       let receiving = false
-      const receive = createStream(route, samples => {
+      // A new flow carries only the chosen TX channels, in request order.
+      const layout = direct ? {
+        ...route, channels:route.secondChannel ? 2 : 1, channel:1,
+        secondChannel:route.secondChannel ? 2 : null, framesPerPacket:route.fpp[0],
+      } : route
+      const receive = createStream(layout, samples => {
         if (active === session) onAudio(samples)
       })
-      const waiting = () => onStatus({ state: 'waiting', message: 'Waiting for Dante audio on ' + route.group })
+      const waiting = () => onStatus({ state: 'waiting', message: 'Waiting for Dante audio on ' + (route.group || route.device || route.source) })
       function fail(error) {
         if (active !== session) return
         const message = 'Dante input stopped. ' + (error.code || error.message)
@@ -173,39 +199,50 @@ function createDanteReceiver({
       socket.on('close', () => fail(Error('The audio socket closed.')))
       socket.on('message', (packet, remote) => {
         if (active !== session || !session.ready) return
+        if (direct && !session.flow.accepts(remote)) return
         const time = now()
         if (!receive(packet, remote.address, time) || active !== session) return
+        if (direct) session.flow.received(remote.port, time)
         last = time
         if (!receiving) {
           receiving = true
           onStatus({ state: 'receiving', message: 'Receiving Dante from ' + remote.address })
         }
       })
+      function ready() {
+        if (active !== session) return
+        let inspectAt = now() + 2000
+        session.timer = every(() => {
+          if (active !== session) return
+          const time = now()
+          if (time >= inspectAt) {
+            inspectAt = time + 2000
+            try {
+              if (!available()) return fail(Error('Dante network disconnected.'))
+            } catch (error) { return fail(error) }
+          }
+          if (receiving && time - last >= STALE_MS) {
+            receiving = false
+            waiting()
+          }
+        }, 100)
+        session.ready = true
+        resolve()
+        waiting()
+      }
       try {
-        // Several flows share this port. Binding the group itself excludes
-        // unrelated multicast groups and ordinary unicast traffic on macOS.
-        socket.bind(PORT, route.group, () => {
+        // Multicast shares port 4321, so bind the group. Unicast uses a fresh
+        // ephemeral endpoint on this interface and waits for acknowledgement.
+        socket.bind(direct ? 0 : PORT, direct ? route.address : route.group, () => {
           if (active !== session) return
           try {
-            socket.addMembership(route.group, route.address)
-            let inspectAt = now() + 2000
-            session.timer = every(() => {
-              if (active !== session) return
-              const time = now()
-              if (time >= inspectAt) {
-                inspectAt = time + 2000
-                try {
-                  if (!available()) return fail(Error('Dante network disconnected.'))
-                } catch (error) { return fail(error) }
-              }
-              if (receiving && time - last >= STALE_MS) {
-                receiving = false
-                waiting()
-              }
-            }, 100)
-            session.ready = true
-            resolve()
-            waiting()
+            if (direct) {
+              session.flow = createUnicastFlow(route, socket, { createSocket, every, cancel, now }, fail)
+              session.flow.start(ready)
+            } else {
+              socket.addMembership(route.group, route.address)
+              ready()
+            }
           } catch (error) { fail(error) }
         })
       } catch (error) { fail(error) }

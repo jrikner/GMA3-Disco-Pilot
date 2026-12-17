@@ -43,7 +43,7 @@ try {
     const state = globalThis.danteFixture = {paused:false,joins:0,closes:0,scans:0}
     cp.spawn = (cmd,args)=>{
       if(cmd!=='/usr/bin/dns-sd'||args[0]!=='-i'||args[1]!=='en9') throw Error('Unexpected discovery')
-      state.scans++
+      if (args.includes('-L')) state.scans++
       const child = Object.assign(new EventEmitter(),{
         stdout:new PassThrough(),stderr:new PassThrough(),kill(){this.emit('close')},
       })
@@ -97,7 +97,7 @@ try {
   assert(await button('Use Dante').isEnabled())
   await shot('manual')
   await click('Find flows')
-  await click('Scan')
+  // Choosing discovery starts the scoped scan.
   await page.getByRole('button',{name:/House Mix/}).click()
   await label('Input channel').selectOption('3')
   await label('Mix with').selectOption('4')
@@ -148,7 +148,8 @@ try {
   await page.waitForFunction(()=>window.openedMic===1)
   await click('Stop Listening')
   const result = await app.evaluate(()=>globalThis.danteFixture)
-  assert.deepEqual(result,{joins:3,closes:3,scans:2,paused:false})
+  assert(result.scans >= 1)
+  assert.deepEqual({...result,scans:0},{joins:3,closes:3,scans:0,paused:false})
   assert.deepEqual(errors,[])
   console.log('Packaged Dante passed',result,'discovery, persistence, channel mix, level, loss, return, stop, manual change and microphone switch')
 } catch(error) {

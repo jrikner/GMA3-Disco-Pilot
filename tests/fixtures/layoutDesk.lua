@@ -2,6 +2,7 @@
 -- layout elements have gaps and their appearance is a handle string.
 local pools, files, handles, widgets = {}, {}, {}, {}
 local selected, now, watch, writes, plugin, show = 0, 100, nil, 0, nil, 'practice'
+local plugins = {}
 local function pool(kind)
   local p = {Name=kind, slots={}}
   function p:Children()
@@ -77,13 +78,14 @@ function Cmd(c)
     p.Author,p.Version=xml:match('Author="([^"]+)" Version="([^"]+)"')
     p.kids={{Name=xml:match('ComponentLua Name="([^"]+)"'),FileName=lua}}
     plugin=assert(load(files['plugins/'..lua]))()
+    plugins[slot],plugins[p.Name]=plugin,plugin
     writes=writes+1
     return 'OK'
   end
   local target,arg=c:match('^Plugin ([^ ]+) "(.*)"$')
   if target then
-    assert(target=="'DiscoPilotDinner'" or target=='2',target)
-    plugin(nil,arg)
+    local name=target:match("^'(%w+)'$") or target
+    assert(plugins[name],target)(nil,arg)
     return 'OK'
   end
   writes=writes+1
@@ -138,8 +140,8 @@ for c in io.lines() do
   elseif c=='!timeout' then now=now+30 watch()
   elseif c:match('^!press ') then
     local m=widgets[tonumber(c:sub(8))].OBJECT
-    local argument=assert(m.kids[1].Command:match("^Plugin 'DiscoPilotDinner' '(.+)'$"))
-    plugin(nil,argument)
+    local name,argument=m.kids[1].Command:match("^Plugin '(%w+)' '(.+)'$")
+    assert(plugins[name])(nil,argument)
   elseif c:match('^!tile ') then
     local el=widgets[tonumber(c:sub(7))]
     local a=StrToHandle(el.APPEARANCE)

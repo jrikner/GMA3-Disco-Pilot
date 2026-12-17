@@ -1,3 +1,4 @@
+import { DanteMonitor, DanteRouter, format, sameChannel } from './DanteRouter.jsx'
 import React, { useEffect, useRef, useState } from 'react'
 import { BITS, DANTE_INPUT, RATES, validGroup } from '../audio/dante.js'
 import useStore from '../store/appState.js'
@@ -19,7 +20,7 @@ export default function DanteInput({close, listen}) {
   const [scanning,setScanning] = useState(false)
   const [flows,setFlows] = useState(null)
   const [error,setError] = useState('')
-  const [manual,setManual] = useState(!!danteRoute && !danteRoute.name)
+  const [manual,setManual] = useState(false)
   const [flow,setFlow] = useState(danteRoute || empty)
   const update = patch => setFlow(previous=>({...previous,...patch}))
   function cancelScan() {
@@ -33,22 +34,35 @@ export default function DanteInput({close, listen}) {
     api().danteInterfaces().then(rows=>{
       if (!open) return
       setNetworks(rows)
-      if (!address && rows.length === 1) setAddress(rows[0].address)
+      const chosen = rows.find(row=>row.address===address) || rows.find(row=>row.address.startsWith('169.254.')) || rows[0]
+      if (chosen) {
+        setAddress(chosen.address)
+        if (chosen.address!==address) setFlow(empty)
+        void scan(chosen.address)
+      }
     }).catch(()=>{ if(open) setError('Could not read the network interfaces.') })
     return ()=>{ open = false; cancelScan(); dialog.close() }
   },[])
   const available = !!networks?.some(row=>row.address === address)
-  async function scan() {
+  async function scan(network) {
     cancelScan()
     const id = pending.current = crypto.randomUUID()
     setScanning(true)
     setFlows(null)
     setError('')
     try {
-      const result = await api().danteScan(id,address)
+      const result = await api().danteScan(id,network)
       if (pending.current !== id) return
       if (result.error) setError(result.error)
-      else setFlows(result.flows)
+      else {
+        setFlows(result.flows)
+        setFlow(previous=>{
+          if (!previous.name) return empty
+          const row=result.flows.find(r=>previous.kind==='unicast' ? sameChannel(r,previous) :
+            r.name===previous.name && r.group===previous.group)
+          return !row || row.disabled ? empty : {...row,channel:previous.channel,secondChannel:previous.secondChannel}
+        })
+      }
     } catch { if(pending.current === id) setError('Could not scan this network.') }
     finally {
       if (pending.current === id) { pending.current = null; setScanning(false) }
@@ -56,9 +70,15 @@ export default function DanteInput({close, listen}) {
   }
   const count = Number.isInteger(flow.channels) && flow.channels > 0 && flow.channels <= 64 ? flow.channels : 0
   const options = Array.from({length:count}, (_,i)=>i+1)
-  const valid = available && validGroup(flow.group) && (manual || !!flow.name) &&
+  const tx = flows?.filter(row=>row.kind==='unicast') || []
+  const bundles = flows?.filter(row=>row.kind!=='unicast') || []
+  const unicast = flow.kind==='unicast'
+  const mix = unicast && tx.find(r=>!r.disabled && r.device===flow.device && r.source===flow.source && r.channel===flow.secondChannel)
+  const valid = available && !scanning && (unicast
+    ? tx.some(row=>sameChannel(row,flow) && !row.disabled) && (!flow.secondChannel || !!mix)
+    : validGroup(flow.group) && (manual || !!flow.name) &&
     BITS.includes(flow.bits) && RATES.includes(flow.sampleRate) && channel(flow.channel,count) &&
-    (!flow.secondChannel || (channel(flow.secondChannel,count) && flow.channel !== flow.secondChannel))
+    (!flow.secondChannel || (channel(flow.secondChannel,count) && flow.channel !== flow.secondChannel)))
   function apply() {
     if (!valid) return
     const route = { ...flow, address }
@@ -73,19 +93,22 @@ export default function DanteInput({close, listen}) {
     setError('')
     setManual(value)
     const {group,sampleRate,bits,channels,channel,secondChannel} = flow
-    setFlow(value ? {group,sampleRate,bits,channels,channel,secondChannel} : empty)
+    setFlow(value && !unicast ? {group,sampleRate,bits,channels,channel,secondChannel} : empty)
+    if (!value && available) void scan(address)
   }
-  return <dialog className={styles.sheet} ref={ref} aria-label="Dante input" onCancel={close}>
-    <h2>Dante input</h2>
-    <p>Listen to an existing multicast flow over Ethernet. This leaves routing on the transmitter unchanged.</p>
-    <label>Network interface
+  return <dialog className={styles.sheet} ref={ref} aria-label="Dante input" aria-modal="true" onCancel={close}>
+    <div className={styles.title}>
+      <h2>Dante input</h2>
+      <label>Network interface
       <select aria-label="Dante network" disabled={!networks?.length} value={available ? address : ''} onChange={e=>{
         cancelScan(); setScanning(false); setAddress(e.target.value); setFlows(null); setFlow(empty); setError('')
+        if (e.target.value && !manual) void scan(e.target.value)
       }}>
         <option value="">{!networks ? 'Loading…' : !networks.length ? 'No IPv4 network available' : 'Choose the Dante network'}</option>
         {networks?.map(n=><option key={n.address} value={n.address}>{n.name} · {n.address}</option>)}
       </select>
     </label>
+    </div>
     <div className={styles.tabs}>
       <button aria-pressed={!manual} onClick={()=>changeMode(false)}>Find flows</button>
       <button aria-pressed={manual} onClick={()=>changeMode(true)}>Enter manually</button>
@@ -111,20 +134,24 @@ export default function DanteInput({close, listen}) {
       </div>
     </> : <>
       <div className={styles.scan}>
-        <span>{scanning ? 'Listening for multicast flows…' : flows ? flows.length+' found' : 'Available flows'}</span>
-        <button className={ui.btnSecondary} disabled={!available || scanning} onClick={scan}>{flows ? 'Scan again' : 'Scan'}</button>
+        <span role="status">{scanning ? 'Finding transmitters and channels…' : flows ?
+          tx.length+' transmit channels · '+bundles.length+' multicast flows' : 'Choose a network to scan'}</span>
+        <button className={ui.btnSecondary} disabled={!available || scanning} onClick={()=>scan(address)}>{flows ? 'Scan again' : 'Scan'}</button>
       </div>
-      {flows?.length === 0 && <p role="status">No flows found. Check Ethernet and Local Network access. Unicast channels won’t appear here.</p>}
-      {flows?.length > 0 && <div className={styles.results}>
-        {flows.map(row=><button key={row.name} aria-pressed={flow.name===row.name && flow.group===row.group}
+      {flows?.length === 0 && <p role="status">No transmitters found. Check Ethernet, the selected interface and Local Network access, then scan again.</p>}
+      {tx.length>0 && <DanteRouter rows={tx} flow={flow} select={setFlow}/>}
+      {bundles.length>0 && <div className={styles.results}>
+        {bundles.map(row=><button key={row.name} aria-pressed={flow.name===row.name && flow.group===row.group}
           onClick={()=>setFlow({...row,channel:1,secondChannel:null})}>
-          {row.name}<small>{describe(row)}</small>
+          {row.name}<small>{[row.device,row.source,'Multicast',describe(row)].filter(Boolean).join(' · ')}</small>
         </button>)}
       </div>}
-      {flow.name && !flows?.length && <p>Saved flow · {flow.name}<br/>{describe(flow)}</p>}
+      {unicast && !scanning && <p className={styles.patch}><b>{flow.device}</b> · {flow.source} · {format(flow)}<br/>
+        Input A · TX {flow.channel} · {flow.name}{mix ? '  +  Mix B · TX '+mix.channel+' · '+mix.name : ' · Mono'}</p>}
+      {!unicast && !flow.name && tx.length>0 && <p>Choose Input A, then optionally mix a second channel from the same device. Scanning leaves routes unchanged.</p>}
     </>}
     {error && <p role="alert">{error}</p>}
-    {(manual || flow.name) && <div className={styles.row}>
+    {!unicast && (manual || flow.name) && !scanning && <div className={styles.row}>
       <label>Input channel<select value={flow.channel} onChange={e=>{
         const n = Number(e.target.value)
         update({channel:n,secondChannel:flow.secondChannel===n ? null : flow.secondChannel})
@@ -134,6 +161,7 @@ export default function DanteInput({close, listen}) {
         {options.filter(n=>n!==flow.channel).map(n=><option key={n} value={n}>Channel {n}</option>)}
       </select></label>
     </div>}
+    {valid && <DanteMonitor key={JSON.stringify([address,flow])} route={{...flow,address}}/>}
     <footer>
       {!listen && audioDeviceId===DANTE_INPUT && <button className={styles.reset} onClick={()=>{setAudioDeviceId(null);close()}}>Use system input</button>}
       <button className={ui.btnSecondary} onClick={close}>Cancel</button>

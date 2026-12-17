@@ -11,17 +11,17 @@ export function validGroup(group) {
     && group.split('.').every(n => Number(n) <= 255)
 }
 
-export async function connectDante(context, route, onStatus, signal) {
+export async function connectDante(context, route, onStatus, signal, preview = false) {
   const api = window.electronAPI
-  if (!api?.danteStart || !route || !validGroup(route.group)) {
-    throw Object.assign(Error('Select a Dante multicast flow in the Mac app.'), {retry:false})
+  if (!api?.danteStart || !route || (route.kind !== 'unicast' && !validGroup(route.group))) {
+    throw Object.assign(Error('Select a Dante input in the Mac app.'), {retry:false})
   }
   await context.audioWorklet.addModule(getAppAssetUrl('worklets/dante-input.js'))
   signal.throwIfAborted()
   const node = new AudioWorkletNode(context, 'dante-input', {
     numberOfInputs:0, numberOfOutputs:1, outputChannelCount:[1],
   })
-  const id = crypto.randomUUID()
+  const id = (preview ? 'preview-' : '') + crypto.randomUUID()
   const detach = api.onDanteInput(id, ({samples,at,status}) => {
     if (signal.aborted) return
     if (status) {

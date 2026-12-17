@@ -2,7 +2,7 @@ const fs = require('node:fs/promises')
 const path = require('node:path')
 
 module.exports = async function exportPlugin(downloads, { name, lua, xml }) {
-  if (!['DiscoPilotDinner', 'DiscoPilotBuild'].includes(name) ||
+  if (typeof name !== 'string' || !/^DiscoPilot(?:Dinner(?:[01]{4})?|Build)$/.test(name) ||
       typeof lua !== 'string' || typeof xml !== 'string' || !lua || !xml) {
     throw Error('Invalid plugin files.')
   }

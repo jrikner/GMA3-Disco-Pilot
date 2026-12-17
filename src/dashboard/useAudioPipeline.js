@@ -173,6 +173,12 @@ export default function useAudioPipeline() {
   }
 
   const startAudio = useCallback(async (deviceId = useStore.getState().audioDeviceId, { userInitiated = false } = {}) => {
+    const unicast = deviceId === DANTE_INPUT && useStore.getState().danteRoute?.kind === 'unicast'
+    if (unicast && !userInitiated) {
+      shouldRunRef.current = false
+      setDanteStatus({state:'waiting',message:'Press Start Listening to connect to the selected Dante channel.'})
+      return
+    }
     if (userInitiated) shouldRunRef.current = true
     if (startInFlightRef.current) return
     clearRetry()
@@ -183,7 +189,7 @@ export default function useAudioPipeline() {
     const token = ++startTokenRef.current
     const stale = () => token !== startTokenRef.current
     function scheduleRetry() {
-      if (!shouldRunRef.current || useStore.getState().live.isCapturing || retryTimerRef.current) return
+      if (unicast || !shouldRunRef.current || useStore.getState().live.isCapturing || retryTimerRef.current) return
       retryTimerRef.current = window.setTimeout(() => {
         retryTimerRef.current = null
         if (shouldRunRef.current && !useStore.getState().live.isCapturing) startAudio()

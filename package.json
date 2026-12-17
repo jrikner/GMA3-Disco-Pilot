@@ -65,8 +65,8 @@
         }
       ],
       "extendInfo": {
-        "NSLocalNetworkUsageDescription": "Disco Pilot uses the local network for lighting console communication and optional Dante multicast input, Pro DJ Link discovery and track analysis.",
-        "NSBonjourServices": ["_netaudio-bund._udp"],
+        "NSLocalNetworkUsageDescription": "Disco Pilot uses the local network for lighting console communication and optional Dante network audio input, Pro DJ Link discovery and track analysis.",
+        "NSBonjourServices": ["_netaudio-bund._udp", "_netaudio-chan._udp", "_netaudio-arc._udp"],
         "NSMicrophoneUsageDescription": "GMA3 Disco Pilot needs microphone access to analyze BPM and detect music genre for live lighting automation."
       },
       "hardenedRuntime": true,

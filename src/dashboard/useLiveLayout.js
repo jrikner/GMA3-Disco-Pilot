@@ -66,7 +66,7 @@ export default function useLiveLayout({ enabled, controls, available }) {
           setMessage(`${label} · No sync reply. Retrying…`)
         }
         try {
-          const command = syncCommand(states, { token: record.token, session, frame: ++frame, host })
+          const command = syncCommand(states, { token: record.token, plugin: record.plugin, session, frame: ++frame, host })
           pending = { at: now, states }
           liveSend(command, 'layout')
         } catch (error) { setMessage(error.message) }

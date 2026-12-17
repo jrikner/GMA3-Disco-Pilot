@@ -13,9 +13,9 @@ export default function OutputBar({ control, osc, session, layout, hasShow, setu
   const message = held ? 'Check the original console.' : listening ? 'Use the desk for blackout. Other looks may remain active.'
     : example ? 'This rig is simulated. Changes are temporary.'
     : state.problem || (busy ? 'Waiting for the show and fixture check…' : blocked || (
-      armed ? 'Take Over releases flash and strobe. Other looks can remain.' :
+      armed ? 'To rehearse offline, choose DISARM, then Rehearsal. Other looks can remain on the desk.' :
       canArm ? 'ARM sends the current look to the console.' :
-      'Verify Console checks this build before you can arm output.'))
+      'To go live, choose Verify Console, then ARM.'))
   return <footer className={styles.outputBar} data-live={armed}>
     <div className={styles.outputInfo}>
       <div className={styles.destination}>

@@ -371,18 +371,22 @@ export default function Dashboard() {
             <button className={styles.btnSmall} disabled={showLocked || listening} onClick={() => setShowConsole(true)}>
               <Icon name="Console" size={16} />Console
             </button>
-            {!listening && !armed && <>
-              {!rehearsal && <button className={styles.btnSmall} disabled={busy || held} onClick={control.rehearse}>Rehearsal</button>}
-              <button className={styles.btnSmall} disabled={Boolean(control.blocked) || busy || held}
-                title={control.blocked || 'Check this show on grandMA3'} onClick={() => control.verify()}>
-                {busy ? 'Reading console…' : 'Verify Console'}
-              </button>
-            </>}
-            {!listening && (armed
-              ? <button className={`${styles.btnSmall} ${styles.disarm}`} onClick={() => control.disarm()}>DISARM</button>
-              : <button className={`${styles.btnSmall} ${styles.arm}`} disabled={!control.canArm || busy || held}
+            {!listening && <div className={styles.outputMode} role="group" aria-label="Playback mode" data-live={armed}>
+              <button className={styles.btnSmall} aria-pressed={rehearsal} disabled={busy || held || armed}
+                title={armed ? 'DISARM before returning to rehearsal' : 'Rehearse offline without sending to grandMA3'}
+                onClick={() => !rehearsal && control.rehearse()}>Rehearsal</button>
+              <span>Live</span>
+              {armed ? <button className={`${styles.btnSmall} ${styles.disarm}`} onClick={() => control.disarm()}>DISARM</button>
+              : <>
+                <button className={styles.btnSmall} disabled={Boolean(control.blocked) || busy || held}
+                  title={control.blocked || 'Check this show without sending playback'} onClick={() => control.verify()}>
+                  {busy ? 'Reading console…' : 'Verify Console'}
+                </button>
+                <button className={`${styles.btnSmall} ${styles.arm}`} disabled={!control.canArm || busy || held}
                   title={control.blocked || (control.canArm ? 'Send the current look to grandMA3' : 'Verify the console first')}
-                  onClick={() => control.verify(true)}>ARM</button>)}
+                  onClick={() => control.verify(true)}>ARM</button>
+              </>}
+            </div>}
           </>}
         </div>
       </header>
@@ -463,7 +467,7 @@ export default function Dashboard() {
               void changeInput(id)
             }}>
             <option value="">Input: system default</option>
-            {dante && <option value={DANTE_INPUT}>Dante · {danteRoute?.name || danteRoute?.group} · {channelLabel(danteRoute)}</option>}
+            {dante && <option value={DANTE_INPUT}>Dante · {danteRoute?.device || danteRoute?.name || danteRoute?.group} · {channelLabel(danteRoute)}</option>}
             {audioDevices.map((d) => (
               <option key={d.deviceId} value={d.deviceId}>{d.label || `Device ${d.deviceId.slice(0, 8)}`}</option>
             ))}

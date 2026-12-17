@@ -98,7 +98,7 @@ export default function Home() {
             <SummaryRow label="Fixture groups" value={groups.length ? groups.map(g => g.maGroupName).join(', ') : 'None added'} open={() => edit(1)} />
             <SummaryRow label="Colour preferences" value={session.show?.wada?.enabled && !session.show?.stageProgram ? 'Wada' : avoid || prefer ? prefer + ' preferred, ' + avoid + ' avoided' : 'Default'} open={() => edit(2)} />
             {window.electronAPI?.danteInterfaces && !recovery && <SummaryRow label="Dante input"
-              value={route ? (route.name || route.group) + ' · ' + channelLabel(route) : 'Set up multicast'}
+              value={route ? (route.device || route.name || route.group) + ' · ' + channelLabel(route) : 'Choose device and channels'}
               open={()=>setEditDante(true)} />}
             <SummaryRow label="Genre priority" value={priority ? priority + ' selected' : 'All genres equal'} open={() => edit(3)} />
             <SummaryRow label="Last build" value={session.builtAt ? new Date(session.builtAt).toLocaleString() : 'Not built'} open={() => edit(4)} />

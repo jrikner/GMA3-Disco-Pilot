@@ -20,6 +20,11 @@
   -webkit-app-region: drag;
 }
 .topBarRight { display: flex; align-items: center; gap: 7px; flex-shrink: 0; white-space: nowrap; -webkit-app-region: no-drag; }
+.outputMode { display:flex; align-items:center; gap:4px; background:var(--inset); padding:3px; border-radius:9px; }
+.outputMode > span { border-left:1px solid var(--separator); padding:0 5px 0 9px; font-size:12px; color:var(--label-2); font-weight:650; }
+.outputMode[data-live=true] > span { color:var(--green); }
+.outputMode button[aria-pressed=true] { background:var(--action); color:white; }
+.outputMode .btnSmall { min-height:28px; padding:4px 8px; }
 .appTitle { font-size: 15px; font-weight: 640; max-width: 22vw; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .oscStatus {
   display: flex;
