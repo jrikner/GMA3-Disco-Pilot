@@ -18,7 +18,7 @@ function packet(start, frames = 48, values = [-0.5, 0.25], format = route) {
   return b
 }
 
-function rig({ delayBind, failJoin } = {}) {
+function rig({ delayBind, failJoin, onLevel } = {}) {
   const sockets = [], blocks = [], statuses = [], timers = new Set()
   let time = 0, connected = true
   const receiver = createDanteReceiver({
@@ -43,6 +43,7 @@ function rig({ delayBind, failJoin } = {}) {
       sockets.push(socket)
       return socket
     },
+    onLevel,
     onAudio: samples => blocks.push(samples),
     onStatus: status => statuses.push(status.state),
   })
@@ -183,4 +184,22 @@ test('Dante releases resources on multicast membership and bind failures', async
   await assert.rejects(started, /bind failed/)
   assert(pending.sockets[0].closed)
   assert.equal(pending.timers.size, 0)
+})
+
+test('Dante meters count accepted packets only, retain independent peaks and clear stale energy',async()=>{
+  const levels=[]
+  const r=rig({onLevel:s=>levels.push(s)})
+  await r.start({...route,secondChannel:1})
+  r.feed(packet(0))
+  r.feed(packet(0))
+  r.tick(100)
+  assert.deepEqual(levels[0],{packets:1,interval:1,a:0.25,b:0.5,peak:0.125,rms:0.125})
+  r.tick(100)
+  assert.deepEqual(levels[1],{packets:1,interval:0,a:0,b:0,peak:0,rms:0})
+  r.feed(packet(48,48,[0,0]))
+  r.tick(100)
+  assert.deepEqual(levels[2],{packets:2,interval:1,a:0,b:0,peak:0,rms:0})
+  r.stop()
+  r.tick(200)
+  assert.equal(levels.length,3)
 })

@@ -38,3 +38,39 @@ class DanteInput extends AudioWorkletProcessor {
   }
 }
 registerProcessor('dante-input', DanteInput)
+
+// Local audition only. Measure samples actually rendered in this graph after
+// independent trim, boost and peak limiting. No connection to analysis.
+class DanteMonitorOutput extends AudioWorkletProcessor {
+  constructor() {
+    super()
+    this.frames = this.power = this.peak = this.gain = 0
+    this.ceiling = 0.79
+    this.reduction = 1
+    this.target = 0
+    this.port.onmessage = ({ data }) => {
+      if (Number.isFinite(data)) this.target = 10 ** (Math.max(-60, Math.min(42,data))/20)
+    }
+  }
+  process(inputs,outputs) {
+    const samples = inputs[0]?.[0]
+    const output = outputs[0][0]
+    for (let i=0;i<output.length;i++) {
+      this.gain += (this.target-this.gain) * 0.005
+      const x = (samples?.[i] || 0) * this.gain
+      this.reduction = Math.min(1,this.reduction + 1/(sampleRate*0.25),this.ceiling/(Math.abs(x)||1e-12))
+      output[i] = x*this.reduction
+      this.power+=output[i]*output[i]
+      this.peak = Math.max(this.peak,Math.abs(output[i]))
+      if (this.reduction<0.999) this.limited = true
+    }
+    this.frames += output.length
+    if (this.frames >= sampleRate/10) {
+      this.port.postMessage({peak:this.peak,rms:Math.sqrt(this.power/this.frames),limited:!!this.limited})
+      this.frames = this.power = this.peak = 0
+      this.limited=false
+    }
+    return true
+  }
+}
+registerProcessor('dante-monitor-output',DanteMonitorOutput)

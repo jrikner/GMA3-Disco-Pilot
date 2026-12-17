@@ -84,7 +84,12 @@ function channelRows(address, channels, hosts) {
     const key = JSON.stringify([device, details.channel ?? name, item.host])
     // Dante may advertise both the assigned label and the default channel number.
     const rank = (reason ? 0 : 2) + (defaultLabel || /^\d+$/.test(name) ? 0 : 1)
-    if ((unique.get(key)?.rank ?? -1) < rank) unique.set(key, { row, rank })
+    const previous = unique.get(key)
+    const best = (previous?.rank ?? -1) < rank ? {row,rank} : previous
+    if (previous && !reason && !previous.row.disabled) {
+      best.row.aliases = [...new Set([...(previous.row.aliases || []),previous.row.name,name])]
+    }
+    unique.set(key,best)
     // nchan describes flow capacity. A 16-input Rio can advertise nchan=64.
     // Use observed IDs, including any gaps, without synthesising new rows.
     if (row.channel <= 64) spans.set(device, Math.max(spans.get(device) || 0, row.channel))
@@ -97,7 +102,7 @@ function createDanteDiscovery({ launch = childProcess.spawn, networks = os.netwo
   let cancel
   function stop() { cancel?.() }
 
-  async function scan(address) {
+  async function scan(address, includeReceivers = false) {
     stop()
     const matches = Object.entries(networks()).filter(([name, entries]) =>
       /^[a-z][a-z0-9_.-]{0,31}$/i.test(name) && entries?.some(n => !n.internal && n.address === address))
@@ -107,6 +112,8 @@ function createDanteDiscovery({ launch = childProcess.spawn, networks = os.netwo
       const tasks = new Set()
       const entries = new Map()
       const channels = new Map()
+      const receivers = new Map()
+      const meters = new Map()
       const hosts = new Map()
       let done = false
       let attempts = 0
@@ -127,7 +134,18 @@ function createDanteDiscovery({ launch = childProcess.spawn, networks = os.netwo
           const ips = hosts.get(host)
           found.push(ips?.size === 1 ? { ...flow, source: [...ips][0] } : flow)
         }
-        resolve(found.sort((a, b) => a.name.localeCompare(b.name)).concat(channelRows(address, channels, hosts)))
+        const results = found.sort((a, b) => a.name.localeCompare(b.name)).concat(channelRows(address, channels, hosts))
+        for (const [device,host] of receivers) {
+          const ips=hosts.get(host)
+          if (ips?.size===1) results.push({kind:'receiver',device,address,source:[...ips][0]})
+        }
+        for(const [device,{host,port,id,conflict}] of meters) {
+          const ips=hosts.get(host)
+          if (!conflict && ips?.size===1 && id && port && results.some(r=>r.device===device && r.source===[...ips][0])) {
+            results.push({kind:'meter',device,address,source:[...ips][0],port,id})
+          }
+        }
+        resolve(results)
       }
 
       // Apple ships dns-sd with macOS. Pass all arguments separately and always
@@ -239,6 +257,39 @@ function createDanteDiscovery({ launch = childProcess.spawn, networks = os.netwo
         }, () => ips.clear())
       }
 
+      if (done) return
+      if (includeReceivers) run(['-Z','_netaudio-cmc._udp','local.'],line=>{
+        const m=/^(.+?)\._netaudio-cmc\._udp\s+(SRV|TXT)\s+(.+)$/i.exec(line)
+        if (!m)return
+        const device=m[1].replace(/\\(\d{3}|.)/g,(_,s)=>s.length===3 ? String.fromCharCode(Number(s)) : s)
+        if (Buffer.byteLength(device)>63 || /[\x00-\x1f\x7f]/.test(device) || (!meters.has(device) && meters.size>=16))return
+        const item=meters.get(device)||{}
+        meters.set(device,item)
+        if(m[2]==='TXT'){
+          const ids=[...m[3].matchAll(/"id=([a-f0-9]{16})"/gi)]
+          if(ids.length!==1)return
+          const id=ids[0][1].toLowerCase()
+          if(item.id && item.id!==id)item.conflict=true
+          item.id=id
+        } else {
+          const srv=/^\d+\s+\d+\s+(\d{1,5})\s+([a-z0-9][a-z0-9_-]{0,62}\.local\.)(?:\s|$)/i.exec(m[3])
+          if(!srv || +srv[1]>65535)return
+          const host=srv[2].toLowerCase()
+          if(item.host && (item.host!==host || item.port!==+srv[1]))item.conflict=true
+          Object.assign(item,{host,port:+srv[1]})
+          resolveHost(host)
+        }
+      },()=>meters.clear())
+      if (includeReceivers) run(['-Z','_netaudio-arc._udp','local.'],line=>{
+        const match=/^(.+?)\._netaudio-arc\._udp\s+SRV\s+\d+\s+\d+\s+4440\s+([a-z0-9][a-z0-9_-]{0,62}\.local\.)(?:\s|$)/i.exec(line)
+        if (!match || receivers.size>=16) return
+        const device=match[1].replace(/\\(\d{3}|.)/g,(_,s)=>s.length===3 ? String.fromCharCode(Number(s)) : s)
+        if (Buffer.byteLength(device)>63 || /[\x00-\x1f\x7f]/.test(device)) return
+        const host=match[2].toLowerCase()
+        if (receivers.has(device) && receivers.get(device)!==host) receivers.set(device,null)
+        else receivers.set(device,host)
+        resolveHost(host)
+      },()=>receivers.clear())
       if (done) return
       run(['-B', TX, 'local.'], line => {
         const match = /^\S+\s+(Add|Rmv|Remove)\s+\S+\s+\d+\s+local\.\s+_netaudio-chan\._udp\.?\s+(.+)$/i.exec(line)

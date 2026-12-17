@@ -2,8 +2,10 @@ const { contextBridge, ipcRenderer } = require('electron')
 
 contextBridge.exposeInMainWorld('electronAPI', {
   requestMicrophone: () => ipcRenderer.invoke('audio:microphone'),
+  danteOutput: () => ipcRenderer.invoke('dante:output'),
   danteInterfaces: () => ipcRenderer.invoke('dante:interfaces'),
   danteScan: (id,address) => ipcRenderer.invoke('dante:scan',id,address),
+  danteRenew: id => ipcRenderer.send('dante:renew',id),
   danteCancel: id => ipcRenderer.invoke('dante:cancel',id),
   danteStart: (id,route) => ipcRenderer.invoke('dante:start',id,route),
   danteStop: id => ipcRenderer.invoke('dante:stop',id),

@@ -74,7 +74,7 @@ function validateRoute(input) {
   return route
 }
 
-function createStream(route, audio) {
+function createStream(route, audio, onPacket) {
   const { bits, sampleRate, channel, secondChannel, framesPerPacket } = route
   const width = bits / 8
   const stride = route.channels * width
@@ -139,17 +139,24 @@ function createStream(route, audio) {
     lastSecond = seconds
     nextOffset = offset + frames
     for (let i = 0; i < gap; i++) append(0)
+    let peakA=0, peakB=0, peak=0, energy=0
     for (let i = 0; i < length; i += stride) {
       const a = packet.readIntBE(i + left, width)
-      const mono = right ? (a + packet.readIntBE(i + right, width)) / 2 : a
+      const b = right ? packet.readIntBE(i + right, width) : 0
+      const mono = right ? (a + b) / 2 : a
+      peakA = Math.max(peakA, Math.abs(a))
+      peakB = Math.max(peakB, Math.abs(b))
+      peak = Math.max(peak, Math.abs(mono))
+      energy+=mono*mono
       append(mono * scale)
     }
+    onPacket(peakA * scale, peakB * scale, peak * scale,energy*scale*scale,frames)
     return true
   }
 }
 
 function createDanteReceiver({
-  onAudio, onStatus = () => {}, createSocket = dgram.createSocket,
+  onAudio, onLevel, onStatus = () => {}, createSocket = dgram.createSocket,
   listInterfaces = interfaces, now = () => performance.now(),
   every = setInterval, cancel = clearInterval,
 }) {
@@ -185,8 +192,17 @@ function createDanteReceiver({
         ...route, channels:route.secondChannel ? 2 : 1, channel:1,
         secondChannel:route.secondChannel ? 2 : null, framesPerPacket:route.fpp[0],
       } : route
+      let packets=0, interval=0, peak=0, a=0, b=0, power=0, count=0
       const receive = createStream(layout, samples => {
-        if (active === session) onAudio(samples)
+        if (active === session) onAudio?.(samples)
+      }, (left,right,mix,energy,frames) => {
+        power+=energy
+        count+=frames
+        packets++
+        interval++
+        a=Math.max(a,left)
+        b=Math.max(b,right)
+        peak=Math.max(peak,mix)
       })
       const waiting = () => onStatus({ state: 'waiting', message: 'Waiting for Dante audio on ' + (route.group || route.device || route.source) })
       function fail(error) {
@@ -220,6 +236,10 @@ function createDanteReceiver({
             try {
               if (!available()) return fail(Error('Dante network disconnected.'))
             } catch (error) { return fail(error) }
+          }
+          if (onLevel) {
+            onLevel({packets,interval,peak,a,b,rms:count?Math.sqrt(power/count):0})
+            interval=peak=a=b=power=count=0
           }
           if (receiving && time - last >= STALE_MS) {
             receiving = false

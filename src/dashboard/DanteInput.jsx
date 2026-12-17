@@ -1,4 +1,5 @@
-import { DanteMonitor, DanteRouter, format, sameChannel } from './DanteRouter.jsx'
+import { DanteMonitor } from './DanteMonitor.jsx'
+import { levelKey, DanteRouter, format, sameChannel } from './DanteRouter.jsx'
 import React, { useEffect, useRef, useState } from 'react'
 import { BITS, DANTE_INPUT, RATES, validGroup } from '../audio/dante.js'
 import useStore from '../store/appState.js'
@@ -18,6 +19,16 @@ export default function DanteInput({close, listen}) {
   const [networks,setNetworks] = useState(null)
   const [address,setAddress] = useState(danteRoute?.address || '')
   const [scanning,setScanning] = useState(false)
+  const [frames,setFrames]=useState([])
+  const detach=useRef(null)
+  const [receivers,setReceivers] = useState([])
+  const [levels,setLevels] = useState({})
+  const [busy,setBusy] = useState(false)
+  const [monitoring,setMonitoring] = useState(false)
+  function record(row,level) {
+    const sample={...level,at:Date.now()}
+    setLevels(previous=>({...previous,[levelKey(row)]:sample}))
+  }
   const [flows,setFlows] = useState(null)
   const [error,setError] = useState('')
   const [manual,setManual] = useState(false)
@@ -25,6 +36,8 @@ export default function DanteInput({close, listen}) {
   const update = patch => setFlow(previous=>({...previous,...patch}))
   function cancelScan() {
     if (pending.current) void api().danteCancel(pending.current).catch(()=>{})
+    detach.current?.()
+    detach.current=null
     pending.current = null
   }
   useEffect(()=>{
@@ -47,7 +60,15 @@ export default function DanteInput({close, listen}) {
   async function scan(network) {
     cancelScan()
     const id = pending.current = crypto.randomUUID()
+    setFrames([])
+    const off=api().onDanteInput(id,({frames})=>{
+      if (frames && pending.current===id)setFrames(frames)
+    })
+    const timer=setInterval(()=>api().danteRenew(id),1500)
+    detach.current=()=>{off(); clearInterval(timer)}
     setScanning(true)
+    setReceivers([])
+    setLevels({})
     setFlows(null)
     setError('')
     try {
@@ -56,8 +77,16 @@ export default function DanteInput({close, listen}) {
       if (result.error) setError(result.error)
       else {
         setFlows(result.flows)
+        setReceivers(result.receivers || [])
         setFlow(previous=>{
           if (!previous.name) return empty
+          if (previous.receiver) {
+            const rx=previous.receiver
+            const device=result.receivers?.find(d=>d.device===rx.device && d.source===rx.source)
+            const output=device?.rows.find(r=>r.rx===rx.rx)
+            if(!output?.tx || !sameChannel(output.tx,previous)) return empty
+            return {...output.tx,secondChannel:null,receiver:{...rx,label:output.label,txLabel:output.txLabel}}
+          }
           const row=result.flows.find(r=>previous.kind==='unicast' ? sameChannel(r,previous) :
             r.name===previous.name && r.group===previous.group)
           return !row || row.disabled ? empty : {...row,channel:previous.channel,secondChannel:previous.secondChannel}
@@ -65,7 +94,7 @@ export default function DanteInput({close, listen}) {
       }
     } catch { if(pending.current === id) setError('Could not scan this network.') }
     finally {
-      if (pending.current === id) { pending.current = null; setScanning(false) }
+      if (pending.current === id) setScanning(false)
     }
   }
   const count = Number.isInteger(flow.channels) && flow.channels > 0 && flow.channels <= 64 ? flow.channels : 0
@@ -80,7 +109,7 @@ export default function DanteInput({close, listen}) {
     BITS.includes(flow.bits) && RATES.includes(flow.sampleRate) && channel(flow.channel,count) &&
     (!flow.secondChannel || (channel(flow.secondChannel,count) && flow.channel !== flow.secondChannel)))
   function apply() {
-    if (!valid) return
+    if (!valid || busy) return
     const route = { ...flow, address }
     setAudioDeviceId(DANTE_INPUT,route)
     close()
@@ -101,7 +130,7 @@ export default function DanteInput({close, listen}) {
       <h2>Dante input</h2>
       <label>Network interface
       <select aria-label="Dante network" disabled={!networks?.length} value={available ? address : ''} onChange={e=>{
-        cancelScan(); setScanning(false); setAddress(e.target.value); setFlows(null); setFlow(empty); setError('')
+        cancelScan(); setScanning(false); setAddress(e.target.value); setFlows(null); setReceivers([]); setFlow(empty); setError('')
         if (e.target.value && !manual) void scan(e.target.value)
       }}>
         <option value="">{!networks ? 'Loading…' : !networks.length ? 'No IPv4 network available' : 'Choose the Dante network'}</option>
@@ -134,21 +163,22 @@ export default function DanteInput({close, listen}) {
       </div>
     </> : <>
       <div className={styles.scan}>
-        <span role="status">{scanning ? 'Finding transmitters and channels…' : flows ?
-          tx.length+' transmit channels · '+bundles.length+' multicast flows' : 'Choose a network to scan'}</span>
-        <button className={ui.btnSecondary} disabled={!available || scanning} onClick={()=>scan(address)}>{flows ? 'Scan again' : 'Scan'}</button>
+        <span role="status">{scanning ? 'Reading Dante devices and receiver patch…' : flows ?
+          receivers.length+' receivers · '+tx.length+' transmit channels · '+bundles.length+' multicast flows' : 'Choose a network to scan'}</span>
+        <button className={ui.btnSecondary} disabled={!available || scanning} onClick={()=>scan(address)}>{flows ? 'Refresh patch' : 'Scan'}</button>
       </div>
-      {flows?.length === 0 && <p role="status">No transmitters found. Check Ethernet, the selected interface and Local Network access, then scan again.</p>}
-      {tx.length>0 && <DanteRouter rows={tx} flow={flow} select={setFlow}/>}
+      {flows?.length === 0 && !receivers.length && <p role="status">No transmitters found. Check Ethernet, the selected interface and Local Network access, then scan again.</p>}
+      {!scanning && (tx.length>0 || receivers.length>0) && <DanteRouter rows={tx} flow={flow} select={setFlow}
+        receivers={receivers} frames={frames} levels={levels} record={record} busy={busy} setBusy={setBusy} monitoring={monitoring}/>}
       {bundles.length>0 && <div className={styles.results}>
         {bundles.map(row=><button key={row.name} aria-pressed={flow.name===row.name && flow.group===row.group}
           onClick={()=>setFlow({...row,channel:1,secondChannel:null})}>
           {row.name}<small>{[row.device,row.source,'Multicast',describe(row)].filter(Boolean).join(' · ')}</small>
         </button>)}
       </div>}
-      {unicast && !scanning && <p className={styles.patch}><b>{flow.device}</b> · {flow.source} · {format(flow)}<br/>
+      {unicast && !scanning && <p className={styles.patch}><b>{flow.receiver && flow.receiver.device+' RX '+flow.receiver.rx+' ← '}{flow.device}</b> · {flow.source} · {format(flow)}<br/>
         Input A · TX {flow.channel} · {flow.name}{mix ? '  +  Mix B · TX '+mix.channel+' · '+mix.name : ' · Mono'}</p>}
-      {!unicast && !flow.name && tx.length>0 && <p>Choose Input A, then optionally mix a second channel from the same device. Scanning leaves routes unchanged.</p>}
+      {!unicast && !flow.name && tx.length>0 && <p>Choose a patched receiver output or a transmitter channel. Scanning leaves the patch unchanged.</p>}
     </>}
     {error && <p role="alert">{error}</p>}
     {!unicast && (manual || flow.name) && !scanning && <div className={styles.row}>
@@ -161,11 +191,11 @@ export default function DanteInput({close, listen}) {
         {options.filter(n=>n!==flow.channel).map(n=><option key={n} value={n}>Channel {n}</option>)}
       </select></label>
     </div>}
-    {valid && <DanteMonitor key={JSON.stringify([address,flow])} route={{...flow,address}}/>}
+    {valid && <DanteMonitor key={JSON.stringify([address,flow])} route={{...flow,address}} record={record} busy={busy} setMonitoring={setMonitoring}/>}
     <footer>
       {!listen && audioDeviceId===DANTE_INPUT && <button className={styles.reset} onClick={()=>{setAudioDeviceId(null);close()}}>Use system input</button>}
       <button className={ui.btnSecondary} onClick={close}>Cancel</button>
-      <button className={ui.btnPrimary} disabled={!valid || scanning} onClick={apply}>{listen?'Listen to Dante':'Use Dante'}</button>
+      <button className={ui.btnPrimary} disabled={!valid || scanning || busy} onClick={apply}>{listen?'Listen to Dante':'Use Dante'}</button>
     </footer>
   </dialog>
 }

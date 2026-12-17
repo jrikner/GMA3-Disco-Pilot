@@ -3,7 +3,9 @@ import { getAppAssetUrl } from '../utils/appAssetUrl.js'
 export const DANTE_INPUT = 'dante:multicast'
 export const RATES = [44100,48000,88200,96000,176400,192000]
 export const BITS = [16,24,32]
-export const channelLabel = route => route?.secondChannel
+export const channelLabel = route => route?.receiver
+  ? 'TX ' + route.channel + ' → ' + route.receiver.device + ' RX ' + route.receiver.rx
+  : route?.secondChannel
   ? 'Ch ' + route.channel + ' + ' + route.secondChannel : 'Ch ' + route?.channel
 
 export function validGroup(group) {
@@ -11,7 +13,7 @@ export function validGroup(group) {
     && group.split('.').every(n => Number(n) <= 255)
 }
 
-export async function connectDante(context, route, onStatus, signal, preview = false) {
+export async function connectDante(context, route, onStatus, signal, preview = false, onLevel) {
   const api = window.electronAPI
   if (!api?.danteStart || !route || (route.kind !== 'unicast' && !validGroup(route.group))) {
     throw Object.assign(Error('Select a Dante input in the Mac app.'), {retry:false})
@@ -22,8 +24,9 @@ export async function connectDante(context, route, onStatus, signal, preview = f
     numberOfInputs:0, numberOfOutputs:1, outputChannelCount:[1],
   })
   const id = (preview ? 'preview-' : '') + crypto.randomUUID()
-  const detach = api.onDanteInput(id, ({samples,at,status}) => {
+  const detach = api.onDanteInput(id, ({samples,at,status,level}) => {
     if (signal.aborted) return
+    if (level) { onLevel?.(level); return }
     if (status) {
       if (status.state !== 'receiving') node.port.postMessage(null)
       onStatus(status)
@@ -33,6 +36,7 @@ export async function connectDante(context, route, onStatus, signal, preview = f
   })
   signal.addEventListener('abort', () => {
     detach()
+    node.disconnect()
     node.port.close()
     void api.danteStop(id).catch(() => {})
   }, {once:true})
@@ -41,3 +45,43 @@ export async function connectDante(context, route, onStatus, signal, preview = f
   if (!result?.success) throw Object.assign(Error(result?.error || 'Dante input unavailable.'), {retry:!result?.invalid})
   return node
 }
+
+// Muted checks receive counters only. No AudioContext or speaker is opened.
+export function checkDanteLevel(route, signal, report, duration=1500) {
+  const api=window.electronAPI
+  const id='meter-'+crypto.randomUUID()
+  return new Promise(resolve=>{
+    let timer, done=false
+    const peak={peak:0,a:0,b:0,packets:0}
+    const detach=api.onDanteInput(id,({status,level})=>{
+      if (done) return
+      if (status?.state==='error') return finish(status.message)
+      if (!level) return
+      for (const key of ['peak','a','b','packets']) peak[key]=Math.max(peak[key],level[key])
+      report({...peak})
+    })
+    function cancel(){ finish('Cancelled') }
+    async function finish(error) {
+      if (done) return
+      done=true
+      detach()
+      clearTimeout(timer)
+      signal.removeEventListener('abort',cancel)
+      await api.danteStop(id).catch(()=>{})
+      resolve({...peak,error})
+    }
+    if (signal.aborted) return cancel()
+    signal.addEventListener('abort',cancel,{once:true})
+    timer=setTimeout(()=>finish('No response'),4700)
+    api.danteStart(id,route).then(result=>{
+      if (done) return
+      if (!result.success) return finish(result.error)
+      clearTimeout(timer)
+      timer=setTimeout(()=>finish(),duration)
+    }).catch(e=>finish(e.message))
+  })
+}
+export const peakDb = value => value>0 ? 20*Math.log10(value) : -Infinity
+export const dbText = value => value>0 ? peakDb(value).toFixed(1)+' dBFS' : '−∞ dBFS'
+export const levelLabel = level => !level ? 'Not checked' : level.error || (!level.packets || level.interval===0 ? 'No packets' :
+  !level.peak ? 'Digital silence' : peakDb(level.peak)<-75 ? 'Near noise floor' : peakDb(level.peak)<-45 ? 'Very quiet' : 'Signal')
