@@ -1,0 +1,47 @@
+# made by 100x verify mutate
+# command: node --test tests/fixtureProgramming.test.mjs tests/programGuard.test.mjs
+# defect: src/ma3/programGuard.js:16 compare: !== becomes ===
+# exit: 1
+# digest: 0bd3d14861c3e5cd
+FAIL  program-selection. a planted defect made the check fail at src/ma3/programGuard.js:16: compare: !== becomes === (exit 1)
+✔ DJ frame excludes artist, audience, effects, unplaced and non-frame fixtures from every store and Preview cleanup (17.584625ms)
+✔ band backlight picture allocates 60/30/10, changes dominant with cue and keeps artist key independent (18.904542ms)
+✔ mixed wheels use legal mapped presets only and RGB respects the saturation cap (25.250125ms)
+✔ empty or invalid assignments never revert to an unrestricted build (4.518292ms)
+✔ import preserves a minority effects device exclusion even on manually selected mixed groups (5.689542ms)
+✔ protected programming rejects ambiguous preset references before any commands (2.481208ms)
+✖ protected programming needs an exact read-back build and excludes custom routes (6.863458ms)
+✔ lookalike imported group labels never resolve as the wrong number (0.982167ms)
+✔ protected groups must still be identifiable, complete and free of hazards at verification (19.752584ms)
+✔ missing fixture types require a fresh read before protected playback (0.861541ms)
+ℹ tests 10
+ℹ suites 0
+ℹ pass 9
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 194.879042
+
+✖ failing tests:
+
+test at tests/programGuard.test.mjs:6:1
+✖ protected programming needs an exact read-back build and excludes custom routes (6.863458ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  + actual - expected
+  
+  + 'Build and verify the current fixture selection in Setup before arming.'
+  - ''
+  
+      at TestContext.<anonymous> (file://<project>/tests/programGuard.test.mjs:13:10)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1201:25)
+      at Test.start (node:internal/test_runner/test:1096:17)
+      at startSubtestAfterBootstrap (node:internal/test_runner/harness:385:17) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'Build and verify the current fixture selection in Setup before arming.',
+    expected: '',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }

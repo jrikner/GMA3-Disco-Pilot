@@ -8,7 +8,9 @@ import * as oscClient from '../src/osc/client.js'
 import { pingConsole } from '../src/ma3/importShow.js'
 
 test('the capture script and the app take the prefix from the same place', () => {
-  assert.equal(oscClient.cmdAddress(), `/${oscClient.DEFAULT_OSC_PREFIX}/cmd`)
+  assert.equal(oscClient.DEFAULT_OSC_PREFIX, '')
+  assert.equal(oscClient.cmdAddress(), '/cmd')
+  assert.equal(oscClient.cmdAddress('custom'), '/custom/cmd')
   const script = fs.readFileSync(new URL('../scripts/capture-show-dump.mjs', import.meta.url), 'utf8')
   assert.match(script, /DEFAULT_OSC_PREFIX/)
   assert.match(script, /cmdAddress\(/)

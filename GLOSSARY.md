@@ -8,7 +8,13 @@
 
 **Bar**: four beats, starting on a downbeat.
 
-**Phrase**: a run of 8, 16 or 32 bars. Look changes land on phrase boundaries.
+**Phrase** means a run of 8, 16 or 32 bars. A trusted audio phrase boundary can trigger a look variation.
+
+**Analysed phrase** means a labelled passage in a track’s rekordbox analysis. Reading those labels is planned for a later phase.
+
+**DJ link** is the optional, listen-only input for deck tempo and beat position. The audio input continues to supply genre, sections and song changes.
+
+**Live deck** is the one player selected to provide DJ timing. A fresh mixer report excludes off-air channels. Without that report the app cannot tell which decks the audience hears.
 
 **Section**: the part of a song the music is in right now. Exactly one of verse, build, drop, breakdown. There is no intro or outro: in a DJ mix they are not distinct from the others.
 

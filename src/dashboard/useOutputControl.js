@@ -1,0 +1,184 @@
+import { expiry, prepareLease, playbackProof } from '../ma3/deskExpiry.js'
+import { recipeProblem } from '../ma3/recipePolicy.js'
+import { groupProblem, programProblem, verificationTargets } from '../ma3/programGuard.js'
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { currentGate, engine, forgetOutputTrust, getOutputState, onOutputChange, output } from '../engine/show.js'
+import { connectionIdentity, MAX_REPLY_AGE } from '../engine/liveOutput.js'
+import { consoleKey, gateStatus, planTargets, recordVerified } from '../ma3/sendGate.js'
+import { readProblems, readRange } from '../ma3/clobber.js'
+import { importShow, pingConsole } from '../ma3/importShow.js'
+import { inventoryProblems } from '../ma3/buildInventory.js'
+import * as client from '../osc/client.js'
+import { createConsoleWatch, PING_TIMEOUT_MS } from '../osc/heartbeat.js'
+import useStore from '../store/appState.js'
+
+function disarm(reason, lost = false) {
+  output.disarm(reason, lost)
+}
+
+// Never reconnect automatically or resume output when a desk reappears.
+// Require a fresh read of this setup and an explicit ARM.
+export default function useOutputControl(plan, session, osc) {
+  const state = useSyncExternalStore(onOutputChange, getOutputState)
+  const [busy, setBusy] = useState(false)
+  const generation = useRef(0)
+  const device = client.getStatus()
+  const connection = connectionIdentity(device)
+  const matched = client.matchesDestination(osc)
+  const armed = state.mode === 'armed'
+  const rehearsal = state.mode === 'rehearsal'
+  const example = useStore(s => Boolean(s.beforeExample))
+  const blocked = useMemo(() => {
+    if (example) return 'Offline example. Output disabled.'
+    if (!plan.groups.length) return 'Name a fixture group in Setup before verifying output.'
+    return recipeProblem(plan) || programProblem(plan, session)
+  }, [plan, session, example])
+  const held = state.pending.length > 0 || state.interrupted
+
+  useEffect(() => {
+    return () => { generation.current++ }
+  }, [plan, blocked, osc.host, osc.port, osc.prefix])
+
+  useEffect(() => {
+    if (!state.verified) return
+    if (blocked) return void disarm(blocked)
+    if (!matched || state.connection !== connection || device.building) {
+      disarm('Destination changed. Verify the console again.', true)
+      return
+    }
+    const id = generation.current
+    const watch = createConsoleWatch({
+      ping: async () => {
+        if (!output.fresh() || !client.matchesDestination(useStore.getState().osc)) return false
+        const ping = await pingConsole({ action: 'ping', timeoutMs: PING_TIMEOUT_MS })
+        if (id !== generation.current || getOutputState().connection !== connection || !getOutputState().verified) return false
+        if (ping.success && (ping.show !== state.show || ping.preview)) {
+          disarm('Show changed or Preview is active. Check the original console.', true)
+          return false
+        }
+        if (ping.success && getOutputState().mode === 'armed') {
+          try { await expiry.renew() } catch { disarm('Desk release timer not confirmed. Check playback.',true); return false }
+        }
+        return ping.success && output.confirmReply(connection, ping.show)
+      },
+      onReply() {
+        const store = useStore.getState()
+        if (!store.osc.reachable || store.osc.lastError) store.updateOsc({ reachable: true, lastError: null })
+      },
+      onLost() {
+        disarm('Console lost. Verify again before arming.', true)
+        useStore.getState().updateOsc({ reachable: false, lastError: 'Console lost' })
+      },
+      onFound() {},
+    })
+    watch.start()
+    return () => watch.stop()
+  }, [blocked, state.verified, state.connection, state.show, matched, connection, device.building])
+
+  const verify = async (arm = false) => {
+    const live = getOutputState()
+    if (useStore.getState().beforeExample) return
+    if (blocked) return disarm(blocked)
+    if (busy || held || armed || device.building || device.connecting || live.listening || live.mode === 'armed') return
+    if (arm && (!live.verified || live.mode !== 'disarmed' || !output.fresh())) return
+    // A reply may be buffered while the renderer sleeps or the send IPC
+    // stalls. Do not restart the permission clock on a delayed completion.
+    const started = Date.now()
+    const ticking = performance.now()
+    let last = started
+    function requireFreshRead() {
+      const now = Date.now()
+      if (now < last || now - started >= MAX_REPLY_AGE || performance.now() - ticking >= MAX_REPLY_AGE) {
+        throw new Error('Verification expired during a pause. Verify again.')
+      }
+      last = now
+    }
+    const id = ++generation.current
+    const current = () => generation.current === id && getOutputState().mode === 'disarmed' && !getOutputState().listening
+    setBusy(true)
+    disarm('')
+    try {
+      if (!matched) {
+        const result = await client.connect(osc)
+        requireFreshRead()
+        if (!current()) return
+        if (!result.success) throw new Error(result.error)
+      }
+      const connected = client.getStatus()
+      const key = connectionIdentity(connected)
+      const valid = () => current() && key === connectionIdentity(client.getStatus()) && client.matchesDestination(useStore.getState().osc)
+      if (!valid()) throw new Error('Connection changed. Verify again.')
+      const ping = await pingConsole()
+      requireFreshRead()
+      if (!valid()) throw new Error('Connection changed. Verify again.')
+      useStore.getState().updateOsc({ ready: true, reachable: ping.success, lastError: ping.error || null })
+      if (!ping.success) throw new Error(ping.error || 'No reply from the console.')
+      if (!ping.show || ping.preview) throw new Error('Leave Preview and check the console show name.')
+      if (arm && (key !== state.connection || state.show !== ping.show)) throw new Error('Console show changed. Verify again.')
+      const targets = planTargets(plan)
+      const fullTargets = verificationTargets(plan)
+      const numbers = targets.sequences.map(t => t.no)
+      const result = await importShow(readRange(fullTargets))
+      requireFreshRead()
+      if (!valid()) throw new Error('Connection changed. Verify again.')
+      if (!result.success) {
+        throw new Error(result.error || 'Could not verify the console.')
+      }
+      const { dump } = result
+      if (dump?.show !== ping.show || dump.preview !== false) throw new Error('Show changed or Preview state is uncertain.')
+      const problem = groupProblem(plan, session, dump)
+      if (problem) throw new Error(problem)
+      const errors = readProblems(dump, fullTargets)
+      if (errors.length) throw new Error(errors[0])
+      if (numbers.some(n => n < dump.seqRange[0] || n > dump.seqRange[1])) throw new Error('Some sequences are outside the verified range.')
+      const problems = inventoryProblems(session.buildInventory, consoleKey(connected), dump, fullTargets)
+      if (problems.length) throw new Error(problems[0])
+      requireFreshRead()
+      if (arm) {
+        await prepareLease(numbers, ping.show, valid, playbackProof(session.buildInventory,plan))
+        requireFreshRead()
+        if (!valid()) return
+      }
+      recordVerified(consoleKey(connected), targets)
+      requireFreshRead()
+      if (!output.verify(key, ping.show)) throw new Error('Verification expired.')
+      if (arm) {
+        if (output.arm()) engine.resync()
+        else disarm(getOutputState().problem || 'Could not arm this setup. Verify again.')
+      }
+    } catch (error) {
+      if (generation.current !== id) return
+      if (getOutputState().mode === 'armed') disarm(error.message)
+      else if (current()) {
+        if (!getOutputState().verified) disarm(error.message)
+        else client.note(error.message)
+      }
+    } finally { setBusy(false) }
+  }
+
+  return {
+    state, armed, rehearsal, held, busy, example, listening: state.listening,
+    blocked, canArm: !blocked && !state.listening && state.verified && matched && state.connection === connection && gateStatus(currentGate()).ok,
+    verify, disarm,
+    takeOver() {
+      // Invalidate outstanding permission reads before an awaited reply can arm.
+      generation.current++
+      output.takeOver()
+      engine.setListening(true)
+    },
+    resumePreview() {
+      if (!output.resumePreview()) return false
+      generation.current++
+      forgetOutputTrust()
+      engine.setListening(false)
+      engine.resync()
+      return true
+    },
+    rehearse() {
+      if (getOutputState().listening) return
+      generation.current++
+      forgetOutputTrust()
+      if (output.rehearse()) engine.resync()
+    },
+  }
+}

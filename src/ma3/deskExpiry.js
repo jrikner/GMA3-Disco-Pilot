@@ -1,0 +1,171 @@
+import { contentLua } from './reader.js'
+import { deskRequest,literal } from './deskRequest.js'
+import * as client from '../osc/client.js'
+
+// A recurring desk timer exists only while a lease is in force. Each sequence
+// must still be the handle captured during ARM. Timed events have a separate
+// deadline, independent of the heartbeat and any future packets.
+export function leaseSource(id,numbers,show,proof='') {
+  if(!/^\w+$/.test(id)||!numbers.length||numbers.some(n=>!Number.isSafeInteger(n)||n<=0)) throw Error('Invalid playback lease')
+  return `
+    local clock=require('socket').gettime
+    local pool=DataPool()
+    local function valid() return DataPool()==pool and Root().ManetSocket.Showfile==${literal(show)} and Programmer():Parent().Name=='Normal' end
+    assert(valid(),'Show or programmer changed')
+    assert(not DPLease or DPLease.closed and DPLease.ready(),'Another controller has playback or is still releasing')
+    local targets,active,masters,digests={},{},{},{}
+    for _,n in ipairs({${numbers.join(',')}}) do targets[n]=assert(pool.Sequences[n]) end
+    local movement,dimmer=nil,nil
+    ${proof}
+    local key='${id}'
+    local deadline=clock()+6.5
+    local lease={}
+    local function own(n) return valid() and targets[n] and pool.Sequences[n]==targets[n] end
+    local pending={}
+    local function original(n)
+      return DataPool()==pool and Root().ManetSocket.Showfile==${literal(show)} and pool.Sequences[n]==targets[n]
+    end
+    local function release(n,t,finish)
+      if DPLease~=lease or not pending[n] then return end
+      if Root().ManetSocket.Showfile==${literal(show)} and DataPool()~=pool then
+        Timer(function() release(n,t,finish) end,0.2,1)
+        return
+      end
+      if not original(n) then
+        pending[n]=nil
+        return
+      end
+      if not valid() then
+        Timer(function() release(n,t,finish) end,0.2,1)
+        return
+      end
+      local d=t>0 and math.min(1,math.max(0,t-clock())) or 1
+      if not finish and d>0 then
+        local f=n==movement and 'FaderTemp' or 'FaderMaster'
+        Cmd(f..' Sequence '..n..' At 0 Fade '..d)
+        Timer(function() release(n,t,true) end,d,1)
+      elseif Cmd('Off Sequence '..n)=='OK' then
+        pending[n]=nil
+      else
+        Timer(function() release(n,t,true) end,0.2,1)
+      end
+    end
+    function lease.stop(k)
+      if k~=key or lease.closed then return end
+      lease.closed=true
+      for n,t in pairs(active) do pending[n]=true release(n,t,false) end
+    end
+    function lease.ready()
+      if next(pending) then return false end
+      if not next(active) then return true end
+      if not valid() then return false end
+      for n in pairs(active) do
+        if original(n) and targets[n]:HasActivePlayback()~=false then return false end
+      end
+      return true
+    end
+    function lease.check(k)
+      assert(k==key and lease.closed,'Wrong output session')
+      assert(lease.ready(),'Playback release unresolved. Check the original console.')
+      for n in pairs(active) do assert(own(n),'Replaced Sequence '..n) end
+    end
+    local function tick()
+      if lease.closed then return end
+      if clock()>=deadline then lease.stop(key) return end
+      for n,t in pairs(active) do
+        if t>0 and clock()>=t then
+          if own(n) and Cmd('Off Sequence '..n)=='OK' then active[n]=nil end
+        end
+      end
+      Timer(tick,0.025,1)
+    end
+    function lease.renew(k)
+      assert(k==key and not lease.closed and clock()<deadline and valid(),'Playback expired')
+      deadline=clock()+6.5
+    end
+    function lease.run(k,n,c,d)
+      if k~=key or lease.closed or clock()>=deadline or not valid() then return end
+      if n<0 then
+        local m=masters[-n]
+        if m and m.obj==ShowData().Masters.Speed[-n] and m.name==m.obj.Name then Cmd(c) else lease.stop(key) end
+        return
+      end
+      if not own(n) or (digests[n] and content(targets[n])~=digests[n]) then lease.stop(key) return end
+      if c:match('^Off ') then
+        if Cmd(c)=='OK' then active[n]=nil end
+      else
+        active[n]=d>0 and clock()+d or 0
+        if d>0 then
+          local t=active[n]
+          Timer(function()
+            if not lease.closed and active[n]==t and own(n) and Cmd('Off Sequence '..n)=='OK' then active[n]=nil end
+          end,d,1)
+        end
+        local first=c:match('^On ') or c:match('^Goto ')
+        if Cmd(c)=='OK' and first and n~=movement and n~=dimmer and digests[n] then
+          Cmd('FaderMaster Sequence '..n..' At 100')
+        end
+      end
+    end
+    tick() DPLease=lease
+  `
+}
+
+let currentLease
+export function playbackProof(inventory,plan) {
+  const {sequences,speedMasters}=inventory.targets
+  const masters=[...speedMasters,...(inventory.masterBindings||[])]
+  const slot = n => {if(!Number.isSafeInteger(n)||n<1) throw Error('Invalid playback slot'); return n}
+  if(!/^[a-zA-Z0-9-]+$/.test(inventory.id||'')) throw Error('Missing build receipt.')
+  const dependencies=[]
+  for(const [kind,rows] of [['MAtricks',inventory.targets.matricks],['Preset',inventory.targets.presets]]){
+    for(const obj of rows||[]){
+      if(!obj.content || !(kind==='Preset'?/^[1-9]\d*\.[1-9]\d*$/:/^[1-9]\d*$/).test(obj.no)) throw Error('Missing dependency proof.')
+      dependencies.push(`check('${kind}','${obj.no}',assert(GetObject('${kind} ${obj.no}')),${literal(obj.content)})`)
+    }
+  }
+  return [contentLua,
+    `local function check(kind,no,obj,digest)
+      local k='DP3P'..pool.No..'X'..kind..tostring(no):gsub('%.','P')
+      assert(GetVar(GlobalVars(),k)==${literal(inventory.id)}..'|'..HandleToStr(obj)..'|'..digest,kind..' '..no..' ownership changed')
+      assert(content(obj)==digest,kind..' '..no..' content changed')
+    end`,
+    ...dependencies,
+    plan.sequences.movement && 'movement='+slot(plan.sequences.movement),
+    plan.sequences.dimmer && 'dimmer='+slot(plan.sequences.dimmer),
+    ...sequences.map(({no,content})=>{
+      if(!content) throw Error('Sequence '+no+' has no verified content. Rebuild.')
+      return `digests[${slot(no)}]=${literal(content)} check('Sequence',${no},assert(targets[${no}]),digests[${no}])`
+    }),
+    ...masters.map(({no,name})=>`do local m=assert(ShowData().Masters.Speed[${slot(no)}]) assert(m.Name==${literal(name)},'Speed ${no} changed') masters[${no}]={obj=m,name=m.Name} end`),
+    "for n in pairs(targets) do assert(digests[n],'Missing sequence proof') end"
+  ].filter(Boolean).join(' ')
+}
+export async function prepareLease(numbers,show,current,proof) {
+  const id=crypto.randomUUID().replaceAll('-','')
+  await deskRequest(leaseSource(id,numbers,show,proof),{current})
+  currentLease=id
+}
+
+export const expiry={
+  renew:()=>deskRequest(`DPLease.renew('${currentLease}')`,{timeoutMs:1200}),
+  async stop(){
+    const id=currentLease
+    currentLease=null
+    if(!id) throw Error('Missing playback session')
+    const socket=client.getStatus().connectionId
+    const result=await client.sendCmd(`Lua "DPLease.stop('${id}')"`,{action:'release'})
+    if(!result.success) throw Error(result.error)
+    await new Promise(resolve=>setTimeout(resolve,1100))
+    await deskRequest(`DPLease.check('${id}')`,{current:()=>socket===client.getStatus().connectionId})
+  },
+  wrap(command,until){
+    const no=command.match(/^\w+ Sequence (\d+)/)?.[1]
+    const master=command.match(/^Master 3\.(\d+) At BPM /)?.[1]
+    if(!no && !master) return command
+    if(!currentLease) throw Error('Playback lease unavailable')
+    const duration=until ? (until-Date.now())/1000 : 0
+    if(until && !(duration>0)) throw Error('Timed effect expired in transit')
+    return `Lua "DPLease.run('${currentLease}',${no||-master},${literal(command)},${duration})"`
+  },
+}

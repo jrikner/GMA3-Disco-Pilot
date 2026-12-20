@@ -1,3 +1,4 @@
+import { recipeConsole } from './fixtures/recipeConsole.mjs'
 /**
  * Build in parts: each part is a Preview block the clobber check passes on the
  * console as the earlier parts left it, nothing of the plan is lost, and a build
@@ -8,10 +9,10 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import { buildShowPlan, parseScriptText, scriptToText } from '../src/ma3/showPlan.js'
 import { checkTargets, scriptProblems, scriptTargets } from '../src/ma3/clobber.js'
-import { BUILD_PART_MAX, resumablePassed, resumeParts, scriptSegments, sendInParts, splitParts } from '../src/ma3/buildParts.js'
+import { remainingTargets, BUILD_PART_MAX, resumablePassed, resumeParts, scriptSegments, sendInParts, splitParts } from '../src/ma3/buildParts.js'
 
 const shown = JSON.parse(fs.readFileSync(new URL('./fixtures/show-dump.json', import.meta.url)))
-const empty = { ...shown, mat: [], matSize: 1000, speed: shown.speed.map((m) => ({ ...m, fader: 50 })), presets: [], presetPools: [1, 2, 4, 21], groups: [...shown.groups, ...['Movers', 'Pars', 'Wash', 'Spots'].map((name, i) => ({ no: 9001 + i, name }))] }
+const empty = { ...shown, preview: false, seqRange: [901, 1200], seq: shown.seqUsed.map((no) => ({ no, name: String(no) })), mat: [], matSize: 1000, speed: shown.speed.map((m) => ({ ...m, fader: 50 })), presets: [], presetPools: [1, 2, 4, 21], groups: [...shown.groups, ...['Movers', 'Pars', 'Wash', 'Spots'].map((name, i) => ({ no: 9001 + i, name }))] }
 const movers = { maGroupName: 'Movers', attributes: { pt: true, rgb: true, zoom: true } }
 const pars = { maGroupName: 'Pars', attributes: { rgb: true } }
 const wash = { maGroupName: 'Wash', attributes: { pt: true, rgb: true } }
@@ -32,7 +33,7 @@ function after(dump, commands) {
     let m = c.match(/^Store Sequence (\d+) Cue (\d+)/)
     if (m) {
       const no = Number(m[1])
-      if (!seq.has(no)) seq.set(no, { no, name: `Sequence ${no}`, cueSet: new Set() })
+      if (!seq.has(no)) seq.set(no, { no, name: `Sequence ${no}`, cueSet: new Set(), mats: 0, lines: 0 })
       seq.get(no).cueSet.add(m[2])
       seq.get(no).cues = seq.get(no).cueSet.size
       seq.get(no).lines = (seq.get(no).lines ?? 0) + pending
@@ -45,9 +46,14 @@ function after(dump, commands) {
     if ((m = c.match(/^Label Master 3\.(\d+) "([^"]*)"$/))) speed.find((s) => s.no === Number(m[1])).name = m[2]
     if ((m = c.match(/^Store Preset (\d+)\.(\d+) /))) {
       const [pool, no] = [Number(m[1]), Number(m[2])]
-      if (!presets.some((p) => p.pool === pool && p.no === no)) presets.push({ pool, no, name: `Preset ${pool}.${no}` })
+      if (!presets.some((p) => p.pool === pool && p.no === no)) presets.push({ pool, no, name: `Preset ${pool}.${no}`, d: 1, users: [] })
     }
     if ((m = c.match(/^Label Preset (\d+)\.(\d+) "([^"]*)"$/))) presets.find((p) => p.pool === Number(m[1]) && p.no === Number(m[2])).name = m[3]
+  }
+  for (const target of scriptTargets(commands).sequences) {
+    if (!target.recipe || !seq.has(target.no)) continue
+    const {recipe,priority,tracking,content,restart,overridden}=recipeConsole(target,dump.groups)
+    Object.assign(seq.get(target.no),{recipe,priority,tracking,content,restart,overridden})
   }
   const list = [...seq.values()].sort((a, b) => a.no - b.no)
   return { ...dump, seq: list, seqUsed: list.map((s) => s.no), mat: [...mat.values()], speed, presets }
@@ -57,10 +63,11 @@ test('a big build is split into parts the clobber check passes one after the oth
   const commands = commandsOf(session)
   const { parts, warnings } = splitParts(commands)
   assert.ok(parts.length > 1, `${parts.length} parts`)
+  const done = new Set()
   let dump = empty
   for (const [i, part] of parts.entries()) {
-    assert.deepEqual(scriptProblems(part.commands), [], `part ${i + 1}`)
-    assert.equal(checkTargets(dump, scriptTargets(part.commands)).status, 'passed', `part ${i + 1}`)
+    assert.equal(checkTargets(dump, remainingTargets(scriptTargets(commands), done)).status, 'passed', `part ${i + 1}`)
+    for (const s of part.segments) done.add(s.key)
     // No part over the limit unless it is one sequence, and then the plan says so.
     if (part.commands.length > BUILD_PART_MAX) {
       assert.equal(part.segments.filter((s) => s.key.startsWith('seq:')).length, 1, `part ${i + 1}`)
@@ -81,25 +88,28 @@ test('the parts cover every command of the unsplit plan, each segment once', () 
   for (const c of commands) assert.ok(all.has(c), c)
 })
 
-test('a part never splits a sequence, and a part using MAtricks holds their store-and-label block', () => {
+test('a part never splits a sequence, and every MAtricks is created exactly once before use', () => {
   const { parts } = splitParts(commandsOf(session))
   const seen = new Set()
   for (const part of parts) {
     const stores = new Set(part.commands.map((c) => c.match(/^Store Sequence (\d+)/)?.[1]).filter(Boolean))
     for (const no of stores) { assert.ok(!seen.has(no), `sequence ${no} in two parts`); seen.add(no) }
-    const applied = part.commands.filter((c) => /^Assign MAtricks \d+ /.test(c)).map((c) => c.split(' ')[2])
-    for (const no of applied) {
-      assert.ok(part.commands.includes(`Store MAtricks ${no} /Overwrite`), `MAtricks ${no} stored in the part`)
-      assert.ok(part.commands.indexOf(`Store MAtricks ${no} /Overwrite`) < part.commands.findIndex((c) => c.startsWith(`Assign MAtricks ${no} `)))
+  }
+  const created = new Set()
+  for (const cmd of parts.flatMap(p => p.commands)) {
+    if (/^Store |^Label Master /.test(cmd)) {
+      assert(!created.has(cmd), cmd)
+      created.add(cmd)
     }
+    const match = cmd.match(/^Assign MAtricks (\d+)/)
+    if (match) assert(created.has('Store MAtricks ' + match[1]))
   }
 })
 
-test('the 24-cue layout stays one part, byte for byte', () => {
+test('old layout flags cannot bypass recipe splitting', () => {
   const commands = commandsOf({ ...session, show: { ...session.show, looks: 'cues' } })
-  const { parts } = splitParts(commands)
-  assert.equal(parts.length, 1)
-  assert.equal(parts[0].commands, commands)
+  assert.deepEqual(commands,commandsOf(session))
+  assert.ok(splitParts(commands).parts.length > 1)
 })
 
 test('resume skips complete sequences and rebuilds an incomplete one from its start', () => {
@@ -116,8 +126,8 @@ test('resume skips complete sequences and rebuilds an incomplete one from its st
   const firstOfSecond = parts[1].segments.find((s) => s.key.startsWith('seq:'))
   assert.equal(keys.find((k) => k.startsWith('seq:')), firstOfSecond.key, 'the half-built sequence comes first')
   assert.ok(resumed[0].commands.join('\n').includes(firstOfSecond.lines.join('\n')), 'rebuilt from its first command')
-  // The half-built sequence reads as the app's own, so the check lets the rebuild through.
-  assert.equal(checkTargets(dump, scriptTargets(resumed[0].commands)).status, 'passed')
+  // A partial sequence must stay untouched even when its label matches.
+  assert.equal(checkTargets(dump, remainingTargets(scriptTargets(commands), new Set(passed))).status, 'failed')
   // All built: nothing left to send.
   const done = parts.reduce((d, p) => after(d, p.commands), empty)
   const all = parts.flatMap((p) => p.segments.map((s) => s.key))
@@ -151,6 +161,23 @@ function fakeConsole({ preview = false, quitAfterPart = null } = {}) {
   }
 }
 
+test('each written object needs its own label before the first command is sent', async () => {
+  const commands = commandsOf(session)
+  for (const kind of ['Sequence', 'Master', 'MAtricks', 'Preset']) {
+    const index = commands.findIndex(command => new RegExp(`^Label ${kind} [0-9.]+ "`).test(command))
+    assert.ok(index > 0, `the generated script labels ${kind}`)
+    const edited = commands.filter((_, n) => n !== index)
+    const console_ = fakeConsole()
+    const result = await sendInParts(edited, console_.io)
+    assert.equal(result.success, false, kind)
+    assert.equal(result.sent, 0, kind)
+    assert.match(result.error, /missing .*DP label/i)
+    assert.deepEqual(console_.state.sent, [])
+    assert.equal(console_.state.parts, 0)
+    assert.equal(console_.state.dump.preview, false)
+  }
+})
+
 test('a console in Preview at start blocks the build until the operator leaves it', async () => {
   const console_ = fakeConsole({ preview: true })
   const blocked = await sendInParts(commandsOf(session), console_.io)
@@ -175,16 +202,21 @@ test('a console that stops answering stops the build with the part named, and Se
   const first = splitParts(commands).parts[0].segments.map((s) => s.key)
   assert.deepEqual(stopped.passed, first)
   const resumed = await sendInParts(commands, { ...console_.io, passed: stopped.passed })
-  assert.equal(resumed.success, true, resumed.error)
-  assert.equal(resumed.parts, total - 1, 'part 1 is not sent again; part 2, unverified, is')
-  // A Send that is not a resume rebuilds everything, whatever is already there.
-  assert.equal((await sendInParts(commands, console_.io)).parts, total)
+  assert.equal(resumed.success, false)
+  assert.equal(resumed.sent, 0)
+  assert.match(resumed.error, /already holds/)
+  // A clean interruption between parts can still resume verified dependencies.
+  const clean = fakeConsole()
+  clean.state.dump = after(empty, splitParts(commands).parts[0].commands)
+  const continued = await sendInParts(commands, { ...clean.io, passed: first })
+  assert.equal(continued.success, true, continued.error)
+  assert.equal(continued.parts, total - 1)
 })
 
 test('a part whose read-back is incomplete stops the build', async () => {
   const console_ = fakeConsole()
   const run = console_.io.run
-  console_.io.run = async (list) => run(list.filter((c) => c !== 'Store Sequence 907 Cue 102 /Overwrite'))
+  console_.io.run = async (list) => run(list.filter((c) => c !== 'Store Sequence 907 Cue 102'))
   const result = await sendInParts(commandsOf(session), console_.io)
   assert.equal(result.success, false)
   assert.match(result.error, /Sequence 907 has \d+ of \d+ cues/)
@@ -242,6 +274,20 @@ test('Stop inside an edit recipe pair still sends the toggle, past the stopped r
   }
 })
 
+test('Stop after Preview On reports a rejected Preview Off without suggesting a retry', async () => {
+  for (const reject of [() => false, () => ({ success: false }), () => { throw Error('offline') }]) {
+    const { io } = fakeConsole()
+    let attempts = 0
+    io.run = async () => ({ success: false, sent: 1 })
+    io.sendOff = async () => { attempts++; return reject() }
+    const result = await sendInParts(commandsOf(session), io)
+    assert.equal(attempts, 1)
+    assert.equal(result.success, false)
+    assert.match(result.error, /Preview Off could not be sent/)
+    assert.doesNotMatch(result.error, /undefined|Send again|Parts before/)
+  }
+})
+
 test('a sequence bigger than the part limit is one part, and the plan warns', () => {
   const big = splitParts(commandsOf(session), { max: 500 })
   assert.ok(big.warnings.some((w) => /^Sequence \d+ alone is \d+ commands, more than the 500/.test(w)), big.warnings.join(' '))
@@ -281,12 +327,16 @@ test('the clobber check refuses the recipe shapes the console ignored', () => {
   for (const line of ['Preset 2.1', 'MAtricks 901', 'Cook Sequence 903 /Overwrite', 'Store Preset 1.903 /Universal /Overwrite']) {
     assert.ok(scriptProblems(['Preview On', line, 'Preview Off']).length, line)
   }
-  assert.deepEqual(scriptProblems(['Preview On', 'At Preset 2.1', 'Assign MAtricks 901 At Sequence 903 Cue 1 Part 0.2', 'Store Preset 1.903 /Universal /Overwrite /NoConfirmation', 'Preview Off']), [])
+  assert.deepEqual(scriptProblems([
+    'Preview On', 'At Preset 2.1', 'Assign MAtricks 901 At Sequence 903 Cue 1 Part 0.2',
+    'Label MAtricks 901 "DP Spread"', 'Label Sequence 903 "DP Colour"',
+    'Store Preset 1.903 /Universal /NoConfirmation', 'Label Preset 1.903 "DP Full"', 'Preview Off',
+  ]), [])
 })
 
 test('a retry after a cut skips nothing this attempt did not see pass, however complete the console looks', async () => {
   // An older build, complete on the console; then the same show with one position preset changed:
-  // same labels, cue and recipe-line counts, so the read cannot tell the two apart.
+  // same labels and counts, but different recipe references.
   const before = commandsOf(session)
   const commands = commandsOf({ ...session, show: { ...session.show, positionPreset: '2.2, 2.1, 2.1001' } })
   const console_ = fakeConsole()
@@ -295,7 +345,7 @@ test('a retry after a cut skips nothing this attempt did not see pass, however c
   const changed = scriptSegments(commands).segments.filter((s) => !old.has(s.lines.join('\n')))
   assert.ok(changed.length && changed.every((s) => s.key.startsWith('seq:')))
   const { segmentComplete } = await import('../src/ma3/buildParts.js')
-  assert.ok(changed.every((s) => segmentComplete(s, console_.state.dump)), 'the old build reads as complete')
+  assert.ok(changed.every((s) => !segmentComplete(s, console_.state.dump)), 'the old build has different references')
   // The new build is cut before its first sequence is stored.
   const run = console_.io.run
   let cut = false
@@ -317,8 +367,9 @@ test('a retry after a cut skips nothing this attempt did not see pass, however c
   const sent = []
   console_.io.run = async (list, offset) => { sent.push(...list); return run(list, offset) }
   const retry = await sendInParts(commands, { ...console_.io, passed: stopped.passed })
-  assert.equal(retry.success, true, retry.error)
-  for (const s of changed) assert.ok(sent.join('\n').includes(s.lines.join('\n')), `${s.key} rebuilt`)
+  assert.equal(retry.success, false)
+  assert.deepEqual(sent, [])
+  assert.equal(cut, false, 'no commands reached an occupied build')
 })
 
 test('a cut-short build resumes its passed parts only on the same connection', () => {
@@ -327,4 +378,28 @@ test('a cut-short build resumes its passed parts only on the same connection', (
   assert.deepEqual(resumablePassed(record, record.script, 'b:8000#2'), [])
   assert.deepEqual(resumablePassed(record, 'Preview On\nX\nPreview Off', 'a:8000#1'), [])
   assert.deepEqual(resumablePassed(null, record.script, 'a:8000#1'), [])
+})
+
+test('multi-part builds refuse old slots regardless of preset ownership', async () => {
+  const commands = commandsOf(session)
+  const { state, io } = fakeConsole()
+  const first = await sendInParts(commands, io)
+  assert.ok(first.success, first.error)
+  assert.ok(first.parts > 1)
+  const targets = scriptTargets(commands)
+  const owner = targets.sequences.find(s => s.label === 'DP Colour').no
+  const colours = state.dump.presets.filter(p => p.pool === 4)
+  assert.ok(colours.length)
+  for (const p of colours) p.users = [owner]
+  const second = await sendInParts(commands, io)
+  assert.equal(second.success, false)
+  assert.equal(second.sent, 0)
+  const total = state.parts
+  const colour = state.dump.presets.find(p => p.pool === 4)
+  colour.users = [owner, 999]
+  const blocked = await sendInParts(commands, io)
+  assert.equal(blocked.success, false)
+  assert.match(blocked.error, /Preset 4\.\d+ already holds/)
+  assert.equal(state.parts, total)
+  assert.deepEqual(state.sent, [])
 })

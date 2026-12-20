@@ -7,6 +7,9 @@ export default defineConfig({
   build: {
     outDir: 'dist',
     rollupOptions: {
+      input: {index:'index.html','genre-proof':'src/audio/genreProof.js'},
+      preserveEntrySignatures: 'exports-only',
+      output: {entryFileNames: entry => entry.name === 'genre-proof' ? 'genre-proof.js' : 'assets/[name]-[hash].js'},
       // Essentia WASM files are loaded at runtime from /public/models/ — not bundled
       external: [/^\/models\//],
     },

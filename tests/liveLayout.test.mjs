@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  COLORS, TILES, applyPress, buildCommand, installCommands, parseBuilt, pluginSource, pressFromAllowed, statusCommand, tileStates,
+  COLORS, TILES, applyPress, buildCommand, installCommands, parsePreview, parseBuilt, pluginSource, pressFromAllowed, statusCommand, tileStates,
 } from '../src/ma3/liveLayout.js'
 
 const index = (id) => TILES.findIndex((t) => t.id === id)
@@ -20,16 +20,16 @@ test('tiles do not overlap and stay on positive coordinates', () => {
 
 test('tile states follow the show', () => {
   const states = tileStates({
-    bpm: 127.6, genre: 'techno', lockedGenre: 'techno', variant: 1,
-    active: { pulse: true, pan: true }, disabled: { pan: true }, capturing: true,
+    bpm: 127.6, genre: 'techno', lockedGenre: 'techno', layers: { colour: 'deep-blue' },
+    active: { dimmer: true, movement: true }, disabled: { movement: true }, capturing: true,
   })
   assert.equal(states[index('bpm')], `${COLORS.info}.128 BPM`)
   assert.equal(states[index('genre')], `${COLORS.on}.Techno LOCKED`)
-  assert.equal(states[index('look')], `${COLORS.info}.Look 2`)
+  assert.equal(states[index('look')], `${COLORS.info}.DEEP BLUE`)
   assert.equal(states[index('auto')], `${COLORS.idle}.`)
   assert.equal(states[index('lock:techno')], `${COLORS.on}.`)
-  assert.equal(states[index('fx:pulse')], `${COLORS.on}.Dim Pulse`)
-  assert.equal(states[index('fx:pan')], `${COLORS.alert}.Move Pan OFF`)
+  assert.equal(states[index('layer:dimmer')], `${COLORS.on}.Dimmer`)
+  assert.equal(states[index('layer:movement')], `${COLORS.alert}.Movement OFF`)
 
   const auto = tileStates({ genre: 'edm', blackout: true })
   assert.equal(auto[index('auto')], `${COLORS.on}.`)
@@ -42,9 +42,9 @@ test('status command sends only what changed, or everything with the reply addre
   const before = tileStates({ bpm: 120, genre: 'pop' })
   const after = tileStates({ bpm: 121, genre: 'pop' })
   assert.equal(statusCommand(before, before), null)
-  assert.equal(statusCommand(after, before), `Plugin DiscoPilot "s ${index('bpm') + 1}.${COLORS.info}.121 BPM"`)
+  assert.equal(statusCommand(after, before), `Plugin DiscoPilotDinner "s ${index('bpm') + 1}.${COLORS.info}.121 BPM"`)
   const full = statusCommand(after, after, { full: true, host: '10.0.0.5', port: 9124 })
-  assert.match(full, /^Plugin DiscoPilot "f 10\.0\.0\.5 9124 1\./)
+  assert.match(full, /^Plugin DiscoPilotDinner "f 10\.0\.0\.5 9124 1\./)
   assert.equal(full.split('|').length, TILES.length)
   assert.ok(full.length < 1500, 'fits one command-line command')
   assert.equal((full.match(/"/g) || []).length, 2)
@@ -56,7 +56,8 @@ test('a press on the console runs the matching dashboard action', () => {
   for (const tile of TILES.filter((t) => t.action)) assert.ok(applyPress(tile.action, controls), tile.action)
   assert.deepEqual(calls[0], ['unlockGenre'])
   assert.deepEqual(calls[1], ['lockGenre', 'techno'])
-  assert.deepEqual(calls.at(-1), ['toggleEffect', 'tilt'])
+  assert.deepEqual(calls.slice(-4), ['dimmer', 'movement', 'beam', 'strobe'].map(key => ['toggleEffect', key]))
+  assert.equal(applyPress('fx:pan', controls), false)
   assert.equal(applyPress('lock:polka', controls), false)
   assert.equal(applyPress('rm -rf', controls), false)
 })
@@ -69,10 +70,13 @@ test('the plugin survives the MA3 command line', () => {
   assert.ok(source.includes("local HOST, PORT = '10.0.0.5', 9124"))
   assert.throws(() => pluginSource({ host: 'x" Delete' }))
 
-  const commands = installCommands({ host: '10.0.0.5', config: { macroStart: 300, appearanceStart: 400, layout: 12 } })
+  const token='a'.repeat(32)
+  const commands = installCommands({ host: '10.0.0.5', id:token,record:parsePreview('plan 1 2 12 300 400',{token}),config:{token},show:'practice' })
   for (const command of commands) assert.ok(command.length <= 1500, `${command.length} characters`)
-  assert.equal(commands.at(-1), 'Plugin DiscoPilot "build 300 400 12"')
-  assert.equal(buildCommand(), 'Plugin DiscoPilot "build 901 901 0"')
+  assert.match(commands.join(''), /9124 300 400 12/)
+  assert.ok(!commands.join('').includes('Delete Plugin'))
+  assert.ok(commands.join('').includes('File already exists'))
+  assert.equal(buildCommand(), 'Plugin DiscoPilotDinner "build 901 901 0"')
 })
 
 test('the build answer is read back', () => {

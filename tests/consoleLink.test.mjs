@@ -83,11 +83,13 @@ test('a missing piece ends in a timeout that says how much arrived', async () =>
   await connect()
   const result = await importShow({ timeoutMs: 1500 })
   assert.equal(result.success, false)
+  assert.equal(result.timedOut, false, 'a partial read cannot enable Send anyway')
   assert.match(result.error, /2 of 3 pieces arrived/)
   // Nothing at all: the timeout names the OSC address in use.
   readerAnswers('{}', [])
   await connect()
   const silent = await importShow({ timeoutMs: 1500 })
+  assert.equal(silent.timedOut, true)
   assert.match(silent.error, /nothing arrived[\s\S]*\/gma3\/cmd/)
   delete globalThis.window
 })

@@ -1,17 +1,15 @@
 import React, { useState } from 'react'
 import useStore from '../store/appState.js'
+import WadaColours from './WadaColours.jsx'
 import styles from './Wizard.module.css'
 
-const PRESET_AVOID = [
+const PRESETS = [
   { label: 'Red',        h: 0,   s: 90, l: 50 },
   { label: 'Green',      h: 120, s: 80, l: 40 },
   { label: 'Blue',       h: 220, s: 90, l: 50 },
   { label: 'Yellow',     h: 55,  s: 90, l: 55 },
   { label: 'Magenta',    h: 300, s: 85, l: 50 },
   { label: 'Cyan',       h: 185, s: 85, l: 50 },
-]
-
-const PRESET_EMPHASIZE = [
   { label: 'Warm White', h: 40,  s: 20, l: 80 },
   { label: 'Gold',       h: 45,  s: 80, l: 55 },
   { label: 'Purple',     h: 270, s: 70, l: 45 },
@@ -20,33 +18,7 @@ const PRESET_EMPHASIZE = [
   { label: 'Orange',     h: 25,  s: 90, l: 55 },
 ]
 
-function ColorSwatch({ color, onRemove }) {
-  const { h, s, l, label } = color
-  return (
-    <div className={styles.tag}>
-      <span className={styles.swatch} style={{ background: `hsl(${h}, ${s}%, ${l}%)` }} />
-      {label}
-      {onRemove && <button aria-label={`Remove ${label}`} onClick={onRemove}>✕</button>}
-    </div>
-  )
-}
-
-function Presets({ presets, chosen, onAdd }) {
-  return (
-    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 10 }}>
-      {presets.map((c) => (
-        <button
-          key={c.label}
-          className={`${styles.chip} ${chosen.find((a) => a.label === c.label) ? styles.selected : ''}`}
-          onClick={() => onAdd(c)}
-        >
-          <span className={styles.swatch} style={{ background: `hsl(${c.h},${c.s}%,${c.l}%)` }} />
-          {c.label}
-        </button>
-      ))}
-    </div>
-  )
-}
+const keyOf = colour => colour.label.trim().toLowerCase()
 
 export default function ColorPreferences() {
   const { session, updateSession } = useStore()
@@ -57,104 +29,69 @@ export default function ColorPreferences() {
   const avoidColors = session.avoidColors || []
   const emphasizeColors = session.emphasizeColors || []
 
-  const addColorToTarget = ({ target, color }) => {
-    const trimmedLabel = color.label.trim()
-    if (!trimmedLabel) {
-      setColorNotice('Give the colour a name first.')
-      return false
+  const palette = new Map(PRESETS.map(c => [keyOf(c), c]))
+  const preferences = new Map()
+  for (const [value, colours] of [['avoid', avoidColors], ['prefer', emphasizeColors]]) {
+    for (const colour of colours) {
+      // A custom hue can replace a preset with the same name.
+      palette.set(keyOf(colour), colour)
+      preferences.set(keyOf(colour), value)
     }
+  }
 
-    const normalizedLabel = trimmedLabel.toLowerCase()
-    const nextColor = { h: color.h, s: color.s, l: color.l, label: trimmedLabel }
-    const isAvoidTarget = target === 'avoid'
-    const targetList = isAvoidTarget ? avoidColors : emphasizeColors
-    const otherList = isAvoidTarget ? emphasizeColors : avoidColors
-
-    if (targetList.some(c => c.label.toLowerCase() === normalizedLabel)) {
-      setColorNotice(`"${trimmedLabel}" is already in ${isAvoidTarget ? 'Never use' : 'Use more of'}.`)
-      return false
-    }
-
-    const conflictInOther = otherList.some(c => c.label.toLowerCase() === normalizedLabel)
-    if (conflictInOther) {
-      setColorNotice(`Moved "${trimmedLabel}" from ${isAvoidTarget ? 'Use more of' : 'Never use'} to ${isAvoidTarget ? 'Never use' : 'Use more of'}.`)
-      updateSession({
-        avoidColors: isAvoidTarget
-          ? [...avoidColors, nextColor]
-          : avoidColors.filter(c => c.label.toLowerCase() !== normalizedLabel),
-        emphasizeColors: isAvoidTarget
-          ? emphasizeColors.filter(c => c.label.toLowerCase() !== normalizedLabel)
-          : [...emphasizeColors, nextColor],
-      })
-      return true
-    }
-
+  function setPreference(colour, preference) {
+    const other = item => keyOf(item) !== keyOf(colour)
+    const next = { avoidColors: avoidColors.filter(other), emphasizeColors: emphasizeColors.filter(other) }
+    if (preference === 'avoid') next.avoidColors.push(colour)
+    if (preference === 'prefer') next.emphasizeColors.push(colour)
+    updateSession(next)
     setColorNotice('')
-    updateSession({
-      [isAvoidTarget ? 'avoidColors' : 'emphasizeColors']: [...targetList, nextColor],
-    })
-    return true
   }
 
-  const createCustomColor = () => ({ h: customHue, s: 80, l: 50, label: customLabel })
-
-  const addAvoid = (color) => addColorToTarget({ target: 'avoid', color })
-
-  const removeAvoid = (label) => {
-    updateSession({ avoidColors: avoidColors.filter(c => c.label !== label) })
-  }
-
-  const addEmphasize = (color) => addColorToTarget({ target: 'emphasize', color })
-
-  const removeEmphasize = (label) => {
-    updateSession({ emphasizeColors: emphasizeColors.filter(c => c.label !== label) })
-  }
-
-  const addCustomColorToAvoid = () => {
-    if (addAvoid(createCustomColor())) setCustomLabel('')
-  }
-
-  const addCustomColorToEmphasize = () => {
-    if (addEmphasize(createCustomColor())) setCustomLabel('')
+  function addCustom(preference) {
+    const label = customLabel.trim()
+    if (!label) return setColorNotice('Give the colour a name first.')
+    const colour = { h: customHue, s: 80, l: 50, label }
+    const previous = preferences.get(keyOf(colour))
+    if (previous === preference) return setColorNotice(`“${label}” already has that setting. Choose another name.`)
+    setPreference(colour, preference)
+    setCustomLabel('')
+    if (previous) setColorNotice(`Changed “${label}” to ${preference === 'avoid' ? 'Avoid' : 'Prefer'}.`)
   }
 
   return (
     <div>
       <h2 className={styles.stepTitle}>Colours</h2>
-      <p className={styles.stepDesc}>
-        Optional. Keep certain colours out of tonight's looks, or favour a brand or theme colour.
-      </p>
-
+      <p className={styles.stepDesc}>Choose which colours to favour or avoid in genre palettes. Fixed looks keep their own colours.</p>
+      <WadaColours/>
       <div className={styles.card}>
-        <div className={styles.label}>Never use</div>
-        <Presets presets={PRESET_AVOID} chosen={avoidColors} onAdd={addAvoid} />
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-          {avoidColors.map(c => (
-            <ColorSwatch key={c.label} color={c} onRemove={() => removeAvoid(c.label)} />
-          ))}
+        <div className={styles.palette}>
+          {Array.from(palette, ([key, colour]) => {
+            const value = preferences.get(key) || 'default'
+            return <label key={key} className={styles.preference}>
+              <span className={styles.swatch} style={{ background: `hsl(${colour.h} ${colour.s}% ${colour.l}%)` }} />
+              <span>{colour.label}</span>
+              <select aria-label={'Preference for ' + colour.label} className={styles.input} data-value={value}
+                value={value} onChange={event => setPreference(colour, event.target.value)}>
+                <option value="default">{PRESETS.some(c => keyOf(c) === key) ? 'Default' : 'Remove'}</option>
+                <option value="avoid">Avoid</option>
+                <option value="prefer">Prefer</option>
+              </select>
+            </label>
+          })}
         </div>
       </div>
 
       <div className={styles.card}>
-        <div className={styles.label}>Use more of</div>
-        <Presets presets={PRESET_EMPHASIZE} chosen={emphasizeColors} onAdd={addEmphasize} />
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-          {emphasizeColors.map(c => (
-            <ColorSwatch key={c.label} color={c} onRemove={() => removeEmphasize(c.label)} />
-          ))}
-        </div>
-      </div>
-
-      <div className={styles.card}>
-        <div className={styles.label}>Your own colour</div>
+        <div className={styles.label}>Custom colour</div>
         <div className={styles.row}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, minHeight: 28 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, minHeight: 36 }}>
             <input
               type="range" min={0} max={360}
               aria-label="Hue"
               value={customHue}
               onChange={e => setCustomHue(Number(e.target.value))}
-              style={{ width: 160, accentColor: `hsl(${customHue}, 80%, 50%)` }}
+              className={styles.hue}
             />
             <span className={styles.swatch} style={{ width: 20, height: 20, background: `hsl(${customHue}, 80%, 50%)` }} />
           </div>
@@ -162,13 +99,13 @@ export default function ColorPreferences() {
             <input
               className={styles.input}
               aria-label="Colour name"
-              placeholder="Name, e.g. Company blue"
+              placeholder="Colour name"
               value={customLabel}
               onChange={e => setCustomLabel(e.target.value)}
             />
           </div>
-          <button className={styles.btnSecondary} onClick={addCustomColorToAvoid}>Never Use</button>
-          <button className={styles.btnSecondary} onClick={addCustomColorToEmphasize}>Use More</button>
+          <button className={styles.btnSecondary} onClick={() => addCustom('avoid')}>Avoid</button>
+          <button className={styles.btnSecondary} onClick={() => addCustom('prefer')}>Prefer</button>
         </div>
         {colorNotice && <p className={styles.hint} style={{ color: 'var(--orange)' }} role="status">{colorNotice}</p>}
       </div>

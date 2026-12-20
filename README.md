@@ -1,34 +1,43 @@
 # GMA3 Disco Pilot
 
+**After Dinner rehearsal build** · Read the [current operator guide](docs/operator-guide.md) first. Use **Try Band Example** to try Band and DJ without a console. Take Over before dinner and speeches. Check any remaining looks at the desk. Resume Preview stays offline until you verify and arm again.
+
 An Electron app that listens to the room, follows the tempo and genre of the music, and runs a grandMA3 show to it over OSC — looks per genre, beat-synced dimmer pulse, mover patterns, and a flash on drops.
+
+## Pro DJ Link
+
+Follow the [operator guide](docs/operator-guide.md#pro-dj-link) to scan and pair players and mixers. For track metadata, beat grids, phrase analysis and possible drop warnings, choose one DJ network and select **Start Track Data**. See the [Beat Link helper](tools/beat-link/README.md) for Java requirements and offline checks.
 
 ## How it works
 
-- Everything is sent to the console as **command-line text** on one OSC address (`/gma3/cmd`), e.g. `Goto Sequence 901 Cue 22 Fade 1`, `Master 3.1 At BPM 125`.
-- The app owns a block of **7 sequences** (default 901–907). It never touches your executors, pages or other sequences.
-- The setup builds those sequences for you by sending a build script over OSC (you can read and edit every line first, or export it as a Lua plugin).
-- Every action is **remappable**: in the dashboard, *Console → Commands* lets you replace any command with your own (for example `Go+ Sequence 12`) or silence it with `-`. If you already have a programmed show, point the app at it instead of building anything.
+- Everything is sent to the console as **command-line text** on one OSC address (`/cmd`), e.g. `Goto Sequence 901 Cue 22 Fade 1`, `Master 3.1 At BPM 125`.
+- The default layered plan reserves **eight sequences** (901–908). The actual targets depend on the selected fixtures and offsets. Check the entire generated list.
+- The setup builds those sequences for you by sending a build script over OSC (you can inspect every line first, or export it as a Lua plugin).
+- **Recipe playback only.** Every cue line references a group and a preset. Commands are read-only. After verifying the build, ARM starts automatic cue selection from the music.
 
-| Sequence | Purpose |
+| Layered sequence | Purpose |
 |---|---|
-| start+0 | Looks — 3 colour looks per genre (cue = genre×10 + look) |
-| start+1 | Base — dimmers at full |
-| start+2 / +3 / +4 | Mover circle / pan / tilt phasers |
-| start+5 | Dimmer pulse phaser |
-| start+6 | Hit — white flash for drops |
+| start+0 | Colour |
+| start+1 | Base |
+| start+2 | Position |
+| start+3 | Movement |
+| start+4 | Dimmer FX |
+| start+5 | Beam |
+| start+6 | Strobe |
+| start+7 | Hit |
 
-Speed master 1 follows the beat; speed master 2 runs at a quarter of it for movement.
+Use the generated plan for the exact sequence and MAtricks ranges, preset pools and beat and movement speed masters. The movement rate varies with the design and musical section.
 
 ## Gig-day quick start
 
-1. **Console** — *Menu → In & Out → OSC*: add a line with *Receive* and *Receive Command* = Yes, port `8000`, prefix `gma3`, and enable *Enable Input*. Set *Send* = No on that line if its destination is this same machine (otherwise the console echoes its own playback messages back in). If the line has no prefix, clear the prefix in the app too. Make sure the laptop and console are on the same network.
+1. **Console** — *Menu → In & Out → OSC*: add a line with *Receive* and *Receive Command* = Yes, port `8000`, empty prefix, and enable *Enable Input*. Set *Send* = No on that line if its destination is this same machine (otherwise the console echoes its own playback messages back in). If the console requires a prefix, enter it under Advanced in the app. Make sure the laptop and console are on the same network.
 2. `npm install`, then `npm run dev`.
-3. **Get Started** (or **New Setup**) → enter the console IP → **Test Connection** (a line appears in the console's Command Line History / System Monitor).
+3. **Set Up Console** (or **New Setup**) → enter the console IP → **Test Connection** (a line appears in the console's Command Line History / System Monitor).
 4. Enter your fixture groups (group number or name, and whether they are movers / colour / dimmer-only), colour preferences and tonight's genres.
-5. **Build the show** → **Send to Console** (the script, sequence numbers and speed masters are under *Advanced*). **First check that the 7 sequence numbers (default 901–907) are empty in your show** — the build overwrites them and the app cannot see what is there. Change *first sequence number* if they are taken. The same goes for the two **speed masters** (default 1 and 2): the app sets their BPM continuously, so pick two that nothing else in your show uses.
+5. **Build the show** → **Check Console**. Review every proposed sequence, preset, MAtricks and both speed masters. The app reads back target metadata. It cannot verify the artistic content or uncover every use elsewhere in your show. Choose unused slots and inspect the script before sending it. Stop if anything is ambiguous.
 6. **Open Dashboard**, pick the audio input, and let it listen (**Start Listening** if it is not already).
 
-**Do a dry run before the gig.** The build script and all runtime commands were run against grandMA3 onPC 2.5.1.1 over OSC (see *Verified on a console* below); other software versions and your own fixture types are not covered. Everything is editable in the build script, or skip building and map your own sequences in *Console → Commands*.
+**Do a dry run before the gig.** The After Dinner bench run exercised ordinary layers on an isolated grandMA3 onPC 2.5.1.1 show. Hit and strobe activation were tested using simulated transport. The historical notes below do not establish acceptance of this revision. Use Setup to regenerate the recipe script after edits.
 
 #### Verified on a console (onPC 2.5.1.1, plain OSC)
 
@@ -61,12 +70,16 @@ Without the genre model the app still runs: tempo, drops and looks work, and gen
 
 ### Live layout on the console
 
-In **Setup → Build the show**, **Install Layout on Console** adds a layout called **Disco Pilot** to your show: tempo, genre, look and app status, plus tiles to lock a genre, go back to automatic, step the look, fire a drop, all white, black out, freeze, resync and switch each effect. Add a Layout window on the console and pick "Disco Pilot".
+1. In **Setup → Console**, use **Test Connection** and confirm the intended grandMA3 show. Leave Preview and clear the fixture selection.
+2. In **Build the show**, choose **Install Layout on Console**. This changes the open show. It uses free slots for the **Disco Pilot Dinner** layout, the `DiscoPilotDinner` plugin, 23 appearances and up to 20 macros. Installing again reconnects to a matching layout. The app leaves a conflicting plugin in place and reports the conflict.
+3. On the desk, open a Layout window and select **Disco Pilot Dinner** at the number the app reports.
+4. Choose **Test Layout Sync** in the app. Look for **DISARMED** and **SYNC TEST OK** on the desk. The app waits for the plugin to confirm all 23 tiles. This check leaves playback disarmed and the console buttons inactive.
 
-- It installs one plugin (`DiscoPilot`), 19 macros and 23 appearances in free slots, and never overwrites anything. **Remove from Console** deletes exactly those.
-- A tile press goes from the console straight to this computer on UDP port 9124, so the console needs no OSC output line. Allow incoming connections for Disco Pilot if the macOS firewall asks.
-- The App tile turns red ("APP LOST") when the console has heard nothing from the app for about 25 seconds.
-- Console not reachable from the app? Use **Export Plugin Files** and import the `.xml` by hand.
+For live operation, leave **Sync display and accept presses while armed** enabled. Once the show is verified and armed, **Synced** means the plugin has confirmed a display update. Press a genre tile to lock it or **Auto** to release it. **Resend to Console** (`R`) resends both the show state and layout. Disarming stops updates and button handling.
+
+If the live connection drops, the app retries and the App tile turns red with **APP LOST** after about 25 seconds. Allow incoming UDP on port 9124 on the computer running Disco Pilot. The plugin sends replies directly, so the desk needs no OSC output line. If you change shows or destinations, check the connection and pair the layout there.
+
+Under **Advanced**, **Export Plugin Files to Downloads** saves a matching `.lua` and `.xml` pair. For manual installation, put both in `gma3_library/datapools/plugins`, import the XML into the Plugins pool and run the build command shown in the app. Once connected, use **Install Layout on Console** to pair it. **Remove from Console** checks the saved objects before deleting the layout, macros and appearances. It leaves the plugin and its library files in place.
 
 ### Building the DMG
 
@@ -363,7 +376,7 @@ npm run check:models
 
 ```bash
 npm run dev            # run the app (Vite + Electron)
-npm run build          # package (DMG on macOS)
+npm run build          # package with the track reader (JDK 17+ needed, DMG on macOS)
 npm test               # unit tests + tempo and drop detection benchmarks
 npm run test:e2e       # full app run in Chromium with a fake microphone (needs `npx vite build` first)
 npm run test:e2e:genre # load the real genre model in Chromium and classify the test track (needs the model files)
@@ -382,7 +395,7 @@ src/ma3/commands.js            MA3 command-line strings
 src/ma3/showPlan.js            sequence layout + build script
 src/ma3/luaExport.js           build script as a Lua plugin
 src/engine/lightingEngine.js   what to send and when (pure, tested)
-src/osc/client.js              /gma3/cmd sender, script runner, log
+src/osc/client.js              /cmd sender, script runner, log
 src/audio/                     capture, tempo, drop and genre detection
 src/dashboard/                 live view, console panel, audio pipeline
 src/wizard/                    setup steps

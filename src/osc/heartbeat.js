@@ -2,7 +2,7 @@
  * Console watch — a UDP send "succeeds" whether or not grandMA3 is there, so
  * the dashboard asks the console to answer on a fixed interval. After a few
  * missed answers the console is reported lost; when it answers again it is
- * reported found once, and the caller re-sends the full show state.
+ * reported found once. Only the operator may re-arm after a loss.
  *
  * Pure: the ping and the timers are injected.
  */
@@ -16,22 +16,25 @@ export const LOST_AFTER_MISSES = 2 // worst case: lost 2 × 3 s + 2 s = 8 s afte
  *           setTimer?: Function, clearTimer?: Function }} deps
  */
 export function createConsoleWatch({
-  ping, onLost, onFound,
+  ping, onLost, onFound, onReply = () => {},
   setTimer = (fn, ms) => setTimeout(fn, ms),
   clearTimer = (id) => clearTimeout(id),
 }) {
   let timer = null
   let running = false
+  let generation = 0
   let misses = 0
   let lost = false
 
   async function beat() {
     // Pings start on a fixed interval; each answers (or times out) before the next.
     timer = setTimer(beat, PING_INTERVAL_MS)
+    const run = generation
     let answered = false
     try { answered = Boolean(await ping()) } catch { answered = false }
-    if (!running) return
+    if (!running || run !== generation) return
     if (answered) {
+      onReply()
       misses = 0
       if (lost) { lost = false; onFound() }
     } else {
@@ -43,6 +46,8 @@ export function createConsoleWatch({
   return {
     start() {
       if (running) return
+      generation += 1
+      lost = false
       running = true
       misses = 0
       timer = setTimer(beat, PING_INTERVAL_MS)

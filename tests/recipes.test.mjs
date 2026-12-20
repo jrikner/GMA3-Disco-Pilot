@@ -7,7 +7,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
-import { buildShowPlan, parseScriptText, removalCommands, scriptToText } from '../src/ma3/showPlan.js'
+import { buildRecipePlan, buildShowPlan, parseScriptText, removalCommands, scriptToText } from '../src/ma3/showPlan.js'
+import { recipeLines, recipeProblem } from '../src/ma3/recipePolicy.js'
 import { checkTargets, scriptTargets } from '../src/ma3/clobber.js'
 
 const shown = JSON.parse(fs.readFileSync(new URL('./fixtures/show-dump.json', import.meta.url)))
@@ -16,7 +17,7 @@ const groups = [
   { maGroupName: 'Pars', attributes: { rgb: true } },
 ]
 const dump = {
-  ...shown, mat: [], matSize: 1000, speed: shown.speed.map((m) => ({ ...m, fader: 50 })),
+  ...shown, preview: false, seqRange: [901, 1200], seq: shown.seqUsed.map((no) => ({ no, name: String(no) })), mat: [], matSize: 1000, speed: shown.speed.map((m) => ({ ...m, fader: 50 })),
   presets: [], presetPools: [1, 2, 4, 21], groups: [...shown.groups, { no: 9001, name: 'Movers' }, { no: 9002, name: 'Pars' }],
 }
 const show = { seqStart: 903, beatSpeedMaster: 4, moveSpeedMaster: 5, positionPreset: '2.1, 2.2' }
@@ -25,6 +26,25 @@ const sessions = [
   { fixtureGroups: groups, show: { ...show, colorMode: 'presets', colorPresets: { red: '4.1', blue: '4.2', white: '4.3' } } },
 ]
 const commandsOf = (s) => parseScriptText(scriptToText(buildShowPlan(s).script))
+
+test('a saved layout setting cannot change recipe generation, including a protected stage program', () => {
+  const stageProgram = { groups: { Movers: { roles: ['left'] }, Pars: { roles: ['artist key'] } } }
+  for (const session of [...sessions, { fixtureGroups: groups, show: { ...show, stageProgram } }]) {
+    const saved = { ...session, show: { ...session.show, looks: 'cues' } }
+    for (const build of [buildShowPlan, buildRecipePlan]) {
+      const plan = build(saved)
+      assert.equal(plan.mode, 'layers')
+      assert.deepEqual(plan, build(session))
+      assert.equal(recipeProblem(plan), '')
+      assert.ok(!('looks' in plan.sequences))
+      if (build === buildRecipePlan || session.show.stageProgram) assert.equal(plan.restricted, true)
+      if (session.show.stageProgram) assert.deepEqual(plan.groups, ['Movers'])
+      const lines = recipeLines(plan.script)
+      assert.deepEqual(lines[plan.sequences.position][2], [{ group: 'Movers', preset: '2.2', matricks: null }])
+    }
+    assert.equal(saved.show.looks, 'cues')
+  }
+})
 
 test('no layered cue holds a programmer value: values are set only to store the app\'s own presets', () => {
   for (const session of sessions) {
@@ -69,7 +89,7 @@ test('every recipe line names a group and a preset that exist; effects name a MA
   // effect cues: one line per group, each with its variant's MAtricks
   const plan = buildShowPlan(sessions[0])
   const cmds = plan.script.filter((l) => l.type === 'cmd').map((l) => l.text)
-  const at = cmds.indexOf(`Store Sequence ${plan.sequences.dimmer} Cue 102 /Overwrite`)
+  const at = cmds.indexOf(`Store Sequence ${plan.sequences.dimmer} Cue 102`)
   const lines = cmds.slice(cmds.lastIndexOf('ClearSelection', at) + 1, at)
   assert.deepEqual(lines.filter((c) => c.startsWith('Group')), ['Group "Movers"', 'Group "Pars"'])
   // the variant's MAtricks on each line, by line number, right after the store (keyword_matricks: Assign … At Cue 1 Part 0.1)
@@ -92,7 +112,7 @@ test('the clobber check refuses a preset slot that holds a foreign preset, or pr
   const theirs = checkTargets({ ...dump, presets: [{ pool, no, name: 'Operator preset' }] }, targets)
   assert.equal(theirs.status, 'failed')
   assert.match(theirs.problems.join(' '), new RegExp(`Preset ${ref.replace('.', '\\.')} already holds`))
-  assert.equal(checkTargets({ ...dump, presets: [{ pool, no, name: targets.presets[0].label }] }, targets).status, 'passed', 'its own label passes')
+  assert.equal(checkTargets({ ...dump, presets: [{ pool, no, name: targets.presets[0].label }] }, targets).status, 'failed', 'a matching label is occupied')
   assert.equal(checkTargets({ ...dump, presets: undefined }, targets).status, 'not-checked')
   assert.equal(checkTargets({ ...dump, presetPools: [1, 2, 4] }, targets).status, 'not-checked', 'an unread pool is unknown')
   // a recipe line naming an operator preset or group the console does not have
@@ -161,27 +181,28 @@ test('every recipe sequence starts clean and every cue starts without MAtricks',
   })
 })
 
-test('an earlier build\'s presets (another palette, another slot) are the app\'s own to rebuild and remove', () => {
+test('an earlier build\'s presets (another palette, another slot) stay protected during a new build', () => {
   const plan = buildShowPlan(sessions[0])
   const targets = scriptTargets(commandsOf(sessions[0]))
   const colour = targets.presets.find((p) => p.no.startsWith('4.'))
   const [pool, no] = colour.no.split('.').map(Number)
-  const older = { ...dump, presets: [{ pool, no, name: 'DP RGB 1/2/3 mix' }, { pool: 1, no: 999, name: 'DP Strobe' }] }
-  assert.equal(checkTargets(older, targets).status, 'passed')
+  const older = { ...dump, presets: [{ pool, no, name: 'DP RGB 1/2/3 mix', users: [] }, { pool: 1, no: 999, name: 'DP Strobe' }] }
+  assert.equal(checkTargets(older, targets).status, 'failed')
   const removal = removalCommands(plan, older)
-  assert.ok(removal.includes(`Delete Preset ${colour.no} /NoConfirmation`) && removal.includes('Delete Preset 1.999 /NoConfirmation'))
+  assert.ok(removal.includes(`Delete Preset ${colour.no} /NoConfirmation`))
+  assert.ok(!removal.includes('Delete Preset 1.999 /NoConfirmation'), 'a labelled preset outside this plan stays put')
   assert.equal(checkTargets({ ...dump, presets: [{ pool, no, name: 'DP Something else' }] }, targets).status, 'failed', 'any other name is foreign')
 })
 
-test('a compact build over a full one reads back as complete', async () => {
+test('a compact build over a full one rejects surplus cues on readback', async () => {
   const { splitParts, verifyPart } = await import('../src/ma3/buildParts.js')
   const compact = commandsOf({ ...sessions[0], show: { ...show, library: 'compact' } })
   const { parts } = splitParts(compact, { max: 100000 })
   const part = parts[0]
   const seqs = [...new Set(compact.map((c) => c.match(/^Label Sequence (\d+) "([^"]*)"$/)).filter(Boolean).map((m) => `${m[1]}|${m[2]}`))]
-    .map((x) => ({ no: Number(x.split('|')[0]), name: x.split('|')[1], cues: 500 }))
+    .map((x) => ({ no: Number(x.split('|')[0]), name: x.split('|')[1], cues: 500, lines: 5000, mats: 5000 }))
   const mat = compact.map((c) => c.match(/^Label MAtricks (\d+) "([^"]*)"$/)).filter(Boolean).map((m) => ({ no: Number(m[1]), name: m[2] }))
-  const presets = compact.map((c) => c.match(/^Label Preset (\d+)\.(\d+) "([^"]*)"$/)).filter(Boolean).map((m) => ({ pool: Number(m[1]), no: Number(m[2]), name: m[3] }))
+  const presets = compact.map((c) => c.match(/^Label Preset (\d+)\.(\d+) "([^"]*)"$/)).filter(Boolean).map((m) => ({ pool: Number(m[1]), no: Number(m[2]), name: m[3], d: 1 }))
   const after = { ...dump, seq: [...(dump.seq || []), ...seqs], mat, presets }
-  assert.deepEqual(verifyPart(part, { ...dump, seq: [...(dump.seq || []), ...seqs], mat, presets }, after), [])
+  assert.match(verifyPart(part, { ...dump, seq: [...(dump.seq || []), ...seqs], mat, presets }, after).join(" "),/500 of .+ cues/)
 })

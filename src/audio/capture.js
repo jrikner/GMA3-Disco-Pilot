@@ -1,8 +1,12 @@
+import {clampInputGain} from './inputGain.js'
 /**
  * Audio capture via Web Audio API
  * Provides a shared AudioContext and mic stream for BPM and genre detectors.
  */
 
+import { connectDante, DANTE_INPUT, RATES } from './dante.js'
+
+let pending = null
 let audioContext = null
 let micStream = null
 let sourceNode = null
@@ -11,11 +15,8 @@ let silentMonitorNode = null
 let currentDeviceId = null
 let currentInputGain = 1.6
 
-const MIN_INPUT_GAIN = 0.25
-const MAX_INPUT_GAIN = 8
-
-function clampInputGain(value) {
-  return Math.min(MAX_INPUT_GAIN, Math.max(MIN_INPUT_GAIN, value))
+export function getRawInput() {
+  return sourceNode
 }
 
 export async function listAudioDevices() {
@@ -42,7 +43,7 @@ export function silentDefaultAlternative(devices = [], chosenId = null) {
   return others.find((d) => /built-?in|internal|macbook/i.test(d.label || '')) || others[0] || null
 }
 
-export async function startCapture(deviceId = null) {
+export async function startCapture(deviceId = null, { route, onStatus, onLevel, gain } = {}) {
   if (audioContext && sourceNode && currentDeviceId !== deviceId) {
     await stopCapture()
   }
@@ -51,40 +52,35 @@ export async function startCapture(deviceId = null) {
     if (audioContext.state === 'suspended') {
       await audioContext.resume()
     }
-    return { audioContext, sourceNode }
+    return { audioContext, sourceNode: inputGainNode, rawSourceNode: sourceNode, stream: micStream }
   }
 
-  const strictConstraints = {
-    echoCancellation: false,
-    noiseSuppression: false,
-    autoGainControl: false,
+  const controller = pending = new AbortController()
+  const { signal } = controller
+  const network = deviceId === DANTE_INPUT
+  let stream = null
+  if (!network) {
+    const allow = window.electronAPI?.requestMicrophone
+    if (allow && !(await allow())) throw new DOMException('Microphone access denied.', 'NotAllowedError')
+    signal.throwIfAborted()
+    const audio = { echoCancellation: false, noiseSuppression: false, autoGainControl: false }
+    if (deviceId) audio.deviceId = { exact: deviceId }
+    stream = await navigator.mediaDevices.getUserMedia({ audio })
+    if (signal.aborted) {
+      stream.getTracks().forEach(t => t.stop())
+      signal.throwIfAborted()
+    }
+    micStream = stream
   }
-  if (deviceId) strictConstraints.deviceId = { exact: deviceId }
-
-  // Some drivers reject strict sample-rate/device constraints. Retry with a
-  // relaxed constraint set so we still get a usable input stream.
-  const relaxedConstraints = {
-    echoCancellation: false,
-    noiseSuppression: false,
-    autoGainControl: false,
-  }
-  if (deviceId) relaxedConstraints.deviceId = { exact: deviceId }
-
-  let stream
-  try {
-    stream = await navigator.mediaDevices.getUserMedia({ audio: strictConstraints })
-  } catch {
-    stream = await navigator.mediaDevices.getUserMedia({ audio: relaxedConstraints })
-  }
-
-  micStream = stream
-  audioContext = new AudioContext()
-  if (audioContext.state === 'suspended') {
-    await audioContext.resume()
-  }
-  sourceNode = audioContext.createMediaStreamSource(stream)
+  const context = audioContext = new AudioContext(network && RATES.includes(route?.sampleRate)
+    ? { sampleRate:route.sampleRate } : {})
+  if (context.state === 'suspended') await context.resume()
+  signal.throwIfAborted()
+  const input = network ? await connectDante(context, route, onStatus, signal, false, onLevel) : context.createMediaStreamSource(stream)
+  signal.throwIfAborted()
+  sourceNode = input
   inputGainNode = audioContext.createGain()
-  currentInputGain = clampInputGain(currentInputGain)
+  currentInputGain = clampInputGain(gain ?? currentInputGain,deviceId)
   inputGainNode.gain.value = currentInputGain
   currentDeviceId = deviceId
 
@@ -96,21 +92,24 @@ export async function startCapture(deviceId = null) {
   inputGainNode.connect(silentMonitorNode)
   silentMonitorNode.connect(audioContext.destination)
 
-  return { audioContext, sourceNode: inputGainNode, rawSourceNode: sourceNode }
+  return { audioContext, sourceNode: inputGainNode, rawSourceNode: sourceNode, stream }
 }
 
 export async function stopCapture() {
+  pending?.abort()
+  pending = null
   if (micStream) {
     micStream.getTracks().forEach(t => t.stop())
     micStream = null
   }
   if (audioContext) {
-    await audioContext.close()
+    const closing = audioContext
     audioContext = null
     sourceNode = null
     inputGainNode = null
     silentMonitorNode = null
     currentDeviceId = null
+    if (closing.state !== 'closed') await closing.close()
   }
 }
 
@@ -123,7 +122,7 @@ export function getSourceNode() {
 }
 
 export function setInputGain(value, { immediate = false } = {}) {
-  currentInputGain = clampInputGain(value)
+  currentInputGain = clampInputGain(value,currentDeviceId)
 
   if (!audioContext || !inputGainNode) {
     return currentInputGain
@@ -143,4 +142,15 @@ export function setInputGain(value, { immediate = false } = {}) {
 
 export function getInputGain() {
   return currentInputGain
+}
+
+export function captureFailure(error) {
+  if (error?.retry === false) return {retry:false, message:error.message}
+  if (error?.name === 'NotSupportedError') {
+    return { retry:false, message:'Audio capture unavailable. Check your input or open the Mac app, then press Start Listening.' }
+  }
+  if (['SecurityError','NotAllowedError'].includes(error?.name)) {
+    return { retry:false, message:'Microphone access denied. Allow access in System Settings, then press Start Listening.' }
+  }
+  return { retry:true, message:error?.message || 'Unable to start audio capture.' }
 }

@@ -118,3 +118,19 @@ test('a movement restart (temp 0, Goto, Off, temp level) keeps its order; a newe
   c.run(5000)
   assert.deepEqual(sent, ['FaderTemp Sequence 904 At 0', 'Goto Sequence 904 Cue 101', 'Off Sequence 904', 'FaderTemp Sequence 904 At 60 Fade 0.8'])
 })
+
+test('a second movement restart before dispatch retains one ordered transition with its master', () => {
+  const c = clock()
+  const sent = []
+  const send = createSendQueue({ send: cmd => sent.push(cmd), now: c.now, setTimer: c.setTimer })
+  send('Goto Sequence 904 Cue 101', 'movement:circle:spread')
+  send('FaderMaster Sequence 904 At 100', 'level:movement')
+  send('Off Sequence 904', 'restart:movement')
+  send('FaderTemp Sequence 904 At 30', 'size:movement')
+  send('FaderTemp Sequence 904 At 0', 'stop:movement')
+  send('Goto Sequence 904 Cue 102', 'movement:circle:unison')
+  send('Off Sequence 904', 'restart:movement')
+  send('FaderTemp Sequence 904 At 60', 'size:movement')
+  c.run(1000)
+  assert.deepEqual(sent, ['FaderTemp Sequence 904 At 0', 'Goto Sequence 904 Cue 102', 'FaderMaster Sequence 904 At 100', 'Off Sequence 904', 'FaderTemp Sequence 904 At 60'])
+})

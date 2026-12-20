@@ -5,7 +5,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
-import crypto from 'node:crypto'
 import {
   BEAM_POOL, COLOUR_POOL, DIMMER_POOL, MATRICKS_POOL, MOVEMENT_POOL, chooseSongIdentity, effectCue, moveSize, poolCue, sectionState,
 } from '../src/engine/looks.js'
@@ -39,14 +38,9 @@ test('old entries keep their ids and cue numbers', () => {
   for (const [key, cue] of Object.entries(baseline.dimmer)) assert.equal(effectCue(DIMMER_POOL, ...key.split('/')), cue, key)
 })
 
-test('the 24-cue layout still builds the same script, byte for byte', () => {
-  const sessions = [
-    { fixtureGroups: [movers, pars, wheel], show: { looks: 'cues' } },
-    { fixtureGroups: [movers, pars, wheel], show: { looks: 'cues', colorMode: 'presets', colorPresets: { red: '4.1', blue: '4.2', white: '4.9', cyan: '4.3' }, positionPreset: '2.1, 2.2 2.3' } },
-    { fixtureGroups: [pars], show: { looks: 'cues', buildPhasers: false } },
-  ]
-  const sha = sessions.map((s) => crypto.createHash('sha256').update(scriptToText(buildShowPlan(s).script)).digest('hex'))
-  assert.deepEqual(sha, baseline.cuesScriptSha256)
+test('saved layout flags cannot alter recipe generation', () => {
+  const setup={fixtureGroups:[movers,pars,wheel]}
+  assert.deepEqual(commandsOf({...setup,show:{looks:'cues'}}),commandsOf(setup))
 })
 
 test('every entry has a unique id, a label and valid genre and energy tags', () => {
@@ -133,14 +127,14 @@ test('movement: a genre with a small effect size gets small forms', () => {
 })
 
 test('movement: a 4-step form is stored with all four steps and its measure on both axes', () => {
-  const plan = buildShowPlan({ fixtureGroups: REFERENCE_RIG })
+  const plan = buildShowPlan({ fixtureGroups: REFERENCE_RIG, show:{positionPreset:'2.1'} })
   const cmds = plan.script.filter((l) => l.type === 'cmd').map((l) => l.text)
-  const cue = cmds.indexOf(`Store Sequence 904 Cue ${effectCue(MOVEMENT_POOL, 'figure8', 'wings4')} /Overwrite`)
+  const cue = cmds.indexOf(`Store Sequence 904 Cue ${effectCue(MOVEMENT_POOL, 'figure8', 'wings4')}`)
   const figure8 = plan.presets.find((p) => p.label === 'DP Figure of eight').ref
   assert.ok(cmds.slice(cue + 1, cue + 3).includes(`Assign MAtricks ${901 + MATRICKS_POOL.findIndex((m) => m.id === 'wings4')} At Sequence 904 Cue ${effectCue(MOVEMENT_POOL, 'figure8', 'wings4')} Part 0.1`))
   assert.ok(cmds.slice(cmds.lastIndexOf('ClearSelection', cue), cue).includes(`At Preset ${figure8}`))
   // the form itself is the app's own phaser preset
-  const at = cmds.indexOf(`Store Preset ${figure8} /Universal /Overwrite /NoConfirmation`)
+  const at = cmds.indexOf(`Store Preset ${figure8} /Universal /NoConfirmation`)
   const chunk = cmds.slice(cmds.lastIndexOf('ClearActive', at), at)
   for (const line of ['Step 2', 'Step 3', 'Step 4', 'Attribute "Pan" At Measure 2', 'Attribute "Tilt" At Measure 2', 'Attribute "Tilt" At Relative 10']) assert.ok(chunk.includes(line), line)
   assert.equal(chunk.at(-1), 'Step 1')
@@ -173,9 +167,9 @@ test('beam: each attribute only on groups whose fixture type has it, every entry
   const chunks = {}
   BEAM_POOL.forEach((entry) => {
     const ref = plan.presets.find((p) => p.label === `DP ${entry.label}`).ref
-    const i = cmds.indexOf(`Store Preset ${ref} /Global /Overwrite /NoConfirmation`)
+    const i = cmds.indexOf(`Store Preset ${ref} /Global /NoConfirmation`)
     chunks[entry.id] = cmds.slice(cmds.lastIndexOf('ClearActive', i), i)
-    const cue = cmds.indexOf(`Store Sequence ${plan.sequences.beam} Cue ${BEAM_POOL.indexOf(entry) + 1} /Overwrite`)
+    const cue = cmds.indexOf(`Store Sequence ${plan.sequences.beam} Cue ${BEAM_POOL.indexOf(entry) + 1}`)
     assert.ok(cmds.slice(cmds.lastIndexOf('ClearSelection', cue), cue).includes(`At Preset ${ref}`), entry.id)
   })
   assert.equal(Object.keys(chunks).length, BEAM_POOL.length)

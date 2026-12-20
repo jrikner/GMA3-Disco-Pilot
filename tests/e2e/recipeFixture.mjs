@@ -1,0 +1,189 @@
+import {buildRecipePlan,scriptToText} from '../../src/ma3/showPlan.js'
+import {captureInventory,reserveSlots} from '../../src/ma3/buildInventory.js'
+import {recipeConsole} from '../fixtures/recipeConsole.mjs'
+import {recipeProblem} from '../../src/ma3/recipePolicy.js'
+import {groupProblem,verificationTargets} from '../../src/ma3/programGuard.js'
+import assert from 'node:assert/strict'
+
+// Stand-in for a completed local Build. The wizard test builds from scratch.
+export function recipeFixture(session,show,endpoint='127.0.0.1:8000') {
+  const plan=buildRecipePlan(session)
+  assert.equal(recipeProblem(plan),'')
+  const targets=verificationTargets(plan)
+  const names=list=>list.map(({no,label,binding})=>({no,name:binding?.name??label,content:'f1e0f1e0f1e0f1e0'}))
+  const groups=plan.groups.map((name,i)=>({name,no:/^\d+$/.test(name)?Number(name):i+1,n:1,t:[[1,1]]}))
+  const seq=targets.sequences.map(t=>({...recipeConsole(t,groups),content:'a123456789abcdef'}))
+  const dump={
+    v:1,show,user:'Test',profile:'Test',preview:false,seqRange:[901,1200],seqUsed:seq.map(s=>s.no),seq,
+    speed:names(targets.speedMasters).map(m=>({...m,refs:0,fader:50})),
+    mat:names(targets.matricks),matSize:1000,presetPools:[1,2,3,4,21],
+    presets:names(targets.presets).map(p=>{const [pool,no]=p.no.split('.').map(Number);return {pool,no,name:p.name,d:1,users:[],content:p.content}}),
+    groups,
+    types:[{name:'Wash',attrs:['Dimmer','Pan','Tilt','ColorRGB_R','ColorRGB_G','ColorRGB_B']}],pos:[],color:[],
+  }
+  for (const ref of targets.presetRefs) {
+    const [pool,no]=ref.split('.').map(Number)
+    dump[pool===2?'pos':'color'].push({no,name:'Test source '+ref})
+  }
+  assert.equal(groupProblem(plan,session,dump),'')
+  const inventory=captureInventory('test-build',endpoint,dump,targets)
+  const storage={}
+  reserveSlots({getItem:key=>storage[key],setItem:(key,value)=>{storage[key]=value}},inventory.id,endpoint,show,targets)
+  session.buildInventory={...inventory,protectedScript:scriptToText(plan.script)}
+  session.builtAt=1
+  session.builtLibrary=session.show?.library || 'full'
+  return {dump,storage,hit:plan.sequences.hit}
+}
+
+// Browser-only transport. No UDP socket is created, even for callbacks. Reassemble
+// the actual fragmented Lua request before acknowledging its operation + token.
+export function simulateDesk({session,fixture}) {
+  if (!localStorage.getItem('disco-pilot')) localStorage.setItem('disco-pilot', JSON.stringify({
+    version:3,state:{session,osc:{host:'127.0.0.1',port:8000,prefix:''}},
+  }))
+  for (const [k,v] of Object.entries(fixture.storage)) localStorage.setItem(k,v)
+  const listeners = new Set()
+  const reply = window.reply = (address,...args) => setTimeout(()=>{
+    if(window.relayOsc) return window.relayOsc({address,args,from:'127.0.0.1'})
+    for(const fn of listeners) fn({address,args,from:'127.0.0.1'})
+  },5)
+  const chunks=JSON.stringify(fixture.dump).match(/.{1,1200}/g)
+  window.calls=[]
+  window.events=[]
+  window.frames=[]
+  window.bad=[]
+  const pending={}
+  let lease, closed=true, challenge=100, pendingChallenge
+  window.simulatedDesk={
+    oscConnect: async ({host,port}) => ({success:host==='127.0.0.1'&&port===8000,peer:host,replyHost:host,iface:'lo0',localAddresses:[host]}),
+    oscStartReceive: async () => ({success:true}),
+    onOscReceived(fn) { listeners.add(fn); return ()=>listeners.delete(fn) },
+    onMicrophonePermission:()=>()=>{},
+    profileList:async()=>({success:true,profiles:[]}),
+    async oscSend({address,args}) {
+      const cmd=args[0]
+      window.calls.push({address,cmd})
+      function invalid(reason) {
+        window.bad.push(reason)
+        return {success:false,error:reason}
+      }
+      if(address!=='/cmd'||!cmd.startsWith('Lua "')) return invalid('Unexpected message '+cmd.slice(0,90))
+      const ping=cmd.match(/p\('\/dp\/ping'\)\.\.p\(',ssss'\)\.\.p\('(\w+)'\)/)
+      const read=cmd.match(/f\('[^']+',\d+,'(\w+)'/)
+      if(ping) reply('/dp/ping',ping[1],'2.5.1.1','false',fixture.dump.show)
+      if(read) {
+        const response=window.changedSequence && fixture.reviewCount
+          ? JSON.stringify({...fixture.dump, seq:fixture.dump.seq.map(s=>s.no===window.changedSequence ? {...s,name:'Edited elsewhere'} : s)}).match(/.{1,1200}/g)
+          : chunks
+        const respond=()=>response.forEach((v,i)=>reply('/dp/import',read[1],i+1,response.length,v))
+        if(window.delayRead) window.lateReply=respond
+        else respond()
+        if(window.stallRead){ window.stallRead=false; await new Promise(resolve=>setTimeout(resolve,10300)) }
+      }
+      const begin=cmd.match(/^Lua "DP_(t\w+)=\{\}"$/)
+      if(begin) pending[begin[1]]=[]
+      const piece=cmd.match(/^Lua "DP_(t\w+)\[(\d+)\]=\[==\[(.*)\]==\]"$/)
+      if(piece) pending[piece[1]][+piece[2]-1]=piece[3]
+      const done=cmd.match(/^Lua "local t=DP_(t\w+) .*rawlen\(t\)==(\d+)/)
+      if(done) {
+        const id=done[1],parts=pending[id]
+        const source=parts.join('')
+        delete pending[id]
+        if(parts.filter(Boolean).length!==+done[2]||!source.includes("p('/dp/result')..p(',sss')..p('"+id+"')")) return invalid('Incomplete request')
+        const key=source.match(/local key='(\w+)'/)
+        const op=source.match(/DPLease\.(renew|check)\('(\w+)'\)/)
+        if (fixture.reviewCount && source.includes("return 'Reviewed '..#rows") &&
+            source.includes('if false then for _,kind') && !source.includes("return 'Cleared '")) {
+          window.events.push('review')
+          reply('/dp/result',id,'true','Reviewed '+fixture.reviewCount)
+          return {success:true}
+        }
+        if(key && source.includes('DPLease=lease')) {
+          if(!closed || !fixture.dump.seq.every(s=>source.includes('digests['+s.no+']'))) return invalid('No recipe proof')
+          lease=key[1];closed=false
+          window.events.push('armed')
+        } else if(op && op[2]===lease && closed===(op[1]==='check')) window.events.push(op[1])
+        else return invalid('Unknown lease operation')
+        reply('/dp/result',id,'true','OK')
+      }
+      const play=cmd.match(/^Lua "DPLease\.run\('(\w+)',(-?\d+),'([^']+)',([\d.]+)\)"$/)
+      if(play) {
+        if(closed || play[1]!==lease) return invalid('Stale lease')
+        window.events.push(play[3])
+        if(window.delayAccent && play[3]==='Off Sequence '+fixture.hit) {
+          await new Promise(resolve=>setTimeout(resolve,300))
+          window.accentDone=true
+        }
+      }
+      const stop=cmd.match(/^Lua "DPLease\.stop\('(\w+)'\)"$/)
+      if(stop) {
+        if(closed || stop[1]!==lease) return invalid('Stale stop')
+        window.events.push('stop')
+        closed=true
+        if(window.failOff) return {success:false,error:'Test release failed'}
+      }
+      const panel=cmd.match(/^Lua "DPPanel_(\w+)\('([^']+)'\)"$/)
+      if(panel) {
+        if(closed || panel[1]!==session.layoutInventory?.token) return invalid('Unpaired panel')
+        const [verb,id,boot,n,serial,result,payload]=panel[2].split(/ (?=\S)/,7)
+        if(verb==='hello') {
+          if(pendingChallenge!==id) ++challenge
+          pendingChallenge=id
+          reply('/dp/synced',id+' '+challenge+' 0 challenge')
+        }
+        else if(verb==='sync' && +boot===challenge) {
+          pendingChallenge=null
+          window.frames.push({id,boot,n,serial,result,payload:panel[2].split(' ').slice(6).join(' ')})
+          const frame=id+' '+boot+' '+n
+          if(window.frames.length===1) reply('/dp/synced','obsolete '+boot+' '+n+' ok')
+          else reply('/dp/synced',frame+(window.badReply?' error Missing appearance':' ok'))
+        } else return invalid('Stale challenge '+panel[2].slice(0,100)+' expected '+challenge)
+      }
+      return {success:true}
+    },
+  }
+  if(!window.electronAPI) window.electronAPI=window.simulatedDesk
+}
+
+// With an explicit staged executable, replace the isolated OSC IPC handlers
+// before seeding the throwaway profile. No OSC or other network sockets.
+export async function testRenderer(executablePath) {
+  const { chromium, _electron } = await import('playwright')
+  const args=['--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream','--mute-audio','--disable-webgl','--disable-background-networking']
+  if (executablePath) {
+    const fs=await import('node:fs'),path=await import('node:path'),os=await import('node:os')
+    assert(path.isAbsolute(executablePath) && !fs.realpathSync(executablePath).startsWith('/Applications/'),'Pass an absolute staged executable path')
+    const profile=fs.mkdtempSync(path.join(os.tmpdir(),'pilot-muted-'))
+    const app=await _electron.launch({executablePath,args:[...args,'--user-data-dir='+profile],
+      env:{...process.env,DISCO_ISOLATED:'1',NODE_ENV:'production'},timeout:90000})
+    const close=()=>app.evaluate(({app})=>app.exit(0)).catch(()=>{})
+    try {
+      const page=await app.firstWindow({timeout:45000})
+      const [packaged,dir,exe]=await app.evaluate(({app})=>[app.isPackaged,app.getPath('userData'),process.execPath])
+      assert(fs.realpathSync(exe)===fs.realpathSync(executablePath) && packaged && fs.realpathSync(dir)===fs.realpathSync(profile))
+      await app.evaluate(({ipcMain})=>{
+        for(const name of ['connect','send','startReceive']) {
+          ipcMain.removeHandler('osc:'+name)
+          ipcMain.handle('osc:'+name,({sender},msg)=>sender.executeJavaScript(
+            'window.simulatedDesk.osc'+name[0].toUpperCase()+name.slice(1)+'('+JSON.stringify(msg)+')'))
+        }
+      })
+      await page.exposeFunction('relayOsc',data=>app.evaluate(({BrowserWindow},reply)=>{
+        BrowserWindow.getAllWindows()[0].webContents.send('osc:received',reply)
+      },data))
+      return {page,start:()=>page.reload(),close}
+    } catch (error) {await close(); throw error}
+  }
+  const {preview}=await import('vite')
+  const server=await preview({build:{outDir:process.env.E2E_DIST||'dist'},
+    preview:{host:'127.0.0.1',port:0},logLevel:'error'})
+  let browser
+  const close=async()=>{await browser?.close();await server.close()}
+  try {
+    browser=await chromium.launch({executablePath:process.env.E2E_CHROMIUM||undefined,args})
+    const page=await browser.newPage({viewport:{width:1024,height:700}})
+    const url=server.resolvedUrls.local[0]
+    await page.route('**/*',route=>new URL(route.request().url()).origin===new URL(url).origin ? route.continue() : route.abort())
+    return {page,start:()=>page.goto(url),close}
+  } catch(error) {await close(); throw error}
+}

@@ -8,20 +8,19 @@ import assert from 'node:assert/strict'
 import { createLightingEngine } from '../src/engine/lightingEngine.js'
 import { buildShowPlan } from '../src/ma3/showPlan.js'
 import {
-  consoleKey, createGatedSend, forgetChecks, gateStatus, getTrust, numbersKey, ownProblems, planTargets, recordPassed, setSendAnyway,
+  consoleKey, createGatedSend, forgetChecks, gateStatus, getTrust, numbersKey, ownProblems, planTargets, recordPassed,
 } from '../src/ma3/sendGate.js'
 import { scriptTargets } from '../src/ma3/clobber.js'
 import { consoleHeader, dashboardDecision, recentLines } from '../src/ma3/sendGate.js'
 import { statusCommand, tileStates } from '../src/ma3/liveLayout.js'
 import { parseScriptText, scriptToText } from '../src/ma3/showPlan.js'
 
-// The old cue layout (`looks: 'cues'`); the layered layout is tested below.
 const plan = buildShowPlan({
   fixtureGroups: [
     { maGroupName: 'Movers', attributes: { pt: true, rgb: true } },
     { maGroupName: 'Pars', attributes: { rgb: true } },
   ],
-  show: { looks: 'cues' },
+  show: { positionPreset: '2.1' },
 })
 const targets = planTargets(plan)
 const HOST = '192.168.1.50:8000#1'
@@ -41,15 +40,15 @@ function showWith(trust, { p = plan, t = targets } = {}) {
   return { sent, log, send }
 }
 
-test('the dashboard drives the app\'s numbers only with a check, a verified read or Send anyway', () => {
-  assert.deepEqual(targets.sequences.map((t) => t.no), [901, 902, 903, 904, 905, 906, 907])
+test('the dashboard drives the app\'s numbers only with a check or a verified read', () => {
+  assert.deepEqual(targets.sequences.map((t) => t.no), [901, 902, 903, 904, 905, 907, 908])
   assert.deepEqual(targets.speedMasters.map((t) => t.no), [1, 2])
 
   // No check: nothing that names the app's sequences or speed masters goes out.
   const none = showWith({})
   assert.deepEqual(none.sent, [])
   assert.ok(none.send.blockedCount() > 0)
-  assert.match(gateStatus({ targets, host: HOST }).reason, /sequences 901–907 or speed masters 1 and 2[\s\S]*Send anyway/)
+  assert.match(gateStatus({ targets, host: HOST }).reason, /sequences 901–908 or speed masters 1 and 2[\s\S]*Recipe playback requires a complete read/)
 
   // A passed check for exactly these numbers on this connection: it sends.
   const passed = showWith({ passed: { host: HOST, key: numbersKey(targets) } })
@@ -64,11 +63,7 @@ test('the dashboard drives the app\'s numbers only with a check, a verified read
   const verified = showWith({ verified: { host: HOST, key: numbersKey(targets) } })
   assert.ok(verified.sent.includes('On Sequence 902'))
 
-  // Send anyway: it sends and says so in the log, once.
-  const anyway = showWith({ override: true })
-  assert.ok(anyway.sent.includes('On Sequence 902'))
-  assert.equal(anyway.log.length, 1)
-  assert.match(anyway.log[0], /Send anyway/)
+  assert.deepEqual(showWith({override:true}).sent, [], 'old bypass flag cannot authorize playback')
 
   // Commands that name none of the app's numbers (the operator's own) always go.
   const free = createGatedSend({ send: () => {}, note: () => {}, getGate: () => ({ targets, host: HOST }) })
@@ -133,16 +128,13 @@ test('layered layout: no layer Goto, level, On/Off or tempo reaches the console 
   }
 })
 
-test('a Build or removal sent shuts the gate until the console is read again; Send anyway stays as set', () => {
+test('a Build or removal sent shuts the gate until the console is read again', () => {
   const host = consoleKey({ host: '192.168.1.50', port: 8000 })
   recordPassed(host, targets)
   assert.equal(gateStatus({ targets, host, ...getTrust() }).ok, true)
   forgetChecks()
   assert.equal(gateStatus({ targets, host, ...getTrust() }).ok, false)
-  setSendAnyway(true)
-  forgetChecks()
-  assert.equal(gateStatus({ targets, host, ...getTrust() }).via, 'override')
-  setSendAnyway(false)
+  assert.equal(gateStatus({ targets, host, override: true }).ok, false)
 })
 
 test('the console layout\'s status lines pass the gate before any check', () => {
@@ -197,6 +189,13 @@ test('gate: an abbreviated or ranged sequence in the operator\'s own command is 
     assert.equal(dashboardDecision(command, gate).send, true, command)
 })
 
+test('gate catches descending sequence ranges and whitespace in speed master commands', () => {
+  const gate = { targets, host: HOST }
+  for (const command of ['Off Sequence 910 Thru 900', 'Master   3.2 At BPM 126']) {
+    assert.equal(dashboardDecision(command, gate).send, false, command)
+  }
+})
+
 test('shared speed master matches the build and carries only the beat label', () => {
   const shared = buildShowPlan({
     fixtureGroups: [{ maGroupName: 'Movers', attributes: { pt: true, rgb: true } }],
@@ -204,5 +203,7 @@ test('shared speed master matches the build and carries only the beat label', ()
   })
   const dashboard = planTargets(shared)
   assert.deepEqual(dashboard.speedMasters, [{ no: 3, label: 'DP Beat' }])
-  assert.equal(numbersKey(dashboard), numbersKey(scriptTargets(parseScriptText(scriptToText(shared.script)))))
+  // The UI can inspect legacy targets, but new recipe builds require separate masters.
+  assert.equal(shared.script.length, 0)
+  assert.match(shared.warnings.join(' '), /different speed masters/)
 })

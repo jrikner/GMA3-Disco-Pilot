@@ -177,17 +177,22 @@ function inspectChannels(rawMode = {}) {
 
 function normalizeCapabilitiesFromProfile(profile, modeName) {
   const capabilities = emptyCapabilities()
-  const mode = (profile.modes || []).find(m => normalizeText(m.name) === normalizeText(modeName)) || profile.modes?.[0] || {}
+  const candidates = (profile.modes || []).filter(m => m.name && m.name === modeName)
+  if (candidates.length !== 1) return null
+  const mode = candidates[0]
   const descriptors = inspectChannels(mode)
 
+  if (!descriptors.some(Boolean)) return null
+  const has = key => descriptors.includes(key)
+  capabilities.pt = has('pan') && has('tilt')
+  capabilities.rgb = has('rgb') || ['red','green','blue'].every(has) || ['colorrgb_r','colorrgb_g','colorrgb_b'].every(has)
   descriptors.forEach((text) => {
     if (!text) return
-    if (text.includes('pan') || text.includes('tilt')) capabilities.pt = true
-    if (text.includes('rgb') || text.includes('red') || text.includes('green') || text.includes('blue') || text.includes('cmy')) capabilities.rgb = true
     if (text.includes('color wheel') || text.includes('colour wheel') || text.includes('color macro') || text.includes('color select')) capabilities.colorWheel = true
     if (text.includes('dimmer') || text.includes('intensity')) capabilities.dimmer = true
     if (text.includes('strobe') || text.includes('shutter')) capabilities.strobe = true
-    if (text.includes('zoom') || text.includes('iris')) capabilities.zoom = true
+    if (text === 'iris') capabilities.iris = true
+    if (text === 'zoom') capabilities.zoom = true
     if (text.includes('gobo')) capabilities.gobo = true
   })
 
@@ -213,8 +218,8 @@ function suggestFixtureType(profile, capabilities) {
   return 'Other'
 }
 
-async function fetchFromProvider(url) {
-  const payload = await fetchJson(url)
+async function fetchFromProvider(url, timeout) {
+  const payload = await fetchJson(url, timeout)
   return normalizeSearchResults(payload)
 }
 
@@ -241,6 +246,12 @@ function normalizeGdtfShareResults(payload) {
 }
 
 async function fetchSearchFromProviders(query) {
+  const deadline = Date.now()+8000
+  const remaining = () => {
+    const ms = deadline-Date.now()
+    if (ms<=0) throw Error('Fixture lookup timed out')
+    return ms
+  }
   const encoded = encodeURIComponent(query)
   const sanitized = encodeURIComponent(sanitizeQuery(query))
 
@@ -260,7 +271,7 @@ async function fetchSearchFromProviders(query) {
 
   for (const url of oflProviders) {
     try {
-      const normalized = await fetchFromProvider(url)
+      const normalized = await fetchFromProvider(url, remaining())
       if (normalized.length > 0) return normalized
     } catch (error) {
       errors.push(error)
@@ -269,7 +280,7 @@ async function fetchSearchFromProviders(query) {
 
   for (const url of gdtfShareProviders) {
     try {
-      const payload = await fetchJson(url)
+      const payload = await fetchJson(url, remaining())
       const normalized = normalizeGdtfShareResults(payload)
       if (normalized.length > 0) return normalized
     } catch (error) {
@@ -277,7 +288,7 @@ async function fetchSearchFromProviders(query) {
     }
   }
 
-  const firstError = errors[0]
+  const firstError = errors.find(error=>/too large|timed out|interrupted/i.test(error.message)) || errors[0]
   if (firstError) throw firstError
   return []
 }
@@ -299,7 +310,8 @@ export async function searchFixtureDefinitions(params = {}) {
     searchCache.set(cacheKey, entry)
     persistCache(SEARCH_CACHE_KEY, searchCache)
     return filtered
-  } catch {
+  } catch (error) {
+    if (params.reportError) params.reportError(error.message)
     return []
   }
 }
@@ -341,7 +353,7 @@ async function fetchProfileDetailById(profileId, profileSummary = null) {
   }
 }
 
-export async function getFixtureProfile(profileSummary, selectedModeName) {
+export async function getFixtureProfile(profileSummary, selectedModeName, reportError) {
   if (!profileSummary?.id) return null
 
   const cacheKey = String(profileSummary.id)
@@ -356,12 +368,15 @@ export async function getFixtureProfile(profileSummary, selectedModeName) {
       const entry = { data: detail, expiresAt: Date.now() + CACHE_TTL_MS }
       detailCache.set(cacheKey, entry)
       persistCache(PROFILE_CACHE_KEY, detailCache)
-    } catch {
+    } catch (error) {
+      reportError?.(error.message)
       return null
     }
   }
 
-  const capabilities = normalizeCapabilitiesFromProfile(detail, selectedModeName)
+  const mode = selectedModeName || (detail.modes?.length === 1 ? detail.modes[0].name : '')
+  const capabilities = normalizeCapabilitiesFromProfile(detail, mode)
+  if (!capabilities) return null
   return {
     ...detail,
     selectedModeName: selectedModeName || detail.modes?.[0]?.name || '',

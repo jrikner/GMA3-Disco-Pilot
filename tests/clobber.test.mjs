@@ -9,7 +9,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'
-import { buildShowPlan, CUE_SLOTS, parseScriptText, REMOVAL_INTERVAL_MS, removalCommands, scriptToText, SEQUENCE_SLOTS } from '../src/ma3/showPlan.js'
+import { buildShowPlan, parseScriptText, REMOVAL_INTERVAL_MS, removalCommands, scriptToText, SEQUENCE_SLOTS } from '../src/ma3/showPlan.js'
 import { readerSource } from '../src/ma3/reader.js'
 import {
   PREVIEW_RECHECK_EVERY, buildGate, checkTargets, connectionKey, isOwnName, isOwnPresetName, keepCheck, readRange, runBuild, scriptProblems, scriptTargets, sendChecked, targetsKey,
@@ -21,7 +21,7 @@ const shown = JSON.parse(fs.readFileSync(new URL('./fixtures/show-dump.json', im
 // The fixture predates the MAtricks and speed master level reads: this show has no MAtricks in the
 // block, in a pool of 1000 (onPC 2.5.1.1), and its default masters sit at the default level.
 // The reader now also lists the presets in the block (none here) and the groups; the test rigs' groups are added.
-const dump = { ...shown, mat: [], matSize: 1000, speed: shown.speed.map((m) => ({ ...m, fader: 50 })), presets: [], presetPools: [1, 2, 4, 21], groups: [...shown.groups, ...['Movers', 'Pars', 'Wash', 'Spots'].map((name, i) => ({ no: 9001 + i, name }))] }
+const dump = { ...shown, preview: false, seqRange: [901, 1200], seq: shown.seqUsed.map((no) => ({ no, name: String(no) })), mat: [], matSize: 1000, speed: shown.speed.map((m) => ({ ...m, fader: 50 })), presets: [], presetPools: [1, 2, 4, 21], groups: [...shown.groups, ...['Movers', 'Pars', 'Wash', 'Spots'].map((name, i) => ({ no: 9001 + i, name }))] }
 const movers = { maGroupName: 'Movers', attributes: { pt: true, rgb: true } }
 const pars = { maGroupName: 'Pars', attributes: { rgb: true } }
 const commandsOf = (session) => parseScriptText(scriptToText(buildShowPlan(session).script))
@@ -63,14 +63,13 @@ test('every store from the programmer starts with our groups knocked out; layere
   for (const session of sessions) {
     const commands = commandsOf(session)
     const groups = session.fixtureGroups.map((g) => `Off Group "${g.maGroupName}"`)
-    const layered = !session.show?.looks
     let chunk = []
     for (const command of commands) {
       // Layered: the cues are recipe lines, so only the app's own presets are stored from the programmer.
-      if (layered && command.startsWith('Store Sequence')) {
+      if (command.startsWith('Store Sequence')) {
         assert.ok(!chunk.some((c) => /^(Attribute|At (?!Preset \d)|Step)/.test(c)), `no programmer values for ${command}`)
         chunk = []
-      } else if (command.startsWith(layered ? 'Store Preset' : 'Store Sequence')) {
+      } else if (command.startsWith('Store Preset')) {
         const firstValue = chunk.findIndex((c) => /^(Attribute|At |Step)/.test(c))
         for (const off of groups) {
           const at = chunk.lastIndexOf(off)
@@ -89,9 +88,8 @@ test('targets are read from the commands themselves', () => {
   assert.deepEqual(layered.matricks.map((m) => m.no), MATRICKS_POOL.map((_, i) => 901 + i))
   assert.ok(layered.matricks.every((m) => m.label.startsWith('DP MAtricks ')))
   const targets = scriptTargets(commandsOf({ fixtureGroups: [movers, pars], show: { looks: 'cues' } }))
-  assert.deepEqual(targets.sequences.map((s) => s.no), [901, 902, 903, 904, 905, 906, 907])
-  assert.deepEqual(targets.sequences.map((s) => s.label), CUE_SLOTS.map((s) => s.label))
-  assert.deepEqual(targets.matricks, [])
+  assert.deepEqual(targets,scriptTargets(commandsOf({ fixtureGroups: [movers, pars] })))
+  assert.ok(targets.matricks.length && targets.presets.length)
   assert.deepEqual(targets.speedMasters.map((m) => m.no), [1, 2])
   assert.deepEqual(targets.speedMasters.map((m) => m.label), ['DP Beat', 'DP Move'])
   assert.deepEqual(scriptProblems(commandsOf({ fixtureGroups: [movers, pars] })), [])
@@ -105,24 +103,24 @@ test('clobber check against a real show dump', () => {
   const free = { fixtureGroups: [movers, pars], show: { seqStart: 903, beatSpeedMaster: 4, moveSpeedMaster: 5 } }
   assert.equal(checkTargets(dump, scriptTargets(commandsOf(free))).status, 'passed')
   // Outside the block the reader looked at nothing is known (the old layout: no MAtricks past the pool's end).
-  const far = { fixtureGroups: [movers, pars], show: { seqStart: 1301, beatSpeedMaster: 4, moveSpeedMaster: 5, looks: 'cues' } }
+  const far = { fixtureGroups: [movers, pars], show: { seqStart: 1301, beatSpeedMaster: 4, moveSpeedMaster: 5, buildPhasers:false } }
   assert.equal(checkTargets(dump, scriptTargets(commandsOf(far))).status, 'not-checked')
   // A rebuild: the slots hold the app's own sequences and labelled speed masters.
   const built = {
     ...dump,
     seqUsed: [...dump.seqUsed, 903, 904, 905, 906, 907, 908, 909, 910],
-    seq: SEQUENCE_SLOTS.map((s) => ({ no: 903 + s.offset, name: s.label })),
+    seq: [...dump.seq, ...SEQUENCE_SLOTS.map((s) => ({ no: 903 + s.offset, name: s.label }))],
     mat: [{ no: 903, name: 'DP MAtricks Phase spread' }, { no: 904, name: 'DP MAtricks Unison#2' }],
     speed: dump.speed.map((m) => (m.no === 4 ? { ...m, name: 'DP Beat', refs: 3 } : m.no === 5 ? { ...m, name: 'DP Move', refs: 6 } : m)),
   }
-  assert.equal(checkTargets(built, scriptTargets(commandsOf(free))).status, 'passed')
+  assert.equal(checkTargets(built, scriptTargets(commandsOf(free))).status, 'failed')
   // grandMA3 names a copy "DP Looks#2" when "DP Looks" is taken elsewhere (seen on onPC).
   const suffixed = { ...built, seq: built.seq.map((s) => ({ ...s, name: `${s.name}#2` })) }
-  assert.equal(checkTargets(suffixed, scriptTargets(commandsOf(free))).status, 'passed')
+  assert.equal(checkTargets(suffixed, scriptTargets(commandsOf(free))).status, 'failed')
   assert.ok(isOwnName('DP Hit#12', 'DP Hit'))
   for (const name of ['DP Hit #2', 'DP Hit#', 'DP Hit#2x', 'DP Hitter', 'X DP Hit', undefined]) assert.ok(!isOwnName(name, 'DP Hit'), name)
   // An edited script that labels a number with the operator's own name does not make it the app's.
-  const named = { ...dump, seq: [{ no: 901, name: 'Operator Looks' }] }
+  const named = { ...dump, seq: dump.seq.map((s) => s.no === 901 ? { ...s, name: 'Operator Looks' } : s) }
   const edited = [...commandsOf(free).slice(0, -1), 'Label Sequence 901 "Operator Looks"', 'Preview Off']
   assert.equal(isOwnName('Operator Looks', 'Operator Looks'), false)
   assert.equal(checkTargets(named, scriptTargets(edited)).status, 'failed')
@@ -147,14 +145,14 @@ test('clobber check against a real show dump', () => {
   assert.equal(theirs.status, 'failed')
   assert.match(theirs.problems.join(' '), /MAtricks 905/)
   assert.equal(checkTargets({ ...dump, mat: undefined }, scriptTargets(commandsOf(free))).status, 'not-checked')
-  assert.equal(checkTargets({ ...dump, mat: undefined }, scriptTargets(commandsOf({ ...free, show: { ...free.show, looks: 'cues' } }))).status, 'passed', 'the old layout writes no MAtricks')
+  assert.equal(checkTargets({ ...dump, mat: undefined }, scriptTargets(commandsOf({ ...free, show: { ...free.show, buildPhasers:false } }))).status, 'passed', 'no effects require MAtricks')
   // The MAtricks pool ends at 1000 while sequences go on: past it a MAtricks cannot be stored, so the check fails.
   const high = { fixtureGroups: [movers, pars], show: { seqStart: 995, beatSpeedMaster: 4, moveSpeedMaster: 5 } }
   const past = checkTargets(dump, scriptTargets(commandsOf(high)))
   assert.equal(past.status, 'failed')
   assert.match(past.problems.join(' '), /MAtricks 1001 cannot exist/)
   assert.ok(!/MAtricks 1000 /.test(past.problems.join(' ')))
-  assert.match(buildShowPlan(high).warnings.join(' '), /pool ends at 1000/)
+  assert.doesNotMatch(buildShowPlan(high).warnings.join(' '), /pool ends at 1000/)
   assert.equal(checkTargets({ ...dump, matSize: undefined }, scriptTargets(commandsOf(free))).status, 'not-checked', 'pool size unread: nothing known')
   assert.equal(checkTargets({ ...dump, speed: dump.speed.map(({ fader, ...m }) => m) }, scriptTargets(commandsOf(free))).status, 'not-checked')
   // A console in Preview fails the check: Build would use the operator's preview programmer.
@@ -223,13 +221,13 @@ test('a build or a removal reads the console again just before sending', async (
   const commands = commandsOf(free)
   const plan = buildShowPlan(free)
   const allowedRemoval = (d) => removalCommands(plan, d)
-  // Checked free, then the operator stored their own sequence 906 (DP Movement's number): nothing goes out.
-  const stored = { ...dump, seqUsed: [...dump.seqUsed, 906], seq: [...(dump.seq || []), { no: 906, name: 'Operator FX' }] }
+  // Checked free, then the operator stored their own sequence 904 (DP Base's number): nothing goes out.
+  const stored = { ...dump, seqUsed: [...dump.seqUsed, 904], seq: [...(dump.seq || []), { no: 904, name: 'Operator FX' }] }
   let io = fakeConsole()
   let result = await sendChecked(commands, { readConsole: async () => ({ success: true, dump: stored }), allowedRemoval, ...io })
   assert.equal(result.sent, 0)
   assert.equal(io.sent.length, 0)
-  assert.match(result.error, /changed since the check[\s\S]*906/)
+  assert.match(result.error, /changed since the check[\s\S]*904/)
   // No answer to the fresh read: nothing goes out either.
   io = fakeConsole()
   result = await sendChecked(commands, { readConsole: async () => ({ success: false, error: 'No answer.' }), allowedRemoval, ...io })
@@ -242,7 +240,7 @@ test('a build or a removal reads the console again just before sending', async (
   assert.equal(io.sent.length, commands.length)
   // Removal: built, checked, then the operator stored their own 903. The removal list from the
   // old read is refused, and the read the list came from is the one asked for.
-  const built = { ...dump, seqUsed: [...dump.seqUsed, 903, 904, 905, 906, 907, 908, 909], seq: SEQUENCE_SLOTS.map((s) => ({ no: 903 + s.offset, name: s.label })) }
+  const built = { ...dump, seqUsed: [...dump.seqUsed, 903, 904, 905, 906, 907, 908, 909, 910], seq: [...dump.seq, ...SEQUENCE_SLOTS.map((s) => ({ no: 903 + s.offset, name: s.label }))] }
   const removal = removalCommands(plan, built)
   assert.ok(removal.includes('Delete Sequence 903 /NoConfirmation'))
   const theirs = { ...built, seq: built.seq.map((s) => (s.no === 903 ? { ...s, name: 'Song B' } : s)) }
@@ -274,7 +272,7 @@ test('layered: the fresh read refuses a MAtricks that appeared, and a removal wh
   // Removal of a built layered show: all Offs, then the sequence deletes, MAtricks last.
   const seq = SEQUENCE_SLOTS.map((s) => ({ no: 903 + s.offset, name: s.label }))
   const mat = MATRICKS_POOL.map((v, i) => ({ no: 903 + i, name: `DP MAtricks ${v.label}` }))
-  const built = { ...dump, seqUsed: [...dump.seqUsed, ...seq.map((s) => s.no)], seq, mat }
+  const built = { ...dump, seqUsed: [...dump.seqUsed, ...seq.map((s) => s.no)], seq: [...dump.seq, ...seq], mat }
   const removal = removalCommands(plan, built)
   const kinds = removal.map((c) => c.split(' ').slice(0, 2).join(' '))
   assert.deepEqual([...new Set(kinds)], ['Off Sequence', 'Delete Sequence', 'Delete MAtricks'])
@@ -469,12 +467,15 @@ test('the Lua plugin runs the same check and refuses on a clash', { skip: !hasLu
       function Programmer() return { Parent = function() return { Name = env } end } end
       local seqs = {${sequences.map(([no, name]) => `[${no}] = { Name = '${name}' }`).join(', ')}}
       local speed = {${speed.map(([no, name, refs, level = 50]) => `[${no}] = { Name = '${name}', GetReferences = function() return {${Array(refs).fill('1').join(',')}} end, GetFader = function() ${level === 'error' ? "error('no fader')" : `return ${level}`} end }`).join(', ')}}
-      function DataPool() return { Sequences = seqs, MAtricks = ${mats}, PresetPools = ${presets} } end
+      local matPool = ${mats}
+      if matPool and matPool.MaxCount == nil then matPool.MaxCount = function() return 1000 end end
+      function DataPool() return { Sequences = seqs, MAtricks = matPool, PresetPools = ${presets} } end
       function ShowData() return { Masters = { Speed = speed } } end
       sent = 0
       function Cmd(c)
         sent = sent + 1
         if c == 'Preview On' and ${previewWorks} then env = 'Preview' elseif c == 'Preview Off' then env = 'Normal' end
+        return 'OK'
       end
       function Printf(s) print(s) end
       local main = dofile('${path.join(dir, 'plugin.lua')}')
@@ -486,45 +487,45 @@ test('the Lua plugin runs the same check and refuses on a clash', { skip: !hasLu
   }
   const defaults = [[4, 'Speed4', 0], [5, 'Speed5', 0]]
   assert.match(run([[901, 'Song A']], defaults), /SENT [1-9]\d*/)
-  const clash = run([[906, 'Operator FX']], defaults)
+  const clash = run([[904, 'Operator FX']], defaults)
   assert.match(clash, /SENT 0/)
-  assert.match(clash, /906/)
+  assert.match(clash, /904/)
   assert.match(run([], [[4, 'Speed4', 2], [5, 'Speed5', 0]]), /SENT 0/)
   // A moved level, or a level that cannot be read, refuses.
   assert.match(run([], [[4, 'Speed4', 0], [5, 'Speed5', 0, 13]]), /SENT 0/)
   assert.match(run([], [[4, 'Speed4', 0], [5, 'Speed5', 0, 'nil']]), /SENT 0/)
   assert.match(run([], [[4, 'Speed4', 0], [5, 'Speed5', 0, 'error']]), /SENT 0/)
-  assert.match(run([[903, 'DP Colour#2'], [904, 'DP Base']], [[4, 'DP Beat', 9], [5, 'DP Move', 4]]), /SENT [1-9]\d*/)
+  assert.match(run([[903, 'DP Colour#2'], [904, 'DP Base']], [[4, 'DP Beat', 9], [5, 'DP Move', 4]]), /SENT 0/)
   const matClash = run([], defaults, { mats: "{ [906] = { Name = 'Operator wings' } }" })
   assert.match(matClash, /MAtricks 906/)
   assert.match(matClash, /SENT 0/)
-  assert.match(run([], defaults, { mats: "{ [904] = { Name = 'DP MAtricks Unison' } }" }), /SENT [1-9]\d*/)
+  assert.match(run([], defaults, { mats: "{ [904] = { Name = 'DP MAtricks Unison' } }" }), /SENT 0/)
   assert.match(run([], defaults, { mats: 'nil' }), /SENT 0/)
-  // The app's own presets: a foreign preset in a slot it stores refuses, its own label passes.
+  // The app's own presets: a foreign preset in a slot it stores refuses, its own label also refuses.
   const presetClash = run([], defaults, { presets: "{ [1] = { [903] = { Name = 'Operator full' } }, [2] = {}, [4] = {}, [21] = {} }" })
   assert.match(presetClash, /Preset 1\.903/)
   assert.match(presetClash, /SENT 0/)
-  assert.match(run([], defaults, { presets: "{ [1] = { [903] = { Name = 'DP Full' } }, [2] = {}, [4] = {}, [21] = {} }" }), /SENT [1-9]\d*/)
+  assert.match(run([], defaults, { presets: "{ [1] = { [903] = { Name = 'DP Full' } }, [2] = {}, [4] = {}, [21] = {} }" }), /SENT 0/)
   assert.match(run([], defaults, { presets: 'nil' }), /SENT 0/)
-  // A changed palette: the app's own RGB preset with an old label is rebuilt over; anything else is refused, as in checkTargets.
+  // A changed palette: the app's own RGB preset with an old label is occupied, as in checkTargets.
   const rgb = scriptTargets(commandsOf(free)).presets.find((p) => /^DP RGB /.test(p.label))
   const [rgbPool, rgbNo] = rgb.no.split('.')
-  const atRgb = (name) => run([], defaults, { presets: `{ [1] = {}, [2] = {}, [4] = {}, [21] = {}, [${rgbPool}] = { [${rgbNo}] = { Name = '${name}' } } }` })
-  for (const name of ['DP RGB 11/41/100 mix', 'DP RGB 11/41/100 mix#2', 'DP Full']) assert.match(atRgb(name), /SENT [1-9]\d*/, name)
+  const atRgb = (name) => run([], defaults, { presets: `{ [1] = {}, [2] = {}, [4] = {}, [21] = {}, [${rgbPool}] = { [${rgbNo}] = { Name = '${name}', GetReferences = function() return nil end } } }` })
+  for (const name of ['DP RGB 11/41/100 mix', 'DP RGB 11/41/100 mix#2', 'DP Full']) assert.match(atRgb(name), /SENT 0/, name)
   for (const name of ['Operator red', 'DP', 'dp x', 'DPX 1', 'DP RGB 1/2 mix', 'DP RGB 1/2/3 mixer', 'DP Fullish']) {
     assert.equal(isOwnPresetName(name), false, name)
     assert.match(atRgb(name), /SENT 0/, name)
   }
-  // As in checkTargets, one own preset label may replace another in any slot the app stores a preset in.
-  assert.match(run([], defaults, { presets: "{ [1] = { [903] = { Name = 'DP RGB 1/2/3 mix' } }, [2] = {}, [4] = {}, [21] = {} }" }), /SENT [1-9]\d*/)
+  // As in checkTargets, old preset labels cannot grant permission to replace a preset.
+  assert.match(run([], defaults, { presets: "{ [1] = { [903] = { Name = 'DP RGB 1/2/3 mix' } }, [2] = {}, [4] = {}, [21] = {} }" }), /SENT 0/)
   assert.match(lua, /local function ownPreset\(name\)/)
   assert.match(lua, /string\.match\(name, '\^DP RGB %d\+\/%d\+\/%d\+ mix'\)/)
   const pastEnd = run([], defaults, { plugin: generateLuaPlugin(commandsOf({ ...free, show: { ...free.show, seqStart: 995 } })) })
   assert.match(pastEnd, /MAtricks 1001 is past the end/)
   assert.match(pastEnd, /SENT 0/)
   // A script edited to label a used sequence with the operator's own name does not claim it.
-  const claimed = generateLuaPlugin([...commandsOf(free).slice(0, -1), 'Label Sequence 906 "Operator FX"', 'Preview Off'])
-  assert.match(run([[906, 'Operator FX']], defaults, { plugin: claimed }), /SENT 0/)
+  assert.throws(() => generateLuaPlugin([...commandsOf(free).slice(0, -1), 'Label Sequence 906 "Operator FX"', 'Preview Off']), /DP prefix/)
+
   const inPreview = run([], defaults, { startInPreview: true })
   assert.match(inPreview, /SENT 0/)
   assert.match(inPreview, /Preview/)
@@ -544,7 +545,7 @@ test('readRange covers the stored presets of a no-phaser build above the default
 
 test('a preset past the reader\'s 400-preset walk is not called missing, and a cut walk frees no slot', () => {
   const pos = Array.from({ length: 400 }, (_, i) => ({ no: i + 1, name: `P${i + 1}` }))
-  const dump = { seqRange: [901, 1200], seqUsed: [], seq: [], pos, posCut: true, color: [], presets: [{ pool: 2, no: 950, name: 'Mine' }], presetPools: [2] }
+  const dump = { preview: false, seqRange: [901, 1200], seqUsed: [], seq: [], pos, posCut: true, color: [], presets: [{ pool: 2, no: 950, name: 'Mine' }], presetPools: [2] }
   const ref = checkTargets(dump, { sequences: [], speedMasters: [], presetRefs: ['2.450'] })
   assert.equal(ref.status, 'not-checked')
   assert.match(ref.problems[0], /Could not read preset 2\.450: the console has more presets/)

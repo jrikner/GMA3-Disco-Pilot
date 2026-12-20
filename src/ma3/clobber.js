@@ -1,7 +1,7 @@
+import { expectedRecipes } from './recipeEvidence.js'
 /**
  * Clobber check — Build writes to the console only after the console said the
- * exact sequences, MAtricks and speed masters it will write are free (or
- * already the app's own, by name). Pure: the dump comes from the show reader (reader.js).
+ * exact sequences, MAtricks and speed masters it will write are free. Pure: the dump comes from the show reader (reader.js).
  *
  * The rule, in one place:
  *   - targets are read from the commands that will be sent, not from settings,
@@ -39,12 +39,22 @@ export function isOwnName(name, label) {
 
 /**
  * Any name the layered build can give a preset, whatever slot it sits in, so a changed palette or a
- * longer pool still rebuilds over, and removes, what an earlier build stored (as for MAtricks, 5e96e3f).
+ * longer pool can still recognise earlier generated data. Never use a match as permission to write.
  */
 export const PRESET_LABELS = ['DP Full', ...[...DIMMER_POOL, STROBE, ...MOVEMENT_POOL, ...BEAM_POOL].map((e) => `DP ${e.label}`)]
 export function isOwnPresetName(name) {
   const rgb = typeof name === 'string' && name.match(/^DP RGB \d+\/\d+\/\d+ mix/)?.[0]
   return PRESET_LABELS.some((label) => isOwnName(name, label)) || (rgb ? isOwnName(name, rgb) : false)
+}
+
+// Only colour and position can be mapped as inputs from another setup.
+// The current console read must resolve every reference to a sequence we
+// will replace or remove, never just a matching label or an old inventory.
+export function privatePreset(preset, sequences) {
+  if (preset.pool !== 2 && preset.pool !== 4) return true
+  const { users } = preset
+  return Array.isArray(users) && new Set(users).size === users.length &&
+    users.every(no => Number.isSafeInteger(no) && no > 0 && sequences.has(no))
 }
 
 const NAME = '"[^"]*"'
@@ -57,18 +67,18 @@ const ALLOWED = [
   `Attribute ${NAME} At (?:${NUMBER}|Relative ${NUMBER}|Phase ${NUMBER}(?: Thru ${NUMBER})?|Measure ${NUMBER}|SpeedMaster \\d+|ChannelSet \\d+)`,
   'At Preset \\d+\\.\\d+',
   'Step \\d+',
-  'Store Sequence \\d+ Cue \\d+ /Overwrite',
+  'Store Sequence \\d+ Cue \\d+',
   `Label Sequence \\d+(?: Cue \\d+)? ${NAME}`,
   `Set Sequence \\d+ Property ${NAME} ${NAME}`,
   `Label Master 3\\.\\d+ ${NAME}`,
   // MAtricks variants (manual: keyword_matricks, keyword_reset, keyword_store, keyword_call)
   'Reset Selection MAtricks',
   `Set Selection MAtricks ${NAME} ${NUMBER}`,
-  'Store MAtricks \\d+ /Overwrite',
+  'Store MAtricks \\d+',
   `Label MAtricks \\d+ ${NAME}`,
   // Presets and recipes, layered layout (manual: keyword_store, keyword_label, edit-recipe-mode,
   // keyword_editrecipe, keyword_matricks "Assign MAtricks 4 At Cue 1 Part 0.1"), as read back on onPC 2.5.1.1.
-  'Store Preset \\d+\\.\\d+ /(?:Universal|Global) /Overwrite /NoConfirmation',
+  'Store Preset \\d+\\.\\d+ /(?:Universal|Global) /NoConfirmation',
   `Label Preset \\d+\\.\\d+ ${NAME}`,
   'EditRecipe',
   'Assign MAtricks \\d+ At Sequence \\d+ Cue \\d+ Part 0\\.\\d+',
@@ -82,8 +92,31 @@ export function scriptProblems(commands = []) {
   if (lines[0] !== 'Preview On' || lines[lines.length - 1] !== 'Preview Off') {
     problems.push('The script must start with Preview On and end with Preview Off, so it never uses the live programmer.')
   }
+  if (lines.filter((c) => c === 'EditRecipe').length % 2) problems.push('Pair each EditRecipe with a closing EditRecipe.')
+  const stores = new Set()
+  const masters = new Set()
+  for (const line of lines) {
+    const store = line.match(/^Store (Sequence \d+ Cue \d+|Preset \d+\.\d+|MAtricks \d+)\b/)?.[1]
+    if (store && stores.has(store)) problems.push(`Duplicate store for ${store}.`)
+    if (store) stores.add(store)
+    const objectLabel = line.match(/^Label (?:Sequence|Master|MAtricks|Preset) [0-9.]+ "([^"]*)"$/i)
+    if (objectLabel && !APP_LABEL.test(objectLabel[1])) {
+      problems.push('Keep the DP prefix on stored objects so the build can be verified.')
+    }
+    const match = line.match(/^Label Master 3\.(\d+) /)
+    if (!match) continue
+    const no = Number(match[1])
+    if (masters.has(no) || no < 1 || no > 16) problems.push('Choose different speed masters from 1 through 16.')
+    masters.add(no)
+  }
   const unknown = lines.slice(1, -1).filter((c) => !ALLOWED.some((shape) => shape.test(c)))
   if (unknown.length) problems.push(`Not a command Build writes: ${unknown.join(' · ')}`)
+  const { sequences, speedMasters, matricks, presets } = scriptTargets(lines)
+  for (const [kind, slots] of [['Sequence', sequences], ['Speed master', speedMasters], ['MAtricks', matricks], ['Preset', presets]]) {
+    for (const { no, label } of slots) {
+      if (!label && kind !== 'Speed master') problems.push(`${kind} ${no} is missing its DP label.`)
+    }
+  }
   return problems
 }
 
@@ -107,13 +140,15 @@ export function scriptTargets(commands = []) {
   const add = (map, no, label = null) => { if (!map.has(no) || label) map.set(no, label ?? map.get(no) ?? null) }
   for (const command of commands) {
     const text = String(command).trim()
-    for (const m of text.matchAll(/\bSequence (\d+)/gi)) add(sequences, Number(m[1]))
-    for (const m of text.matchAll(/\bSpeedMaster (\d+)|\bMaster 3\.(\d+)/gi)) add(speedMasters, Number(m[1] ?? m[2]))
+    // Quoted group and cue names can contain words that look like pool references.
+    const syntax = text.replace(/"[^"]*"/g, '""')
+    for (const m of syntax.matchAll(/\bSequence (\d+)/gi)) add(sequences, Number(m[1]))
+    for (const m of syntax.matchAll(/\bSpeedMaster (\d+)|\bMaster 3\.(\d+)/gi)) add(speedMasters, Number(m[1] ?? m[2]))
     const seqLabel = text.match(/^Label Sequence (\d+) "([^"]*)"$/i)
     if (seqLabel) add(sequences, Number(seqLabel[1]), seqLabel[2])
     const masterLabel = text.match(/^Label Master 3\.(\d+) "([^"]*)"$/i)
     if (masterLabel) add(speedMasters, Number(masterLabel[1]), masterLabel[2])
-    for (const m of text.matchAll(/\bMAtricks (\d+)/gi)) add(matricks, Number(m[1]))
+    for (const m of syntax.matchAll(/\bMAtricks (\d+)/gi)) add(matricks, Number(m[1]))
     const matLabel = text.match(/^Label MAtricks (\d+) "([^"]*)"$/i)
     if (matLabel) add(matricks, Number(matLabel[1]), matLabel[2])
     const preStore = text.match(/^Store Preset (\d+\.\d+) /i)
@@ -126,9 +161,13 @@ export function scriptTargets(commands = []) {
     if (group) groups.add(group[1])
   }
   const list = (map) => [...map].sort((a, b) => a[0] - b[0]).map(([no, label]) => ({ no, label }))
+  const recipes = expectedRecipes(commands)
   const byRef = (a, b) => a[0].localeCompare(b[0], 'en', { numeric: true })
   return {
-    sequences: list(sequences),
+    sequences: list(sequences).map(item => {
+      const recipe = recipes.get(item.no)
+      return recipe ? { ...item, recipe } : item
+    }),
     speedMasters: list(speedMasters),
     matricks: list(matricks),
     presets: [...presets].sort(byRef).map(([no, label]) => ({ no, label })),
@@ -139,8 +178,35 @@ export function scriptTargets(commands = []) {
 }
 
 export function targetsKey(targets) {
-  const part = (list = []) => list.map((t) => `${t.no}=${t.label ?? ''}`).join(',')
-  return `seq:${part(targets.sequences)}|speed:${part(targets.speedMasters)}|mat:${part(targets.matricks)}|pre:${part(targets.presets)}`
+  return JSON.stringify([targets.sequences, targets.speedMasters, targets.matricks, targets.presets, targets.groups, targets.presetRefs])
+}
+
+const slot = (n) => Number.isSafeInteger(n) && n > 0
+const records = (rows, preset = false) => Array.isArray(rows)
+  && rows.every((r) => slot(r?.no) && typeof r.name === 'string' && (!preset || slot(r.pool)))
+  && new Set(rows.map((r) => preset ? `${r.pool}.${r.no}` : r.no)).size === rows.length
+
+/** Never interpret unknown occupancy as an empty slot. Validate before iterating an IPC reply. */
+export function readProblems(dump, targets) {
+  if (!dump) return ['The console has not been read.']
+  const problems = []
+  if (typeof dump.preview !== 'boolean') problems.push('Preview state was not read.')
+  if (!Array.isArray(dump.seqRange) || dump.seqRange.length !== 2 || !dump.seqRange.every(slot)
+      || dump.seqRange[0] > dump.seqRange[1]) problems.push('The checked range is missing or invalid.')
+  if (!Array.isArray(dump.seqUsed) || !dump.seqUsed.every(slot) || !records(dump.seq)
+      || new Set(dump.seqUsed).size !== dump.seqUsed.length
+      || dump.seq.length !== dump.seqUsed.length || dump.seq.some((s) => !dump.seqUsed.includes(s.no))) {
+    problems.push('Sequence occupancy is missing or inconsistent.')
+  }
+  if (targets.matricks?.length && (!records(dump.mat) || !slot(dump.matSize))) problems.push('MAtricks or its pool size could not be read.')
+  if (targets.presets?.length && (!records(dump.presets, true) || !Array.isArray(dump.presetPools)
+      || !dump.presetPools.every(slot))) problems.push('Preset pools were not completely read.')
+  if (targets.speedMasters?.length && !records(dump.speed)) problems.push('Speed masters were not read.')
+  if (targets.groups?.length && !Array.isArray(dump.groups)) problems.push('Groups were not read.')
+  for (const key of ['groups', 'pos', 'color']) {
+    if (dump[key] != null && (!Array.isArray(dump[key]) || dump[key].some((r) => !r || typeof r !== 'object'))) problems.push(`Invalid ${key} list.`)
+  }
+  return problems
 }
 
 /**
@@ -148,17 +214,18 @@ export function targetsKey(targets) {
  * of the operator's is there) or 'not-checked' (the dump says nothing about it).
  */
 export function checkTargets(dump, targets) {
-  if (!dump) return { status: 'not-checked', problems: ['The console has not been read.'] }
+  const incomplete = readProblems(dump, targets)
+  if (incomplete.length) return { status: 'not-checked', problems: incomplete }
   // Build would store with the operator's preview programmer and then leave them in live.
   if (dump.preview) return { status: 'failed', problems: ['The console is in Preview. Leave Preview on the console, then check again.'] }
-  const [first, last] = dump.seqRange || DEFAULT_CHECKED_RANGE
+  const [first, last] = dump.seqRange
   const used = new Set(dump.seqUsed || [])
   const names = new Map((dump.seq || []).map((s) => [s.no, s.name]))
   const failed = []
   const unknown = []
   for (const { no, label } of targets.sequences) {
     if (no < first || no > last) unknown.push(`Sequence ${no} is outside the checked block ${first}–${last}.`)
-    else if (used.has(no) && !isOwnName(names.get(no), label)) {
+    else if (used.has(no)) {
       failed.push(`Sequence ${no} already holds ${names.has(no) ? `"${names.get(no)}"` : 'something'}.`)
     }
   }
@@ -166,21 +233,24 @@ export function checkTargets(dump, targets) {
   const mats = dump.mat ? new Map(dump.mat.map((m) => [m.no, m.name])) : null
   for (const { no, label } of targets.matricks || []) {
     if (!mats) unknown.push(`MAtricks ${no} could not be read.`)
-    // The pool has a fixed number of slots: a store past it fails, and the reader sees nothing there.
+    // The reader reports MaxCount, including slots beyond the current allocation.
     else if (!dump.matSize) unknown.push(`The size of the MAtricks pool was not read, so MAtricks ${no} is not known to exist.`)
     else if (no > dump.matSize) failed.push(`MAtricks ${no} cannot exist: the MAtricks pool ends at ${dump.matSize}.`)
     else if (no < first || no > last) unknown.push(`MAtricks ${no} is outside the checked block ${first}–${last}.`)
-    else if (mats.has(no) && !isOwnName(mats.get(no), label)) failed.push(`MAtricks ${no} already holds "${mats.get(no)}".`)
+    else if (mats.has(no)) failed.push(`MAtricks ${no} already holds "${mats.get(no)}".`)
   }
-  for (const { no, label } of targets.speedMasters) {
+  for (const { no, label, binding } of targets.speedMasters) {
     const master = (dump.speed || []).find((m) => m.no === no)
     if (!master) unknown.push(`Speed master ${no} could not be read.`)
-    else if (isOwnName(master.name, label)) continue
+    else if (binding) {
+      if (binding.no !== no || master.name !== binding.name) failed.push(`Speed master ${no} changed. Choose the shared master again.`)
+    }
+    else if (!label) continue
     else if (!(master.refs === 0 && DEFAULT_SPEED_NAME.test(master.name))) failed.push(`Speed master ${no} is in use (${master.name}, used ${master.refs} times).`)
     else if (typeof master.fader !== 'number') unknown.push(`The level of speed master ${no} (${master.name}) was not read.`)
     else if (!speedMasterUntouched(master)) failed.push(`Speed master ${no} (${master.name}) has been moved (level ${master.fader}), so something may use it.`)
   }
-  // The app's own presets: an empty slot or the app's label, in pools the reader read (`presets`).
+  // A DP label is never evidence that a preset can be replaced.
   for (const { no, label } of targets.presets || []) {
     const [pool, index] = no.split('.').map(Number)
     if (!dump.presets) unknown.push(`Preset ${no} could not be read.`)
@@ -188,7 +258,7 @@ export function checkTargets(dump, targets) {
     else if (index < first || index > last) unknown.push(`Preset ${no} is outside the checked block ${first}–${last}.`)
     else {
       const there = dump.presets.find((p) => p.pool === pool && p.no === index)
-      if (there && !(isOwnName(there.name, label) || (label != null && isOwnPresetName(label) && isOwnPresetName(there.name)))) {
+      if (there) {
         failed.push(`Preset ${no} already holds "${there.name}".`)
       }
     }
@@ -201,7 +271,12 @@ export function checkTargets(dump, targets) {
     const [pool, index] = ref.split('.').map(Number)
     if (!known[pool]) unknown.push(`Preset ${ref} is not one the reader lists.`)
     else if (cut[pool] && !known[pool].some((p) => p.no === index)) unknown.push(`Could not read preset ${ref}: the console has more presets than the reader lists.`)
-    else if (!known[pool].some((p) => p.no === index)) failed.push(`Preset ${ref} is used but does not exist on the console.`)
+    else {
+      const matches = known[pool].filter(p => p.no === index)
+      if (!matches.length) failed.push(`Preset ${ref} is used but does not exist on the console.`)
+      else if (matches.length !== 1 || typeof matches[0].name !== 'string') unknown.push(`Preset ${ref} could not be identified.`)
+      else if (isOwnPresetName(matches[0].name)) failed.push(`Preset ${ref} belongs to a Disco Pilot build. Map an operator preset instead.`)
+    }
   }
   if (dump.groups) {
     for (const ref of targets.groups || []) {
@@ -215,11 +290,13 @@ export function checkTargets(dump, targets) {
 }
 
 function describe(targets) {
+  const numbers = list => list.length > 1 && list.every((n,i)=>n===list[0]+i)
+    ? list[0]+'–'+list.at(-1) : list.join(', ')
   const seq = targets.sequences.map((t) => t.no)
-  const seqText = seq.length ? `sequences ${seq[0]}–${seq[seq.length - 1]}` : 'no sequences'
+  const seqText = seq.length ? 'sequences ' + numbers(seq) : 'no sequences'
   const speed = targets.speedMasters.map((t) => t.no).join(' and ')
   const mat = (targets.matricks || []).map((t) => t.no)
-  const matText = mat.length ? `, MAtricks ${mat[0]}–${mat[mat.length - 1]}` : ''
+  const matText = mat.length ? ', MAtricks ' + numbers(mat) : ''
   const preText = targets.presets?.length ? `, ${targets.presets.length} presets` : ''
   return `${seqText}${matText}${preText}${speed ? ` and speed master${targets.speedMasters.length > 1 ? 's' : ''} ${speed}` : ''}`
 }
@@ -229,10 +306,10 @@ function describe(targets) {
  * clobber check this session (never persisted); `host` names the live
  * connection, so a reconnect also makes the check "not run". Returns `{ ok, reason }`.
  */
-export function buildGate({ commands = [], check = null, host = '' }) {
+export function buildGate({ commands = [], check = null, host = '', checkedTargets }) {
   const problems = scriptProblems(commands)
   if (problems.length) return { ok: false, reason: problems.join(' ') }
-  const targets = scriptTargets(commands)
+  const targets = checkedTargets || scriptTargets(commands)
   if (!check || check.host !== host || check.key !== targetsKey(targets)) {
     return { ok: false, reason: `Not checked yet: ${describe(targets)}. Press Check Console before sending.` }
   }
@@ -246,8 +323,8 @@ export function buildGate({ commands = [], check = null, host = '' }) {
  * The check, or null once the commands write other targets: a changed sequence start, speed master
  * or script edit puts the check back to "not run", and changing it back does not revive it.
  */
-export function keepCheck(check, commands = []) {
-  return check && check.key === targetsKey(scriptTargets(commands)) ? check : null
+export function keepCheck(check, commands = [], targets) {
+  return check && check.key === targetsKey(targets || scriptTargets(commands)) ? check : null
 }
 
 /** The live connection a check belongs to: a reconnect makes an older check "not run". */
@@ -262,9 +339,14 @@ export function connectionKey(status = {}) {
  */
 export function freshProblems(commands, dump, allowedRemoval = () => []) {
   if (commands[0] === 'Preview On') {
+    const invalid = scriptProblems(commands)
+    if (invalid.length) return invalid
     const result = checkTargets(dump, scriptTargets(commands))
     return result.status === 'passed' ? [] : result.problems
   }
+  if (dump?.preview !== false) return ['Removal needs confirmation that Preview is off.']
+  const invalid = readProblems(dump, scriptTargets(commands))
+  if (invalid.length) return invalid
   const allowed = allowedRemoval(dump)
   const same = allowed.length === commands.length && allowed.every((c, i) => c === commands[i])
   return same ? [] : ['The sequences to remove are no longer all labelled by Disco Pilot. Check the console again.']
@@ -296,15 +378,30 @@ export const PREVIEW_RECHECK_EVERY = 40
  * `run(list, offset)` sends commands; `inPreview()` asks the console; `sendOff()`
  * sends Preview Off when a build stops after Preview On went out.
  */
-export async function runBuild(commands, { run, inPreview, sendOff = async () => {} }) {
+export async function runBuild(commands, { run: execute, inPreview: query, sendOff = async () => false }) {
+  const run = async (part, offset) => {
+    try { return await execute(part, offset) }
+    catch (error) { return { success: false, sent: 0, error: error.message } }
+  }
+  const inPreview = async () => {
+    try { return await query() } catch { return null }
+  }
   if (commands[0] !== 'Preview On') return run(commands, 0)
   if (await inPreview() !== false) {
     return { success: false, sent: 0, error: 'The console is in Preview or did not answer, so nothing was sent. Leave Preview on the console and send again.' }
   }
   const first = await run(commands.slice(0, 1), 0)
-  if (!first.success) return first
   // A build cut short must not leave the console in Preview.
-  const rescue = async (sent, error) => { await sendOff(sent); return { success: false, sent, error } }
+  const rescue = async (sent, error) => {
+    let result
+    try { result = await sendOff(sent) }
+    catch { result = false }
+    if (result === false || result?.success === false) {
+      return { success: false, sent, cleanupFailed: true, error: `${error || 'Stopped.'} Preview Off could not be sent. Check Preview and EditRecipe on the original console before continuing.` }
+    }
+    return { success: false, sent, error: error || 'Stopped.' }
+  }
+  if (!first.success) return first.sent ? rescue(first.sent, first.error) : first
   if (await inPreview() !== true) {
     return rescue(1, 'The console did not confirm Preview, so nothing was stored. Check the console and send again.')
   }
@@ -313,7 +410,7 @@ export async function runBuild(commands, { run, inPreview, sendOff = async () =>
   while (sent < commands.length) {
     // One lost answer is not a reason to stop half way: ask once more before giving up.
     if (sent > 1 && await inPreview() !== true && await inPreview() !== true) {
-      return rescue(sent, `The console left Preview during the build, so it stopped after ${sent} of ${commands.length} commands and sent Preview Off. Check the console before sending again.`)
+      return rescue(sent, `The console left Preview during the build or stopped responding. Stopped after ${sent} of ${commands.length} commands. Check the console before sending again.`)
     }
     const part = await run(commands.slice(sent, sent + PREVIEW_RECHECK_EVERY), sent)
     sent += part.sent
@@ -323,7 +420,7 @@ export async function runBuild(commands, { run, inPreview, sendOff = async () =>
   if (await inPreview() !== false) {
     // UDP sends succeed into a closed port: only an answer after Preview Off says the console took the build
     // (onPC 2.5.1.1 quit 3.5 minutes into a build and the remaining commands still "sent").
-    return rescue(commands.length, `All ${commands.length} commands were sent, but the console did not answer after the build or did not confirm it left Preview. Preview Off was sent again: check that grandMA3 is running, that Preview is off, and read the show again.`)
+    return rescue(commands.length, `All ${commands.length} commands were sent, but the console did not answer after the build or did not confirm it left Preview. Check that grandMA3 is running, that Preview is off, and read the show again.`)
   }
   return { success: true, sent }
 }

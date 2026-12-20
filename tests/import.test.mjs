@@ -219,5 +219,5 @@ test('number suggestions cover each preset pool through its last generated slot'
   assert.equal(rec.numbers.seqStart, 921)
   assert.equal(recommend({ ...occupied, seqRange: [901, 920] }).numbers.seqStart, null)
   assert.equal(recommend({ ...empty, presets: [{ pool: 2, no: 920 }] }).numbers.seqStart, 901)
-  assert.equal(recommend(occupied, { looks: 'cues' }).numbers.seqStart, 901)
+  assert.equal(recommend(occupied, { looks: 'cues' }).numbers.seqStart, 921, 'legacy settings still build recipes')
 })

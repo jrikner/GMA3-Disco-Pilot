@@ -1,9 +1,6 @@
 /**
- * Dashboard send gate. The dashboard drives the app's sequences and speed
- * masters (Go/On/Off, tempo) only once this session has a passed console check
- * for exactly those numbers, or has read the console and found the app's own
- * labels there. "Send anyway" is the operator's way out when the reader fails:
- * off by default, kept in memory only (never saved), logged when used.
+ * Target-level decisions. The live output controller additionally requires
+ * explicit arming on the verified socket, setup and show.
  */
 
 import { isOwnName } from './clobber.js'
@@ -11,7 +8,7 @@ import { SPEED_MASTER_LABELS } from './showPlan.js'
 
 /**
  * The numbers the dashboard drives for a plan, with the labels Build gives them:
- * the plan's own slots, so both layouts (layers and cues) are covered. MAtricks
+ * the plan's recipe slots. MAtricks
  * objects are not here: the engine never names them, the layer cues call them.
  */
 export function planTargets(plan) {
@@ -20,18 +17,21 @@ export function planTargets(plan) {
     .map((slot) => ({ no: plan.sequences[slot.key], label: slot.label }))
   const speedMasters = Object.entries(SPEED_MASTER_LABELS)
     .filter(([key]) => plan?.speedMasters?.[key] != null)
-    .map(([key, label]) => ({ no: plan.speedMasters[key], label }))
+    .map(([key, label]) => plan.masterBindings?.[key]
+      ? { no: plan.speedMasters[key], label: null, binding: plan.masterBindings[key] }
+      : { no: plan.speedMasters[key], label })
     // Build labels a shared master DP Beat, the first entry.
     .filter(({ no }, i, all) => all.findIndex((master) => master.no === no) === i)
   return { sequences, speedMasters }
 }
 
 /**
- * The console a record belongs to: address and port. Not the connection: the
- * app reconnects by itself mid-show, and that must not shut the gate.
+ * A saved inventory belongs to one OSC destination. The live output controller
+ * additionally binds each verification to the current connection and show.
  */
 export function consoleKey(status = {}) {
-  return `${status.host}:${status.port}`
+  const prefix = String(status.prefix ?? '').trim().replace(/^\/+|\/+$/g, '')
+  return `${status.host}:${status.port}${prefix ? '/' + prefix : ''}`
 }
 
 /** Numbers only: a check counts for exactly these sequences and speed masters. */
@@ -48,9 +48,9 @@ export function touchesTargets(command, targets) {
   // `Seq`/`Sequ…` and `Thru` ranges too: an operator's own command may abbreviate
   for (const m of text.matchAll(/\bSeq\w*\s+(\d+)(?:\s+Thru\s+(\d+))?/gi)) {
     const from = Number(m[1]), to = Number(m[2] ?? m[1])
-    for (const no of seqs) if (no >= from && no <= to) return true
+    for (const no of seqs) if (no >= Math.min(from, to) && no <= Math.max(from, to)) return true
   }
-  for (const m of text.matchAll(/\bMaster 3\.(\d+)/gi)) if (masters.has(Number(m[1]))) return true
+  for (const m of text.matchAll(/\bMaster\s+3\.(\d+)/gi)) if (masters.has(Number(m[1]))) return true
   return false
 }
 
@@ -61,13 +61,14 @@ export function touchesTargets(command, targets) {
 export function ownProblems(dump, targets) {
   if (!dump) return ['The console has not been read.']
   const problems = []
+  if (dump.preview) problems.push('Leave Preview before arming output.')
   const names = new Map((dump.seq || []).map((s) => [s.no, s.name]))
   for (const { no, label } of targets.sequences) {
     if (!isOwnName(names.get(no), label)) problems.push(`Sequence ${no} is not ${label}.`)
   }
-  for (const { no, label } of targets.speedMasters) {
+  for (const { no, label, binding } of targets.speedMasters) {
     const master = (dump.speed || []).find((m) => m.no === no)
-    if (!master || !isOwnName(master.name, label)) problems.push(`Speed master ${no} is not ${label}.`)
+    if (!master || (binding ? binding.no !== no || binding.name !== master.name : !isOwnName(master.name, label))) problems.push(`Speed master ${no} is not ${label}.`)
   }
   return problems
 }
@@ -75,13 +76,12 @@ export function ownProblems(dump, targets) {
 /**
  * May the dashboard drive these targets? `passed` and `verified` are
  * `{ host, key }` records of this session; `host` is consoleKey of the link now.
- * Returns `{ ok, via, reason }`, via 'checked' | 'verified' | 'override'.
+ * Returns `{ ok, via, reason }`, via 'checked' | 'verified'.
  */
-export function gateStatus({ targets, host, passed = null, verified = null, override = false }) {
+export function gateStatus({ targets, host, passed = null, verified = null }) {
   const key = numbersKey(targets)
   if (passed && passed.host === host && passed.key === key) return { ok: true, via: 'checked', reason: '' }
   if (verified && verified.host === host && verified.key === key) return { ok: true, via: 'verified', reason: '' }
-  if (override) return { ok: true, via: 'override', reason: '' }
   const seq = targets.sequences.map((t) => t.no)
   const what = [
     seq.length ? `sequences ${Math.min(...seq)}–${Math.max(...seq)}` : '',
@@ -91,16 +91,15 @@ export function gateStatus({ targets, host, passed = null, verified = null, over
     ok: false,
     via: null,
     reason: `Not sending to ${what}: not checked on this console yet. `
-      + 'Press Check Console in Setup → Build, or Verify Console here if Build already ran. '
-      + 'If the console gives no answer, tick Send anyway.',
+      + 'Verify Console before arming. Recipe playback requires a complete read.',
   }
 }
 
 /**
  * The dashboard header's console line, one source for its dot and words: "Sending to" with a green dot
- * only when the link is up, the console answers and the send gate is open. A shut gate holds back the
- * show's commands only (status lines, reads and the operator's own commands still go), so it never says
- * nothing is sent; the count is every command that really left.
+ * only when the link is up, the console answers and the send gate is open.
+ * Diagnostic reads are still possible while disarmed. The count includes
+ * every locally accepted command and cannot establish receipt.
  */
 export function consoleHeader({ ready, reachable, lastError, gateOk, host, port, sentCount = 0 }) {
   if (!ready) return { dot: 'error', text: 'Console not connected' }
@@ -142,30 +141,23 @@ export function dashboardDecision(command, gate) {
 }
 
 /**
- * The engine's sender, gated. `getGate()` gives the current gate input; `note`
- * writes the app log. The first command let through by Send anyway is logged.
+ * The engine's sender checks the current connection for each dispatch.
  */
-export function createGatedSend({ send, note, getGate }) {
-  let overrideLogged = false
+export function createGatedSend({ send, getGate }) {
   let blocked = 0
   const gatedSend = (command, action) => {
     const decision = dashboardDecision(command, getGate())
     if (!decision.send) { blocked += 1; return false }
-    if (decision.via === 'override' && !overrideLogged) {
-      overrideLogged = true
-      note('Send anyway: sending to Disco Pilot sequences and speed masters without a console check')
-    }
     send(command, action)
     return true
   }
   gatedSend.blockedCount = () => blocked
-  gatedSend.resetOverrideLog = () => { overrideLogged = false }
   return gatedSend
 }
 
 // ── This session's record (memory only, never saved) ─────────────────────────
 
-const trust = { passed: null, verified: null, override: false }
+const trust = { passed: null, verified: null }
 const listeners = new Set()
 const changed = () => { for (const listener of listeners) listener() }
 
@@ -187,11 +179,6 @@ export function recordVerified(host, targets) {
 export function forgetChecks() {
   trust.passed = null
   trust.verified = null
-  changed()
-}
-
-export function setSendAnyway(on) {
-  trust.override = Boolean(on)
   changed()
 }
 

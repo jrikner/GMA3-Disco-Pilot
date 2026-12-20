@@ -4,6 +4,7 @@
  * The tempo the app uses is the tempo detector's, untouched. Tempo is a weak
  * prior on the model's scores: it can tip a close call, never a confident
  * verdict. Before the model's first verdict, tempo alone gives a guess.
+ * Separately, a Rock look requires recent drum evidence, even at high confidence.
  * Each rule here was measured with and without it (scripts/eval/genre.mjs).
  */
 
@@ -15,6 +16,12 @@ export const GENRE_FALLBACK_MIN_STABLE_FRAMES = 18
 
 /** The tempo rules, by name, so the accuracy harness can switch them off one at a time. */
 export const GENRE_TEMPO_RULES = ['hiphopPrior', 'fallback']
+
+// Tonight's genres are a bias. At startup there is no percussion evidence.
+export function initialGenre(contexts) {
+  const first = contexts?.[0] || 'edm'
+  return first === 'rock' ? 'corporate' : first
+}
 
 export function inferFallbackGenreFromBpm(bpm) {
   if (!Number.isFinite(bpm)) return 'unknown'
@@ -56,22 +63,39 @@ export function combineWithTempo(result, bpm, on) {
 export function createGenrePipeline({ rules = {} } = {}) {
   const on = Object.fromEntries(GENRE_TEMPO_RULES.map((rule) => [rule, rules[rule] !== false]))
   let genre = 'unknown'
+  let drums = false
+  let rockBlocked = false
   let modelSeen = false
   let bpm = null
   let fallback = { genre: null, count: 0 }
 
   return {
     get genre() { return genre },
+    get rockBlocked() { return rockBlocked },
     get bpm() { return bpm },
     onModel(result) {
       modelSeen = true
-      genre = combineWithTempo(result, bpm, on)
+      const choice = combineWithTempo(result, bpm, on)
+      rockBlocked = choice === 'rock' && !drums
+      genre = rockBlocked ? 'corporate' : choice
       return genre
     },
     /** One tempo frame. Until the model's first verdict, tempo alone may pick a genre. */
-    onFrame(rawBpm, { silent = false } = {}) {
+    onFrame(rawBpm, { silent = false, confidence, drums: detected } = {}) {
+      drums = !silent && detected === true
+      // Do not wait for another 30-second model window to retire Rock.
+      // Returning drums alone cannot resurrect an old model result.
+      if (genre === 'rock' && !drums) {
+        rockBlocked = true
+        genre = 'corporate'
+      }
+      if (silent || confidence === 0 || !Number.isFinite(rawBpm)) {
+        fallback = { genre: null, count: 0 }
+        bpm = null
+        return genre
+      }
       if (Number.isFinite(rawBpm)) bpm = rawBpm
-      if (silent || modelSeen || !on.fallback) return genre
+      if (modelSeen || !on.fallback) return genre
       const guess = inferFallbackGenreFromBpm(bpm)
       if (guess === 'unknown') { fallback = { genre: null, count: 0 }; return genre }
       fallback = fallback.genre === guess ? { genre: guess, count: fallback.count + 1 } : { genre: guess, count: 1 }

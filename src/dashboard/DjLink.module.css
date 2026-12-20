@@ -1,0 +1,31 @@
+.link .header, .link .row, .link .network { display: flex; gap: 14px; align-items: center; margin: 0; min-height: 48px; }
+.link .header { margin-bottom: 10px; }
+.link .header > h3 { font-size: 19px; margin: 0 auto 0 0; }
+.link .header span, .link small { color: var(--label-2); font-size: 13px; }
+.header button:enabled { color: white; background: var(--action); }
+.group { padding-inline: 14px; background: var(--inset); border-radius: 10px; }
+.group .network, .group .row { padding-block: 6px; min-height: 54px; }
+.link .network select { margin-left: auto; width: min(60%, 340px); background: var(--control); }
+.row + .row, .network + .row { border-top: 1px solid var(--separator); }
+.row small { display: block; font-variant-numeric: tabular-nums; }
+.device { width: 35%; min-width: 0; overflow-wrap: anywhere; }
+.detail { flex: 1; }
+.detail strong { font-size: 13px; color: var(--accent); margin-right: 12px; }
+.row > button { min-width: 84px; }
+.link .timing { font-variant-numeric: tabular-nums; margin-right: auto; color: var(--label-2); }
+.segment { display: flex; padding: 2px; border-radius: 8px; background: var(--sidebar); }
+.link .segment button { border: none; box-shadow: none; background: transparent; margin: 0; min-height: 28px; }
+.link .segment button[aria-pressed=true], .pin { background: var(--control); color: var(--label); }
+.link .problem { color: var(--red); }
+.link .empty { padding: 18px 0; }
+.pin { display: inline-flex; align-items: center; padding-inline: 10px; font-size: 13px; font-weight: 580; border-radius: 6px; }
+.trackDetail { flex: 1; min-width: 0; }
+.trackDetail strong { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.track { padding-bottom: 12px; border-top: 1px solid var(--separator); }
+.warning { color: var(--orange); font-variant-numeric: tabular-nums; }
+.timeline { position: relative; height: 22px; background: var(--control); border-radius: 4px; overflow: hidden; }
+.timeline span { position: absolute; inset-block: 0; text-align: center; font-size: 11px; line-height: 22px; background: #39495e; box-shadow: inset 1px 0 var(--inset); overflow: hidden; }
+.timeline span[data-kind=up] { background: #805724; }
+.timeline span[data-kind=chorus] { background: #265888; }
+.timeline span[data-kind=down] { background: #276362; }
+.timeline i { pointer-events: none; position: absolute; width: 2px; height: 100%; background: white; box-shadow: 0 0 3px #000; }
