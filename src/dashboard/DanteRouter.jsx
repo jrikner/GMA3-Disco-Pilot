@@ -7,7 +7,7 @@ export const format = row => row.sampleRate && row.bits ? row.sampleRate/1000 + 
 const sameDevice = (a,b) => a?.device === b?.device && a?.source === b?.source
 export const sameChannel = (a,b) => sameDevice(a,b) && a?.channel === b?.channel
 const label = r => r.name || 'Channel ' + r.channel
-export const levelKey = r => JSON.stringify([r.address,r.source,r.device,r.channel])
+export const levelKey = r => JSON.stringify([r.address,r.source,r.device,r.channel,r.name,r.receiver?.device,r.receiver?.rx,r.receiver?.txLabel])
 const canPair = (a,b) => b && !b.disabled && !a.disabled && sameDevice(a,b) && a.channel!==b.channel &&
   a.bits===b.bits && a.sampleRate===b.sampleRate && a.port===b.port && String(a.fpp)===String(b.fpp)
 
@@ -23,7 +23,7 @@ export function ChannelLevel({sample,live}) {
   if (!sample) return <span className={styles.emptyLevel}>—</span>
   const level=sample.peak
   const db=peakDb(level)
-  const text=sample.error ? 'Unavailable' : !sample.packets || sample.interval===0 || !level ? levelLabel(sample) : db.toFixed(1)
+  const text=sample.error ? 'Unavailable' : sample.health==='incomplete' ? 'Incomplete' : !sample.packets || sample.interval===0 || !level ? levelLabel(sample) : db.toFixed(1)
   const at=new Date(sample.at).toLocaleTimeString()
   return <div className={styles.reading} title={levelLabel(sample)+' · '+dbText(level)+' · '+sample.packets+' packets · '+at}>
     <div><i style={{width:Math.min(100,Math.max(0,100+db))+'%',background:db < -75 ? 'var(--label-2)' : db < -45 ? 'var(--orange)' : 'var(--green)'}}/></div>
@@ -56,10 +56,11 @@ export function DanteRouter({rows,receivers,frames,flow,select,levels,record,bus
     if (rxMode) {
       const {device:name,source}=device
       select({...row.tx,secondChannel:null,receiver:{device:name,source,rx:row.rx,label:row.label,txLabel:row.txLabel}})
-    } else if (second) select({...flow,receiver:undefined,secondChannel:flow.secondChannel===row.channel ? null : row.channel})
+    } else if (second) select({...flow,receiver:undefined,secondName:row.name,secondChannel:flow.secondChannel===row.channel ? null : row.channel})
     else select({...row, secondChannel:null})
   }
-  const sources=[...new Map(visible.map(r=>rxMode?r.tx:r).filter(r=>r&&!r.disabled).map(r=>[levelKey(r),r])).values()]
+  const routeFor=r=>!rxMode ? r : r.tx && {...r.tx,receiver:{device:device.device,source:device.source,rx:r.rx,label:r.label,txLabel:r.txLabel}}
+  const sources=[...new Map(visible.map(routeFor).filter(r=>r&&!r.disabled).map(r=>[levelKey(r),r])).values()]
   async function measure(){
     if (sweep.current) return sweep.current.abort()
     const controller=sweep.current=new AbortController()
@@ -71,14 +72,14 @@ export function DanteRouter({rows,receivers,frames,flow,select,levels,record,bus
     try {
       while(completed<sources.length && !signal.aborted){
         const row=sources[completed]
-        const other=canPair(row,sources[completed+1]) ? sources[completed+1] : null
+        const other=!rxMode && canPair(row,sources[completed+1]) ? sources[completed+1] : null
         setSummary('Measuring '+(completed+1)+' of '+sources.length+' · muted')
         const note=level=>{
           if(signal.aborted)return
           record(row,{...level,peak:level.a})
           if(other)record(other,{...level,peak:level.b})
         }
-        const result=await checkDanteLevel({...row,secondChannel:other?.channel??null},signal,note,480)
+        const result=await checkDanteLevel({...row,secondChannel:other?.channel??null,secondName:other?.name},signal,note,480)
         if(signal.aborted)break
         note(result)
         if(result.error) {setSummary(result.error);return}
@@ -135,7 +136,7 @@ export function DanteRouter({rows,receivers,frames,flow,select,levels,record,bus
                     <small>{row.txDevice || row.reason}{!tx && row.txDevice && ' · '+row.txLabel+' · '+row.reason}</small>
                   </> : <>{label(row)}{row.reason && <small>{row.reason}</small>}</>}
                 </button></td>
-                <td><ChannelLevel live={live?.[(rxMode?row.rx:row.channel)-1]} sample={!live && tx && levels[levelKey(tx)]}/></td>
+                <td><ChannelLevel live={live?.[(rxMode?row.rx:row.channel)-1]} sample={!live && tx && levels[levelKey(routeFor(row))]}/></td>
                 <td><button aria-label={(rxMode?'Use ':'Input A · ')+desc} aria-pressed={first} disabled={disabled}
                   onClick={()=>choose(row,false)}>{first?'✓':'+'}</button></td>
                 {!rxMode && <td><button aria-label={'Mix B · '+desc} aria-pressed={second} disabled={!canPair(flow,row)}

@@ -36,7 +36,7 @@ export default function PerformanceBar({ stage, control, live, starting, change,
     : null
   return <div className={styles.performanceBar} data-manual={listening}>
     <PerformanceSelector value={type} change={change} disabled={busy && !listening}/>
-    <div className={styles.performanceNote}>
+    <div className={styles.performanceNote} data-output-status="" tabIndex={-1}>
       <strong>{title}</strong>
       {manualBpm && !listening && <span> · Tapped tempo</span>}
       {detail && <small>{detail}</small>}
@@ -47,9 +47,9 @@ export default function PerformanceBar({ stage, control, live, starting, change,
         (track.beat ? 'Beat ' + track.beat : 'Position unavailable')}</small>
     </div>}
     {listening
-      ? <button data-handover className={styles.handover} disabled={held} onClick={resumePreview}>Resume Preview</button>
-      : <button data-handover className={styles.handover}
-          title="Switch to manual desk control. Flash and strobe release. Other looks can remain."
-          onClick={takeOver}>Take Over</button>}
+      ? <button key="resume" data-handover className={styles.handover} disabled={held} onClick={resumePreview}>Resume Preview</button>
+      : <button key="take" data-handover className={styles.handover}
+          title="Switch to manual desk control. Release all Disco Pilot playback over one second."
+          onClick={e=>{ takeOver(); if(e.detail) document.querySelector('[data-output-status]')?.focus() }}>Take Over</button>}
   </div>
 }

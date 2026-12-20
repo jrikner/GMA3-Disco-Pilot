@@ -62,7 +62,8 @@ export function shapeLayers(layers, section, state, time, built) {
   const factor = t.energy === 50 && state.performance.trims.energy === 50
     ? energyFactor(state.performance.energy) : 0.4 + t.energy * 0.012
   const scale = (level, multiplier) => Math.min(phase?.level ?? 100, direction?.level ?? 100, Math.round(level * factor * multiplier))
-  if (section !== 'breakdown') {
+  if (section !== 'breakdown' || phase) {
+    if (phase?.level === 0) layers.movement = layers.dimmer = layers.beam = null
     if (density < 40) layers.beam = null
     if (density < 20) layers.dimmer = null
     if (layers.movement) layers.movement.size = scale(layers.movement.size, t.movement / 50)
@@ -89,11 +90,14 @@ export function shapeLayers(layers, section, state, time, built) {
     if (layers.dimmer) layers.dimmer.intensity = Math.round(layers.dimmer.intensity * portion)
   }
   const variants = { movement: variant, dimmer: variant }
+  // An explicit direction or variation trim still takes priority over a recalled pattern.
+  if (state.program?.dimmerVariant && !built?.includes(direction?.symmetry) &&
+      t.variation >= 35 && t.variation <= 65) variants.dimmer = state.program.dimmerVariant
   for (const [key, locked] of Object.entries(state.performance.locks)) {
     if (!locked) continue
     // A breakdown can park effects without losing their captured state.
     if (section === 'breakdown' && key !== 'colour' && key !== 'position') continue
-    state.held[key] ??= { value: layers[key], variant }
+    state.held[key] ??= { value: layers[key], variant: variants[key] ?? variant }
     layers[key] = state.held[key].value
     variants[key] = state.held[key].variant
   }

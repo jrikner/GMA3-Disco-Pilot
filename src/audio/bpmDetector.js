@@ -75,6 +75,9 @@ let hopLowSum = 0
 let hopLowpassState = 0
 let hopLowpassAlpha = 0
 let hopHighSum = 0
+const highBandHop = new Float32Array(HOP_SIZE)
+let olderHigh = 0, previousHigh = 0
+let curvatureSum = 0, centreSum = 0, curvatureCross = 0
 let hopHighLowpassState = 0         // the high band is the signal minus this 3 kHz low-pass
 let hopHighLowpassAlpha = 0
 let tempoTracker = null
@@ -95,6 +98,8 @@ function resetHopTracker(sampleRate) {
   hopLowpassState = 0
   hopLowpassAlpha = Math.exp(-(2 * Math.PI * 180) / sampleRate)
   hopHighSum = 0
+  olderHigh = previousHigh = 0
+  curvatureSum = centreSum = curvatureCross = 0
   hopHighLowpassState = 0
   hopHighLowpassAlpha = Math.exp(-(2 * Math.PI * 3000) / sampleRate)
   tempoTracker = createTempoTracker({ hopSeconds: HOP_SIZE / sampleRate })
@@ -117,6 +122,11 @@ function finishHop() {
   const energy = Math.sqrt(hopEnergySum / HOP_SIZE)
   const low = Math.sqrt(hopLowSum / HOP_SIZE)
   const high = Math.sqrt(hopHighSum / HOP_SIZE)
+  // For a sinusoid the second difference is proportional to the centre
+  // sample. Remove that component before counting noisy high-band attacks.
+  const tonal = centreSum > 0 ? curvatureCross * curvatureCross / centreSum : 0
+  const noise = Math.sqrt(Math.max(0, curvatureSum - tonal) / HOP_SIZE)
+  curvatureSum = centreSum = curvatureCross = 0
   hopEnergySum = 0
   hopLowSum = 0
   hopHighSum = 0
@@ -126,7 +136,7 @@ function finishHop() {
   else tempoTracker.push(0, 0, 0)
 
   const t = clockMs()
-  drums.push(t, energy, low, high)
+  drums.push(t, energy, low, high, noise, highBandHop)
   const level = Math.log(1 + energy / SILENCE_THRESHOLD) + Math.log(1 + low / SILENCE_THRESHOLD)
   const beat = barTracker.push(tempoTracker.onset, level, tempoTracker.bpm)
   if (beat) {
@@ -272,7 +282,15 @@ function processChunk(chunk) {
     hopLowpassState = hopLowpassAlpha * hopLowpassState + (1 - hopLowpassAlpha) * sample
     hopLowSum += hopLowpassState * hopLowpassState
     hopHighLowpassState = hopHighLowpassAlpha * hopHighLowpassState + (1 - hopHighLowpassAlpha) * sample
-    hopHighSum += (sample - hopHighLowpassState) ** 2
+    const high = sample - hopHighLowpassState
+    highBandHop[hopFill] = high
+    const curvature = high - 2 * previousHigh + olderHigh
+    curvatureSum += curvature * curvature
+    centreSum += previousHigh * previousHigh
+    curvatureCross += curvature * previousHigh
+    olderHigh = previousHigh
+    previousHigh = high
+    hopHighSum += high * high
     sampleClock++
     if (++hopFill === HOP_SIZE) finishHop()
 

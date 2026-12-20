@@ -142,7 +142,7 @@ test('positions per group: each mover group cycles through its own presets; none
   assert.deepEqual(cue(3), ['Group "Spots"', 'At Preset 2.3', 'Group "Washes"', 'At Preset 2.11'], 'a shorter list repeats; pars never take a position')
   const none = buildShowPlan({ fixtureGroups: groups })
   assert.equal(none.sequences.position, null)
-  assert.ok(none.sequences.movement != null, 'movement still works without positions')
+  assert.equal(none.sequences.movement, null, 'movement requires an approved base aim')
 })
 
 test('no pool object name ends in a digit (grandMA3 counts a taken one up instead of adding #2)', () => {

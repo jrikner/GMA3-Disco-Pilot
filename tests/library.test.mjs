@@ -127,7 +127,7 @@ test('movement: a genre with a small effect size gets small forms', () => {
 })
 
 test('movement: a 4-step form is stored with all four steps and its measure on both axes', () => {
-  const plan = buildShowPlan({ fixtureGroups: REFERENCE_RIG })
+  const plan = buildShowPlan({ fixtureGroups: REFERENCE_RIG, show:{positionPreset:'2.1'} })
   const cmds = plan.script.filter((l) => l.type === 'cmd').map((l) => l.text)
   const cue = cmds.indexOf(`Store Sequence 904 Cue ${effectCue(MOVEMENT_POOL, 'figure8', 'wings4')}`)
   const figure8 = plan.presets.find((p) => p.label === 'DP Figure of eight').ref

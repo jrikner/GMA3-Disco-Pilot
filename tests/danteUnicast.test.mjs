@@ -37,6 +37,11 @@ function rig() {
         assert(!socket.closed)
         socket.sent.push({bytes, remotePort, address})
         cb()
+        if (bytes.readUInt16BE(6)===0x101) {
+          const ack=Buffer.from(bytes)
+          ack.writeUInt16BE(1,8)
+          socket.emit('message',ack,{address,port:remotePort})
+        }
       }
       socket.close = () => { socket.closed = true; socket.emit('close') }
       sockets.push(socket)
@@ -224,4 +229,22 @@ test('Dante switching transmitters isolates old sockets and releases each confir
   assert.deepEqual(nextControl.sent[1].bytes.subarray(10),secondAck.subarray(10))
   assert.equal(r.timers.size,0)
   assert(r.sockets.every(s=>s.closed))
+})
+
+test('R10-07 failed and unacknowledged release retain the exact outstanding handle',async()=>{
+  for (const fail of [true,false]){
+    const r=rig()
+    const started=r.start(route)
+    const control=r.sockets[1]
+    control.emit('message',r.ack(),controlFrom)
+    await started
+    let calls=0
+    control.send=(packet,port,host,cb)=>{calls++;assert.deepEqual(packet.subarray(10),id);cb(fail?Error('send failed'):null)}
+    const result=await r.stop()
+    assert.equal(result.confirmed,false)
+    assert.match(result.reason,fail?/failed/:/unconfirmed/)
+    assert.equal(result.handle,id.toString('hex'))
+    await r.stop()
+    assert.equal(calls,1)
+  }
 })

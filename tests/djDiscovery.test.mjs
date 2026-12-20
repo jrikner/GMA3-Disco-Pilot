@@ -117,3 +117,22 @@ test('two DJ networks do not share mixer flags or timing and disconnect removes 
   assert.equal(state.devices.length,0)
   assert.equal(state.live,null)
 })
+
+test('R13-02 duplicate players ignore ambiguous mixer guidance even when a paired beat survives',()=>{
+  const deck={role:'player',address:a,mac,number:2,at:1,bpm:120,multiplier:1}
+  const mixer={role:'mixer',number:33,flagsAt:1,channels:[false,false,false,false]}
+  const selected=selectLink([deck,{...deck,address:b,mac:other},mixer],identity(deck),null,null,200)
+  assert.deepEqual(selected.conflicts,[2])
+  assert.equal(selected.live.address,a)
+  assert.equal(selected.live.ambiguous,true)
+  assert.equal(selected.channels,null)
+})
+
+test('R13-05 software and unknown announcements cannot become tempo sources',()=>{
+  for (const kind of [4,0,9]) {
+    const {send,at}=fixture()
+    send(announce(2,mac,kind),a,0)
+    send(beat(2),a,110)
+    assert.equal(at(150).live,null)
+  }
+})

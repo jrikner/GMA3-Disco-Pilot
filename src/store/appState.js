@@ -1,4 +1,5 @@
-import {clampInputGain} from '../audio/inputGain.js'
+import { durableFields, normalizeSetup } from './validateSetup.js'
+import {clampInputGain, gainModePatch} from '../audio/inputGain.js'
 /**
  * Global app state (Zustand).
  *
@@ -9,7 +10,7 @@ import {clampInputGain} from '../audio/inputGain.js'
 import { create } from 'zustand'
 import { persist, createJSONStorage } from 'zustand/middleware'
 import { DEFAULT_SHOW_CONFIG } from '../ma3/showPlan.js'
-import { DEFAULT_OSC_PREFIX } from '../osc/client.js'
+import { invalidateDestination, DEFAULT_OSC_PREFIX } from '../osc/client.js'
 
 const SETUP_VERSION = 3
 const { looks: _unused, ...showDefaults } = DEFAULT_SHOW_CONFIG
@@ -50,45 +51,78 @@ function loadSession(session) {
   return recipeSession({ ...DEFAULT_SESSION, ...session, show: { ...showDefaults, ...session?.show } })
 }
 
-// Compare the durable references before JSON serialization. Meter updates are transient.
+const listeners = new Set()
+let saveStatus = {error:'',readOnly:false}
+export const getSaveStatus = () => saveStatus
+export function onSaveStatus(listener) {
+  listeners.add(listener)
+  return () => listeners.delete(listener)
+}
+function reportSave(error='',readOnly=false) {
+  if(saveStatus.error===error && saveStatus.readOnly===readOnly) return
+  saveStatus = {error,readOnly}
+  for (const listener of listeners) listener()
+}
+export function retrySave() {
+  storage?.retry()
+}
+
+// Preserve the previous bytes when JSON is damaged, the schema is newer,
+// or a durable record is invalid. No automatic migration may write past this.
 export function setupStorage(storage) {
-  let previous
+  let previous, pending, readOnly=false
+  function save(key,value) {
+    if (readOnly) return
+    pending = {key,value}
+    try {
+      durableFields(value.state)
+      storage.setItem(key,value)
+      pending = null
+      reportSave()
+    } catch (e) { reportSave('Unsaved changes · '+e.message) }
+  }
   return {
-    ...storage,
     getItem(key) {
-      const saved = storage.getItem(key)
-      const session = saved?.state?.session
-      // Zustand already rewrites older versions after migration and merge.
-      if (saved?.version !== SETUP_VERSION || !session || typeof session !== 'object') return saved
-      const clean = recipeSession(session)
-      if (clean === session) return saved
-      // Only rewrite the app's local snapshot when obsolete data was present.
-      const migrated = { ...saved, state: { ...saved.state, session: clean } }
-      try { storage.setItem(key, migrated) }
-      catch { console.warn('Could not save the updated setup. The original settings remain in local storage.') }
-      return migrated
+      try {
+        const saved = storage.getItem(key)
+        if (saved==null) return null
+        const version = saved.version ?? 0
+        if (!Number.isInteger(version) || version<0 || version>SETUP_VERSION) throw Error('Unsupported setup version '+version)
+        const state = durableFields(saved.state)
+        const session = recipeSession(state.session)
+        const sanitized = {state:{...state,session},version}
+        if (version === SETUP_VERSION && session !== state.session) save(key,sanitized)
+        return sanitized
+      } catch (e) {
+        readOnly=true
+        reportSave('Read-only recovery · '+e.message+'. The previous autosave is untouched. Save a separate setup.',true)
+        return null
+      }
     },
     seed(state) { previous = state },
+    retry() { if (pending) save(pending.key,pending.value) },
     setItem(key, value) {
       const state = value.state
       if (previous && state.session === previous.session && state.audioDeviceId === previous.audioDeviceId
           && state.danteRoute === previous.danteRoute && state.inputGain === previous.inputGain && state.autoInputGain === previous.autoInputGain
-          && ['host', 'port', 'prefix'].every(k => state.osc[k] === previous.osc[k])) return
-      const result = storage.setItem(key, value)
+          && state.manualInputGain === previous.manualInputGain && state.profileName === previous.profileName
+          && ['host','port','prefix'].every(k => state.osc[k] === previous.osc[k])) return
       previous = state
-      return result
+      save(key,value)
     },
-    removeItem(key) { previous = undefined; return storage.removeItem(key) },
+    removeItem(key) { if (!readOnly) { previous = undefined; return storage.removeItem(key) } },
   }
 }
 
 function durableSetup(s) {
   return {
     session: s.session,
+    profileName:s.profileName,
     osc: { host: s.osc.host, port: s.osc.port, prefix: s.osc.prefix },
     audioDeviceId: s.audioDeviceId,
     danteRoute: s.danteRoute,
     inputGain: s.inputGain,
+    manualInputGain: s.manualInputGain,
     autoInputGain: s.autoInputGain,
   }
 }
@@ -144,17 +178,22 @@ const useStore = create(persist((set, get) => ({
 
   // ── Session (the setup) ─────────────────────────────────────────────────────
   session: { ...DEFAULT_SESSION },
+  profileName:null, savedSession:null,
+  markSaved: (profileName,session) => set({profileName,savedSession:session}),
   updateSession: (patch) => set(s => ({ session: recipeSession({ ...s.session, ...patch }) })),
   updateShow: (patch) => set(s => ({
     session: recipeSession({ ...s.session, show: { ...showDefaults, ...s.session.show, ...patch } }),
   })),
   resetSession: () => get().replaceSession({}),
-  replaceSession: (session) => set({
-    session: loadSession(session),
+  replaceSession: (session,profileName=null) => {
+    const next=loadSession(normalizeSetup({fixtureGroups:[],...session}))
+    set({
+    session:next,profileName,savedSession:profileName ? next : null,
     wizardStep: 0, history: [], ...djDefaults,
     overrides: { lockedGenre: null, disabledPhasers: {}, manualBpm: null, blackout: false, holdFreeze: false },
     live: { ...useStore.getInitialState().live },
-  }),
+    })
+  },
 
   // ── Console link ────────────────────────────────────────────────────────────
   osc: {
@@ -165,7 +204,12 @@ const useStore = create(persist((set, get) => ({
     reachable: null,    // did grandMA3 answer: true | false | null (unknown)
     lastError: null,
   },
-  updateOsc: (patch) => set((s) => ({ osc: { ...s.osc, ...patch } })),
+  updateOsc: patch => {
+    const old=get().osc
+    const changed=['host','port','prefix'].some(key=>key in patch && old[key]!==patch[key])
+    if (changed) invalidateDestination()
+    set({osc:{...old,...patch,...(changed && {ready:false,reachable:null,lastError:null})}})
+  },
 
   // ── Live audio state ────────────────────────────────────────────────────────
   live: {
@@ -208,9 +252,10 @@ const useStore = create(persist((set, get) => ({
   danteRoute: null,
   setAudioDeviceId: (id, route) => set(s=>({ audioDeviceId:id, inputGain:clampInputGain(s.inputGain,id), ...(route ? {danteRoute:route} : {}) })),
   inputGain: 1.6,
+  manualInputGain: 1.6,
   autoInputGain: true,
   setInputGain: (value) => set(s=>({ inputGain:clampInputGain(value,s.audioDeviceId) })),
-  setAutoInputGain: (value) => set({ autoInputGain: !!value }),
+  setAutoInputGain: (value) => set(s=>gainModePatch(s,value)),
 
   // ── Session history ─────────────────────────────────────────────────────────
   history: [],  // [{ ts, genre, bpm, confidence }]
@@ -224,7 +269,7 @@ const useStore = create(persist((set, get) => ({
   partialize: s => durableSetup(s.beforeExample || s),
   merge: (persisted, current) => ({
     ...current,
-    ...persisted,
+    ...(persisted ? durableFields(persisted) : {}),
     beforeExample: null,
     session: loadSession(persisted?.session),
     osc: { ...current.osc, ...(persisted?.osc || {}) },

@@ -62,3 +62,20 @@ test('look-ahead starts at 32 beats and ends before the chorus', () => {
   assert.match(view({beat:2,grid,phrases,endBeat:40}).warning,/32 beats/)
   assert.equal(view({beat:34,grid,phrases,endBeat:40}).warning,'')
 })
+
+test('R13-03/07 a same-ID new medium drops analysis and rejects late results, then accepts a targeted retry',()=>{
+  const initial=make({generationId:1,mediaId:'one'})
+  const next={...player,trackId:data.trackId,mediaId:'two',generationId:2,beat:2,playing:true}
+  const current=updateTrack(initial,{...next,analysisStatus:'No database'},player,200)
+  assert.equal(current.title,undefined)
+  assert.deepEqual(current.grid,[])
+  assert.equal(trackView(current,player,200).warning,'')
+  assert.equal(updateTrack(current,{...data,generationId:1},player,220),current)
+  const partial=updateTrack(current,{...next,grid:data.grid,analysisStatus:'Partial'},player,260)
+  assert.equal(partial.analysisStatus,'Partial')
+  assert.equal(trackView(partial,player,260).warning,'')
+  const complete=updateTrack(partial,{...data,...next,analysisStatus:'Ready'},player,310)
+  assert.equal(complete.title,data.title)
+  assert.ok(trackView(complete,player,310).warning)
+  assert.equal(trackView(complete,{...player,ambiguous:true},310),null)
+})

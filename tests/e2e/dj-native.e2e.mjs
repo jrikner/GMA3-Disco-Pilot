@@ -1,3 +1,8 @@
+// These transports use host networking. Never run as a default smoke test.
+if(process.env.DISCO_HARDWARE_TEST!== 'dj-native'){
+  console.log('Skipped host transport. Select an isolated target before opting in.')
+  process.exit(0)
+}
 // Isolated packaged Electron, loopback only. No lighting console or physical decks.
 import { _electron as electron } from 'playwright'
 import assert from 'node:assert/strict'
@@ -36,7 +41,7 @@ try {
   await page.evaluate(async () => {
     const name='Årets kväll'
     const session={name,fixtureGroups:[{maGroupName:'Wash',attributes:{rgb:true}}]}
-    const save = n=>window.electronAPI.profileSave({name:n,data:{session},overwrite:false})
+    const save = n=>window.electronAPI.profileSave({name:n,data:{version:3,session},overwrite:false})
     if (!(await save(name.normalize('NFD'))).success) throw Error('Swedish setup failed')
     if ((await save(name)).success || (await save('../bad')).success) throw Error('Unsafe overwrite or path')
     if ((await window.electronAPI.profileLoad({name})).data.session.name !== name) throw Error('Name mismatch')

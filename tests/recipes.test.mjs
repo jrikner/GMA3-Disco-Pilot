@@ -194,7 +194,7 @@ test('an earlier build\'s presets (another palette, another slot) stay protected
   assert.equal(checkTargets({ ...dump, presets: [{ pool, no, name: 'DP Something else' }] }, targets).status, 'failed', 'any other name is foreign')
 })
 
-test('a compact build over a full one reads back as complete', async () => {
+test('a compact build over a full one rejects surplus cues on readback', async () => {
   const { splitParts, verifyPart } = await import('../src/ma3/buildParts.js')
   const compact = commandsOf({ ...sessions[0], show: { ...show, library: 'compact' } })
   const { parts } = splitParts(compact, { max: 100000 })
@@ -204,5 +204,5 @@ test('a compact build over a full one reads back as complete', async () => {
   const mat = compact.map((c) => c.match(/^Label MAtricks (\d+) "([^"]*)"$/)).filter(Boolean).map((m) => ({ no: Number(m[1]), name: m[2] }))
   const presets = compact.map((c) => c.match(/^Label Preset (\d+)\.(\d+) "([^"]*)"$/)).filter(Boolean).map((m) => ({ pool: Number(m[1]), no: Number(m[2]), name: m[3], d: 1 }))
   const after = { ...dump, seq: [...(dump.seq || []), ...seqs], mat, presets }
-  assert.deepEqual(verifyPart(part, { ...dump, seq: [...(dump.seq || []), ...seqs], mat, presets }, after), [])
+  assert.match(verifyPart(part, { ...dump, seq: [...(dump.seq || []), ...seqs], mat, presets }, after).join(" "),/500 of .+ cues/)
 })

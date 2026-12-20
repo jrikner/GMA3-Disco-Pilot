@@ -20,6 +20,14 @@ let connectionId = 0 // changes on every connect, so checks made on an older con
 let building = false
 let connecting = false
 let lastReply = null
+let route = {}
+export function invalidateDestination() {
+  connectionId++
+  ready=false
+  lastReply=null
+  route={}
+  notify()
+}
 
 export function beginBuild() {
   if (!ready || building || connecting) return null
@@ -78,7 +86,8 @@ export async function connect({ host, port, prefix = DEFAULT_OSC_PREFIX }) {
   sentCount = 0
   localAddresses = []
   ready = false
-  connectionId += 1
+  const id = ++connectionId
+  route={}
   if (!api()?.oscConnect) {
     lastError = 'Console link needs the desktop app.'
     notify()
@@ -94,7 +103,9 @@ export async function connect({ host, port, prefix = DEFAULT_OSC_PREFIX }) {
   } finally {
     connecting = false
   }
+  if (id!==connectionId) return {success:false,error:'Destination changed.'}
   ready = Boolean(result?.success)
+  if(ready) route={peer:result.peer,replyHost:result.replyHost,iface:result.iface}
   localAddresses = result?.localAddresses || []
   lastError = ready ? null : (result?.error || 'Could not open the OSC socket.')
   notify()
@@ -165,7 +176,7 @@ export function getLog() {
 }
 
 export function getStatus() {
-  return { ready, building, connecting, lastReply, sentCount, lastError, localAddresses, connectionId, ...settings }
+  return { ready, building, connecting, lastReply, sentCount, lastError, localAddresses, connectionId, ...settings,...route }
 }
 
 export function subscribe(listener) {

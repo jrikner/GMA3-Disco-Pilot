@@ -2,7 +2,7 @@ import { createLightingEngine } from './lightingEngine.js'
 import { buildShowPlan } from '../ma3/showPlan.js'
 import { createSendQueue } from '../osc/sendQueue.js'
 
-function rehearsalClock() {
+export function rehearsalClock() {
   let time = 0, id = 0
   const timers = new Map()
   return {
@@ -75,7 +75,7 @@ export function rehearsalTrace({ restraint, performance, includeManual = true, s
     },
   })
   engine.configure({ plan })
-  if (restraint !== undefined) engine.setPerformance({ ...performance, restraint })
+  if (restraint !== undefined && (restraint !== "off" || performance)) engine.setPerformance({ ...performance, restraint })
   engine.start()
   let previous
   for (let at = 0; at < duration; at += stepMs) {
@@ -98,8 +98,8 @@ export function rehearsalTrace({ restraint, performance, includeManual = true, s
   return { events, actions, dispatched, pictures, peakQueueDepth }
 }
 
-function summarize(restraint, performance) {
-  const { events, dispatched, pictures, peakQueueDepth } = rehearsalTrace({ restraint, performance, includeManual: !performance })
+function summarize(restraint, performance, plan) {
+  const { events, dispatched, pictures, peakQueueDepth } = rehearsalTrace({ restraint, performance, plan, includeManual: false })
   let automaticHits = 0, strobeStarts = 0, strobeMs = 0
   const open = new Map()
   for (const { action, at, manual } of dispatched) {
@@ -130,7 +130,7 @@ function summarize(restraint, performance) {
     previous = snapshot
   }
   return {
-    restraint, automaticHits, strobeStarts, strobeMs, layerChanges,
+    restraint, manualHits:dispatched.filter(e=>e.manual && e.action==="on:hit").length, automaticHits, strobeStarts, strobeMs, layerChanges,
     longestHoldMs: Math.max(longestHoldMs, duration - since),
     peakQueueDepth, oldestDispatchMs: Math.max(0, ...dispatched.map(d => d.age)),
     unresolvedEffects: open.size,
@@ -138,6 +138,6 @@ function summarize(restraint, performance) {
   }
 }
 
-export function compareRestraint(performance) {
-  return ['off', 'moderate', 'high'].map(r => summarize(r, performance))
+export function compareRestraint(performance,plan) {
+  return ['off', 'moderate', 'high'].map(r => summarize(r, performance,plan))
 }

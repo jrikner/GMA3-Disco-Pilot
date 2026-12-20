@@ -1,3 +1,8 @@
+// These transports use host networking. Never run as a default smoke test.
+if(process.env.DISCO_HARDWARE_TEST!== 'dante-native'){
+  console.log('Skipped host transport. Select an isolated target before opting in.')
+  process.exit(0)
+}
 import {assertPlaybackFits} from './playbackFit.mjs'
 // Packaged Electron, temporary settings. Replace the network and Bonjour at
 // the system boundary. The receiver, IPC, worklet and analysis run unmodified.

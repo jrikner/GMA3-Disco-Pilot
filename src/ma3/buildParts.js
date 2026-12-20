@@ -1,3 +1,4 @@
+import { evidenceProblem, expectedRecipes } from './recipeEvidence.js'
 /**
  * Build in parts — a long build script is sent as several Preview blocks, split
  * only between the objects it stores, with a console read between them.
@@ -84,7 +85,7 @@ function expected(segment) {
     const name = segment.lines.map((c) => c.match(new RegExp(`^Label ${d.replace('.', '\\.')} "([^"]*)"$`))?.[1]).find(Boolean) ?? null
     return { ref: d, label: name }
   })
-  return { no, label, cues: stores.size, mats, lines, objects }
+  return { no, label, cues: stores.size, mats, lines, objects, recipe: expectedRecipes(segment.lines).get(no) }
 }
 
 const objectName = (dump, ref) => {
@@ -109,7 +110,7 @@ export function segmentComplete(segment, dump) {
     // A recipe line gets its MAtricks after its cue is stored: a cut in between leaves the count right and a line short.
     // A cue stored outside edit recipe mode (a toggle left on in Preview turns every one round) holds no lines.
     return Boolean(seq) && isOwnName(seq.name, want.label) && ['cues', 'mats', 'lines'].every((key) =>
-      Number.isSafeInteger(seq[key]) && seq[key] >= want[key])
+      Number.isSafeInteger(seq[key]) && seq[key] === want[key]) && !evidenceProblem(want, seq, dump)
   }
   return want.objects.every((o) => isOwnName(objectName(dump, o.ref), o.label) && (!o.ref.startsWith('Preset ') || hasPresetData(presetOf(dump, o.ref))))
 }
@@ -143,9 +144,7 @@ export function splitParts(commands, { max = BUILD_PART_MAX, skip = () => false 
 
 /**
  * The parts still to send. Skipped is only what an earlier attempt at these same commands saw pass its
- * read-back (`passed`: segment keys) and the fresh read still shows complete. The read counts cues and
- * recipe lines but cannot tell one preset reference from another, so a console that merely looks
- * complete (an older build with the same labels and counts) is never skipped.
+ * read-back (`passed`: segment keys) and the fresh read still shows the same recipes.
  */
 export function resumeParts(commands, dump, { passed = [], ...options } = {}) {
   const known = new Set(passed)
@@ -169,10 +168,14 @@ export function verifyPart(part, before, after) {
       const seq = (after.seq || []).find((s) => s.no === want.no)
       if (!seq || !isOwnName(seq.name, want.label)) problems.push(`Sequence ${want.no} is not there as "${want.label}".`)
       else if (!['cues', 'lines', 'mats'].every((key) => Number.isSafeInteger(seq[key]))) problems.push(`Sequence ${want.no} could not be counted. Check its cues and recipes.`)
-      // More cues than written is a bigger earlier build (full, then compact): only fewer is missing.
-      else if (seq.cues != null && seq.cues < want.cues) problems.push(`Sequence ${want.no} has ${seq.cues} of ${want.cues} cues.`)
-      else if (seq.lines != null && seq.lines < want.lines) problems.push(`Sequence ${want.no} has ${seq.lines} of ${want.lines} recipe lines.`)
-      else if (seq.mats != null && seq.mats < want.mats) problems.push(`Sequence ${want.no} has a MAtricks on ${seq.mats} of ${want.mats} recipe lines.`)
+
+      else if (seq.cues != null && seq.cues !== want.cues) problems.push(`Sequence ${want.no} has ${seq.cues} of ${want.cues} cues.`)
+      else if (seq.lines != null && seq.lines !== want.lines) problems.push(`Sequence ${want.no} has ${seq.lines} of ${want.lines} recipe lines.`)
+      else if (seq.mats != null && seq.mats !== want.mats) problems.push(`Sequence ${want.no} has a MAtricks on ${seq.mats} of ${want.mats} recipe lines.`)
+      else {
+        const problem = evidenceProblem(want, seq, after)
+        if (problem) problems.push(problem)
+      }
     } else {
       for (const o of want.objects) {
         if (!isOwnName(objectName(after, o.ref), o.label)) problems.push(`${o.ref} is not there as "${o.label}".`)
@@ -203,7 +206,7 @@ export function remainingTargets(targets, done) {
   return {
     ...targets,
     sequences: targets.sequences.filter(t => !done.has('seq:' + t.no)),
-    speedMasters: done.size ? [] : targets.speedMasters,
+    speedMasters: done.size ? targets.speedMasters.filter(t => t.binding) : targets.speedMasters,
     presets: targets.presets.filter(t => !done.has('def:Preset ' + t.no)),
     matricks: targets.matricks.filter(t => !done.has('def:MAtricks ' + t.no)),
   }
@@ -217,11 +220,12 @@ export function remainingTargets(targets, done) {
  * Returns `{ success, sent, error, preview?, parts, done, passed }`: `preview` when the console
  * is in Preview before anything was sent (the operator leaves it, then sends again); `passed` for the next attempt.
  */
-export async function sendInParts(commands, { readConsole, pause = async () => {}, max = BUILD_PART_MAX, pauseMs = BUILD_PART_PAUSE_MS, onPart = () => {}, passed = [], ...io }) {
+export async function sendInParts(commands, { readConsole, pause = async () => {}, max = BUILD_PART_MAX, pauseMs = BUILD_PART_PAUSE_MS, onPart = () => {}, onCheckpoint = async () => {}, checkedTargets, passed = [], ...io }) {
   let done = new Set(passed)
   const fail = (error, extra = {}) => ({ success: false, error, passed: [...done], ...extra })
-  const targets = scriptTargets(commands)
+  const targets = checkedTargets || scriptTargets(commands)
   const invalid = scriptProblems(commands)
+  if (!checkedTargets && targets.speedMasters.some(t => !t.label)) invalid.push('Speed master is missing its DP label or explicit binding.')
   if (invalid.length) return fail(invalid.join(' '), { sent: 0 })
   let read = await readConsole(commands)
   if (!read?.success) return fail(`The console could not be read just before sending, so nothing was sent.${read?.error ? ` ${read.error}` : ''}`, { sent: 0 })
@@ -237,7 +241,7 @@ export async function sendInParts(commands, { readConsole, pause = async () => {
   const verifyRemaining = () => {
     const changed = segments.find(s => done.has(s.key) && !segmentComplete(s, read.dump))
     if (changed) return [changed.key + ' changed since verification. Check Console again.']
-    if (done.size && targets.speedMasters.some(t => !isOwnName(read.dump.speed.find(m => m.no === t.no)?.name, t.label))) {
+    if (done.size && targets.speedMasters.some(t => t.label && !isOwnName(read.dump.speed.find(m => m.no === t.no)?.name, t.label))) {
       return ['Build speed masters changed. Check Console again.']
     }
     const check = checkTargets(read.dump, remainingTargets(targets, done))
@@ -251,10 +255,11 @@ export async function sendInParts(commands, { readConsole, pause = async () => {
     if (blocked.length) {
       return fail(`${name} was not sent: the console changed since the check. ${blocked.join(' ')}`, { sent, parts: parts.length, done: i })
     }
-    onPart(i, parts.length, sent, part.commands.length)
+    onPart(i, parts.length, sent, part.commands.length, segments.length - done.size, parts.reduce((n,p) => n + p.commands.length, 0))
     // EditRecipe is a toggle: a part cut short between the pair would leave edit recipe mode on.
     let mode = ''
     const sendOff = async (sentCount) => {
+      if (io.guardedExit) return io.guardedExit()
       if (part.commands.slice(0, sentCount).filter((c) => c === 'EditRecipe').length % 2) {
         // Not through `run`: after a Stop it sends nothing more. `send` goes out regardless, as Preview Off does.
         let left = false
@@ -285,9 +290,15 @@ export async function sendInParts(commands, { readConsole, pause = async () => {
     }
     for (const segment of part.segments) done.add(segment.key)
     read = after
+    const late = verifyRemaining()
+    if (late.length) return fail(late.join(' '), { sent, passed: [] })
+    await onCheckpoint(read.dump, [...done], done.size === segments.length)
   }
   const incompleteSegment = scriptSegments(commands).segments.find((s) => !segmentComplete(s, read.dump))
-  const missingMaster = targets.speedMasters.find(({ no, label }) => !isOwnName(read.dump.speed.find((m) => m.no === no)?.name, label))
+  const missingMaster = targets.speedMasters.find(({ no, label, binding }) => {
+    const actual = read.dump.speed.find(m => m.no === no)
+    return !actual || (binding ? actual.name !== binding.name : label && !isOwnName(actual.name, label))
+  })
   if (incompleteSegment || missingMaster) {
     return fail(`Final check failed for ${incompleteSegment?.key ?? 'speed master ' + missingMaster.no}. Check Console again.`, { sent, passed: [] })
   }

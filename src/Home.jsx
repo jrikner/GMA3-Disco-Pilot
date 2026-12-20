@@ -4,10 +4,13 @@ import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } fro
 import { clearRecording } from './dashboard/recorder.js'
 import { forgetOutputTrust, getOutputState, onOutputChange, output } from './engine/show.js'
 import useStore from './store/appState.js'
+import { wadaEnabled } from './ma3/colourPlan.js'
 import { buildRecipePlan } from './ma3/showPlan.js'
 import { programProblem } from './ma3/programGuard.js'
 import { recipeProblem } from './ma3/recipePolicy.js'
-import { compareSetups, validSetup } from './store/compareSetups.js'
+import { protectDraft, previousDraft } from './store/drafts.js'
+import { readProfile } from './store/validateSetup.js'
+import { compareSetups } from './store/compareSetups.js'
 import styles from './wizard/Wizard.module.css'
 import home from './Home.module.css'
 import WorkspaceBar, { Icon } from './WorkspaceBar.jsx'
@@ -26,6 +29,16 @@ export default function Home() {
   const { setScreen, setWizardStep, replaceSession, resetSession, session, startExample, osc } = useStore()
   const state = useSyncExternalStore(onOutputChange, getOutputState)
   const recovery = state.interrupted || state.pending.length > 0
+  const [path,setPath] = useState('')
+  const [previous,setPrevious] = useState(null)
+  const {profileName} = useStore()
+  const keepDraft=()=>{
+    try {
+      protectDraft(window.localStorage,session,profileName)
+      setPrevious(previousDraft(window.localStorage))
+      return true
+    } catch (e) { setError(e.message); return false }
+  }
   const [savedProfiles, setSavedProfiles] = useState([])
   const [selected, select] = useState(null)
   const [error, setError] = useState('')
@@ -38,9 +51,13 @@ export default function Home() {
     session.tonightContexts?.length || session.avoidColors?.length || session.emphasizeColors?.length)
   const name = session.name?.trim() || 'Untitled show'
   const refresh = () => window.electronAPI?.profileList?.().then((r) => {
-    if (r?.success) setSavedProfiles(r.profiles)
+    if (r?.success) { setSavedProfiles(r.profiles); setPath(r.path || '') }
   }).catch(e => setError(e.message))
-  useEffect(() => { refresh() }, [])
+  useEffect(() => {
+    refresh()
+    try { setPrevious(previousDraft(window.localStorage)) }
+    catch (e) { setError('Cannot recover the previous draft. '+e.message) }
+  }, [])
   useEffect(() => { if (selected) compare.current.showModal() }, [selected])
 
   const loadProfile = async (name) => {
@@ -48,8 +65,9 @@ export default function Home() {
     setError('')
     try {
       const r = await window.electronAPI.profileLoad({ name })
-      if (!r?.success || !validSetup(r.data?.session)) throw Error('Could not read this setup. Choose another copy. Your current show is unchanged.')
-      select({ name, session: r.data.session })
+      if (!r?.success) throw Error('Could not read this setup. Choose another copy. Your current show is unchanged.')
+      if (session !== useStore.getState().session) throw Error('The active setup changed. Compare again.')
+      select({ name, session: readProfile(r.data), before:session })
     } catch (e) { setError(e.message) }
     finally { setBusy(false) }
   }
@@ -57,6 +75,7 @@ export default function Home() {
   const edit = step => { setWizardStep(step); setScreen('wizard') }
   const newSetup = () => {
     if (!window.confirm('Replace the current setup? Save it first if you want to keep it.')) return
+    if (!keepDraft()) return
     clearTrust()
     resetSession()
     edit(0)
@@ -92,17 +111,24 @@ export default function Home() {
               onClick={next[2]}>{next[1]}</button>
           </div>
           {error && <p role="alert" className={home.error}>{error}</p>}
-          <h2>Show details</h2>
+          <h2>Application settings · this Mac</h2>
           <div className={home.group}>
             <SummaryRow label="Console address" value={osc.host ? osc.host + ':' + osc.port : 'Not set'} open={() => edit(0)} />
-            <SummaryRow label="Fixture groups" value={groups.length ? groups.map(g => g.maGroupName).join(', ') : 'None added'} open={() => edit(1)} />
-            <SummaryRow label="Colour preferences" value={session.show?.wada?.enabled && !session.show?.stageProgram ? 'Wada' : avoid || prefer ? prefer + ' preferred, ' + avoid + ' avoided' : 'Default'} open={() => edit(2)} />
             {window.electronAPI?.danteInterfaces && !recovery && <SummaryRow label="Dante input"
               value={route ? (route.device || route.name || route.group) + ' · ' + channelLabel(route) : 'Choose device and channels'}
               open={()=>setEditDante(true)} />}
+          </div>
+          <p className={styles.hint}>Audio devices, monitoring and network preferences stay on this Mac.</p>
+          <h2>Show settings · {profileName || 'Current draft'}</h2>
+          <div className={home.group}>
+            <SummaryRow label="Fixture groups" value={groups.length ? groups.map(g => g.maGroupName).join(', ') : 'None added'} open={() => edit(1)} />
+            <SummaryRow label="Colour preferences" value={wadaEnabled(session.show) ? 'Wada' : avoid || prefer ? prefer + ' preferred, ' + avoid + ' avoided' : 'Default'} open={() => edit(2)} />
             <SummaryRow label="Genre priority" value={priority ? priority + ' selected' : 'All genres equal'} open={() => edit(3)} />
             <SummaryRow label="Last build" value={session.builtAt ? new Date(session.builtAt).toLocaleString() : 'Not built'} open={() => edit(4)} />
           </div>
+          <p className={styles.hint}>Save Setup writes fixtures, routing, recipes, calibration and musical preferences to a named file.</p>
+          <h2>Live controls · current run</h2>
+          <p className={styles.hint}>Open the dashboard to adjust energy, overrides and temporary effects. Use Tools to keep a design in the show.</p>
           <h2>{built ? 'Example' : 'Offline rehearsal'}</h2>
           <div className={home.group}>
             {hasSession && !recovery && !built && <div className={home.row}>
@@ -120,6 +146,9 @@ export default function Home() {
                 }}>Try Band Example</button>
             </div>
           </div>
+          {path && <p className={styles.hint} style={{overflowWrap:'anywhere'}}>Setup folder · {path}</p>}
+          {previous && <button className={styles.btnSecondary} disabled={busy || recovery}
+            onClick={()=>select({...previous,before:session})}>Compare previous draft</button>}
           {savedProfiles.length > 0 && <div className={home.files}>
             <label htmlFor="saved-setups">Saved setups</label>
             <select id="saved-setups" disabled={busy || recovery} aria-label="Open a saved setup" value=""
@@ -142,12 +171,13 @@ export default function Home() {
                 <tr key={field}><td>{field}</td><td>{a}</td><td>{b}</td></tr>)}</tbody>
             </table>
           </div>}
-          <p>Opening replaces the current setup. The console address and audio input stay on this computer.</p>
+          <p>Opening keeps the current setup as a recoverable draft. The console address and audio input stay on this computer.</p>
           <div className={home.buttons}>
             <button className={styles.btnSecondary} onClick={() => compare.current.close()}>Cancel</button>
             <button className={styles.btnPrimary} onClick={() => {
+              if (session !== selected.before || !keepDraft()) { compare.current.close(); return }
               clearTrust()
-              replaceSession(selected.session)
+              replaceSession(selected.session, selected.draft ? null : selected.name)
               rehearsal()
             }}>Open in rehearsal</button>
           </div>

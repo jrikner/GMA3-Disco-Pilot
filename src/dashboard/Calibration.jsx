@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react'
-import { adjustmentRange, references, referenceValues, rigKey } from '../engine/calibration.js'
+import { adjustmentRange, normalizeCalibration, references, referenceValues, rigKey } from '../engine/calibration.js'
 import { DIMMER_POOL, MOVEMENT_POOL } from '../engine/looks.js'
 import { getOutputState } from '../engine/show.js'
 import useStore from '../store/appState.js'
@@ -68,6 +68,8 @@ function adjust(key, value, direction) {
 export default function Calibration({ visible, session, plan, saved, control, showLocked }) {
   const [index, select] = useState(1)
   const [history, setHistory] = useState([])
+  const binding=rigKey(session)
+  useEffect(()=>{setHistory([]);report('')},[binding])
   const [status, report] = useState('')
   if (!visible) return null
   const movement = plan.sequences.movement != null
@@ -109,6 +111,11 @@ export default function Calibration({ visible, session, plan, saved, control, sh
     </div>
     <p>Adjust a reference to teach it, or keep its current values. Disco Pilot estimates the rest. {control.example ? 'Changes last until you exit the example.' : 'Save when ready.'}</p>
     {inactive && <p data-status="warning">Rig changed or calibration unreadable. Defaults are active. Teach this rig or reset to clear the old settings.</p>}
+    {inactive && normalizeCalibration(session.calibration) && <details>
+      <summary>Review suspended calibration</summary>
+      {session.calibration.points.map((point,i)=>point && <p key={i}>{references[i].name} · {point.size}% · {point.rate}× · {point.depth}% depth</p>)}
+      <button onClick={()=>edit(session.calibration.points)}>Preview on this rig</button>
+    </details>}
     {!movement && <p>Dimmer only · no movement layer in this setup.</p>}
     <div className={styles.steps}>
       {references.map(({name}, i) => {

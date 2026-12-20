@@ -1,3 +1,4 @@
+import { programGroups } from '../engine/composition.js'
 import React, { useId, useState } from 'react'
 import { BEAM_POOL, COLOUR_POOL, DIMMER_POOL, MOVEMENT_POOL } from '../engine/looks.js'
 import { colourEntryColors, colourIndex, positionList } from '../ma3/showPlan.js'
@@ -86,6 +87,8 @@ function Look({ name, choice, change, session, phase }) {
         <span>{layers.dimmer ? `${layers.dimmer.measure} beat${layers.dimmer.measure === 1 ? '' : 's'} per dimmer cycle` : 'Steady intensity'}</span>
       </header>
       <Stage layers={layers} session={session} phase={phase} />
+      <p>Creative study · {layers.position?.label || 'position muted'}. Saved aim references, independent of this sketch</p>
+      {programGroups(session).groups.map(g=><p key={g.maGroupName}>{g.maGroupName} · {(g.attributes?.pt && (session.show?.groupPositions?.[g.maGroupName] ?? session.show?.positionPreset)) || 'no aim'}</p>)}
       {Object.entries(pools).map(([key, pool]) => (
         <div key={key} className={styles.row}>
           <label>

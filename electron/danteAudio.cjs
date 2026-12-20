@@ -112,7 +112,7 @@ function createStream(route, audio, onPacket) {
     const offset = packet.readUInt32BE(5)
     if (offset >= sampleRate) return false
     const elapsed = now - lastTime
-    let gap = 0
+    let gap = 0, broken = false
     if (elapsed >= STALE_MS) {
       // A restarted transmitter may have a new clock. Discard partial audio.
       if (seconds === lastSecond && offset + frames === nextOffset) return false
@@ -122,6 +122,7 @@ function createStream(route, audio, onPacket) {
       // whose final samples lie in the following second.
       gap = ((seconds - lastSecond) | 0) * sampleRate + offset - nextOffset
       if (gap < 0) return false
+      broken = gap > 0
       if (gap > blockFrames) {
         filled = 0
         gap = 0
@@ -150,7 +151,7 @@ function createStream(route, audio, onPacket) {
       energy+=mono*mono
       append(mono * scale)
     }
-    onPacket(peakA * scale, peakB * scale, peak * scale,energy*scale*scale,frames)
+    onPacket(peakA * scale, peakB * scale, peak * scale,energy*scale*scale,frames,broken)
     return true
   }
 }
@@ -160,18 +161,19 @@ function createDanteReceiver({
   listInterfaces = interfaces, now = () => performance.now(),
   every = setInterval, cancel = clearInterval,
 }) {
-  let active
+  let active, cleanup
   function close(reason) {
     const current = active
-    if (!current) return
+    if (!current) return cleanup
     active = null
     if (current.timer != null) cancel(current.timer)
-    current.flow?.stop()
+    cleanup=current.flow?.stop()
     try { current.socket.close() } catch { /* socket never bound */ }
     if (!current.ready) current.reject(Error(reason))
+    return cleanup
   }
   function stop() {
-    close('Dante input cancelled.')
+    return close('Dante input cancelled.')
   }
 
   async function start(config) {
@@ -192,10 +194,13 @@ function createDanteReceiver({
         ...route, channels:route.secondChannel ? 2 : 1, channel:1,
         secondChannel:route.secondChannel ? 2 : null, framesPerPacket:route.fpp[0],
       } : route
+      let blocks=0, discontinuity=false, since=now()
       let packets=0, interval=0, peak=0, a=0, b=0, power=0, count=0
       const receive = createStream(layout, samples => {
+        blocks++
         if (active === session) onAudio?.(samples)
-      }, (left,right,mix,energy,frames) => {
+      }, (left,right,mix,energy,frames,broken) => {
+        discontinuity ||= broken
         power+=energy
         count+=frames
         packets++
@@ -238,7 +243,13 @@ function createDanteReceiver({
             } catch (error) { return fail(error) }
           }
           if (onLevel) {
-            onLevel({packets,interval,peak,a,b,rms:count?Math.sqrt(power/count):0})
+            const health = time-last >= STALE_MS ? 'dropout' :
+              discontinuity || !blocks || count < (time-since)*route.sampleRate*0.0008 ? 'incomplete' :
+              peak === 0 ? 'silence' : 'delivered'
+            onLevel({packets,interval,peak,a,b,rms:count?Math.sqrt(power/count):0,health,blocks})
+            since=time
+            blocks=0
+            discontinuity=false
             interval=peak=a=b=power=count=0
           }
           if (receiving && time - last >= STALE_MS) {

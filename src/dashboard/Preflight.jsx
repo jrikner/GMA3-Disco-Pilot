@@ -39,6 +39,8 @@ export default function Preflight({session, control}) {
       <th scope="row">{name}</th><td data-status={status}>{status}</td><td>{detail}</td>
     </tr>)}</tbody></table>
     {problem && <p role="alert">{problem}</p>}
-    <p>Takeover disarms automatic output and releases tracked effects. Ordinary looks can remain on the desk.</p>
+    <p>Take Over stops automation immediately and requests a one-second release of all Disco Pilot playback.
+      Shorter effect limits still apply. Other desk playback and shared speed masters stay in place.
+      Check the desk if release is unconfirmed.</p>
   </>
 }

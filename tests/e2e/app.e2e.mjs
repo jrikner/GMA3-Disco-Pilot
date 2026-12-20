@@ -239,7 +239,8 @@ try {
   assert.equal(await generated.isChecked(), true)
   assert.equal(await send.isDisabled(), true, 'build needs a console check')
 
-  const advanced = page.getByText(/Advanced: sequence numbers/)
+  await page.getByText(/Colour and position presets ·/).click()
+  const advanced = page.getByText(/Recipe script and Lua export ·/)
   await advanced.click()
   const script = page.getByLabel('Build script')
   assert.equal(await script.isEditable(), false)
@@ -266,7 +267,8 @@ try {
   const exported = [...files[0].content.matchAll(/^\s*checkedCmd\('(.*)'\)$/gm)].map(match => match[1])
   assert.ok(exported.includes('At Preset 4.3') && exported.includes('At Preset 2.1'))
   assertRecipeCues(exported, ['4.3', '2.1'])
-  const layoutSettings = page.getByText(/Advanced: numbers, plugin files/)
+  await page.getByText('Console layout and plugin',{exact:true}).click()
+  const layoutSettings = page.getByText('Layout history and plugin files',{exact:true})
   await layoutSettings.click()
   const exportLayout = page.getByRole('button', { name: /Export Plugin Files/ })
   await exportLayout.click()
@@ -303,6 +305,7 @@ try {
   await advanced.click()
   assert.equal(await send.isDisabled(), true, 'changing preset references requires a new check')
   if (protectedRun) {
+    await page.getByText(/Show options ·/).click()
     await page.getByLabel('Build from the saved stage map').check()
     await page.getByText('Included groups · Movers',{exact:true}).waitFor()
     assert.equal(await page.getByLabel('Build script').isEditable(), false)

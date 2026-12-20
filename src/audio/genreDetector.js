@@ -885,3 +885,17 @@ export function useGenreModelForTest({ predict, labels }) {
 export function tapGenreLogitsForTest(fn) {
   logitsTap = fn
 }
+
+// Dedicated offline qualification entry. Never loaded by the operator UI.
+export async function inferCalibrationSignal() {
+  if (callback || isAnalysisRunning) throw Error('Stop capture before checking offline inference')
+  await loadDetector()
+  if (detectorStatus.reason!=='ready') throw Error(detectorStatus.detail)
+  const samples = Float32Array.from({length:currentSampleRate*MODEL_WINDOW_SECONDS},(_,i)=>{
+    const t=i/currentSampleRate
+    return .25*Math.sin(2*Math.PI*110*t)+.5*Math.exp(-20*(t%.5))*Math.sin(2*Math.PI*55*t)
+  })
+  const values=await predictMaest(samples)
+  if (values.length!==519 || !values.every(Number.isFinite) || Math.max(...values)<=Math.min(...values)) throw Error('Invalid offline MAEST output')
+  return {backend:modelBackend,labels:values.length,top:modelLabels[values.indexOf(Math.max(...values))],scores:aggregateDiscogsScores(values)}
+}

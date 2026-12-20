@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  COLORS, TILES, applyPress, buildCommand, installCommands, parseBuilt, pluginSource, pressFromAllowed, statusCommand, tileStates,
+  COLORS, TILES, applyPress, buildCommand, installCommands, parsePreview, parseBuilt, pluginSource, pressFromAllowed, statusCommand, tileStates,
 } from '../src/ma3/liveLayout.js'
 
 const index = (id) => TILES.findIndex((t) => t.id === id)
@@ -70,9 +70,10 @@ test('the plugin survives the MA3 command line', () => {
   assert.ok(source.includes("local HOST, PORT = '10.0.0.5', 9124"))
   assert.throws(() => pluginSource({ host: 'x" Delete' }))
 
-  const commands = installCommands({ host: '10.0.0.5', config: { macroStart: 300, appearanceStart: 400, layout: 12 } })
+  const token='a'.repeat(32)
+  const commands = installCommands({ host: '10.0.0.5', id:token,record:parsePreview('plan 1 2 12 300 400',{token}),config:{token},show:'practice' })
   for (const command of commands) assert.ok(command.length <= 1500, `${command.length} characters`)
-  assert.match(commands.at(-1), /build 300 400 12/)
+  assert.match(commands.join(''), /9124 300 400 12/)
   assert.ok(!commands.join('').includes('Delete Plugin'))
   assert.ok(commands.join('').includes('File already exists'))
   assert.equal(buildCommand(), 'Plugin DiscoPilotDinner "build 901 901 0"')

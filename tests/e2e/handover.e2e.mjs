@@ -1,73 +1,19 @@
 /** Muted local-only Band / DJ handover test. Build first with npx vite build. */
 import assert from 'node:assert/strict'
-import { chromium } from 'playwright'
-import { preview } from 'vite'
-import { recipeFixture } from './recipeFixture.mjs'
+import { recipeFixture, simulateDesk, testRenderer } from './recipeFixture.mjs'
 
 const session = {
-  name: 'Handover',
+  name: 'Handover', show:{positionPreset:'2.1'},
   fixtureGroups: [{ id: 'one', fixtureType: 'Moving head', maGroupName: 'Heads', attributes: { rgb: true, pt: true } }],
   tonightContexts: ['edm'], actions: {},
 }
 const fixture = recipeFixture(session, 'rehearsal')
-const server = await preview({
-  build: { outDir: process.env.E2E_DIST || 'dist' },
-  preview: { host: '127.0.0.1', port: 0 }, logLevel: 'error',
-})
-const browser = await chromium.launch({
-  executablePath: process.env.E2E_CHROMIUM || undefined,
-  args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--disable-webgl', '--mute-audio'],
-})
+const {page,start,close}=await testRenderer(process.argv[2])
 try {
-  const page = await browser.newPage({ viewport: { width: 1024, height: 700 } })
   page.setDefaultTimeout(7500)
   const errors = []
   page.on('pageerror', e => errors.push(e.message))
-  await page.route('**/*', route => {
-    if (new URL(route.request().url()).origin === new URL(server.resolvedUrls.local[0]).origin) return route.continue()
-    return route.abort()
-  })
-  await page.addInitScript(({ session, fixture }) => {
-    if (!localStorage.getItem('disco-pilot')) localStorage.setItem('disco-pilot', JSON.stringify({
-      version: 2, state: { session, osc: { host: '127.0.0.1', port: 8000, prefix: '' } },
-    }))
-    for (const [k,v] of Object.entries(fixture.storage)) localStorage.setItem(k,v)
-    window.calls = []
-    const listeners = new Set()
-    const reply = (address, args) => setTimeout(() => {
-      for (const listener of listeners) listener({ address, args, from: '127.0.0.1' })
-    }, 10)
-    // Match the Lua reader's chunk size, including preset reference lists.
-    const chunks = JSON.stringify(fixture.dump).match(/.{1,1200}/g)
-    window.electronAPI = {
-      oscConnect: async () => ({ success: true, localAddresses: ['127.0.0.1'] }),
-      oscStartReceive: async () => ({ success: true }),
-      onOscReceived(fn) { listeners.add(fn); return () => listeners.delete(fn) },
-      oscSend: async ({ address, args }) => {
-        const cmd = args[0]
-        window.calls.push({ address, cmd })
-        const ping = cmd.match(/p\('\/dp\/ping'\)\.\.p\(',ssss'\)\.\.p\('(\w+)'\)/)
-        const read = cmd.match(/f\('[^']+',\d+,'(\w+)'/)
-        if (ping) reply('/dp/ping', [ping[1], '2.5.1.1', 'false', 'rehearsal'])
-        if (read) {
-          const respond = () => chunks.forEach((chunk, i) =>
-            reply('/dp/import', [read[1], i + 1, chunks.length, chunk]))
-          if (window.delayRead) window.lateReply = respond
-          else respond()
-        }
-        if (window.delayAccent && cmd === 'Off Sequence 908') {
-          window.accentPending = true
-          await new Promise(resolve=>setTimeout(resolve,300))
-          window.accentPending = false
-          window.accentDone = true
-        }
-        if (window.failOff && cmd === 'Off Sequence 908') return { success: false, error: 'Test release failed' }
-        return { success: true }
-      },
-      onMicrophonePermission: () => () => {},
-      profileList: async () => ({ success: true, profiles: [] }),
-    }
-  }, { session, fixture })
+  await page.addInitScript(simulateDesk,{session,fixture})
   async function capture(name) {
     if (process.env.E2E_SHOTS) await page.screenshot({path:process.env.E2E_SHOTS+'/'+name+'.png'})
   }
@@ -94,19 +40,19 @@ try {
     await verify()
     await click('ARM')
     await button('DISARM').waitFor()
-    await page.evaluate(() => { window.whiteStart = window.calls.length })
+    await page.evaluate(() => { window.whiteStart = window.events.length; window.hit=JSON.parse(localStorage.getItem('disco-pilot')).state.session.buildInventory.targets.sequences.find(s=>s.label==='DP Hit').no })
     await click('All White')
-    await page.waitForFunction(() => window.calls.slice(window.whiteStart).some(c => c.cmd === 'On Sequence 908'))
+    await page.waitForFunction(() => window.events.slice(window.whiteStart).includes('On Sequence '+window.hit))
   }
 
-  await page.goto(server.resolvedUrls.local[0])
+  await start()
   await click('Rehearse Handover')
   await click('Band')
   await capture('band')
   await click('Tools')
   for (const name of ['No automatic flash','No automatic strobe']) await page.getByLabel(name,{exact:true}).check()
   await click('Compare synthetic passage')
-  await page.getByText('Current design settings · automatic actions only').waitFor()
+  await page.getByText(/0 automatic hits · 0 strobes [(]0 ms[)]/).nth(2).waitFor()
   assert.equal(await page.getByText(/0 automatic hits · 0 strobes [(]0 ms[)]/).count(),3)
   await capture('safe-compare')
   await page.getByLabel('No automatic flash',{exact:true}).uncheck()
@@ -114,6 +60,7 @@ try {
   await page.getByLabel('No automatic flash',{exact:true}).check()
   await click('Save to setup')
   await click('Close')
+  assert.deepEqual(await page.evaluate(()=>window.bad),[])
   await page.reload()
   await click('Rehearse Handover')
   await page.getByText('Rehearsal · Offline',{exact:true}).waitFor()
@@ -124,12 +71,13 @@ try {
   await click('Tools')
   await click('Audition')
   await page.keyboard.press('Escape')
-  await page.waitForFunction(() => document.activeElement?.textContent === 'Tools')
+  await page.waitForFunction(()=>document.activeElement?.hasAttribute('data-output-status'))
   for (const name of ['Preview blackout','End preview blackout']) {
     await click('Tools')
     const dialog = page.getByRole('dialog')
-    await dialog.getByText('Use the desk for blackout',{exact:true}).waitFor()
+    await dialog.getByText('Use the desk for output',{exact:true}).waitFor()
     await dialog.getByRole('button',{name,exact:true}).click()
+    await click('Close')
     assert.deepEqual(await calls(), [])
   }
   await page.getByText('Return preview settings').waitFor()
@@ -162,15 +110,7 @@ try {
   }
   await verify()
   await page.evaluate(()=>{
-    const send = window.electronAPI.oscSend
-    window.electronAPI.oscSend = async msg => {
-      const reply = await send(msg)
-      if(msg.args[0].includes('assert(load(s)) f(')) {
-        window.electronAPI.oscSend = send
-        await new Promise(resolve=>setTimeout(resolve,10300))
-      }
-      return reply
-    }
+    window.stallRead=true
     window.lateReply = null
   })
   await click('ARM')
@@ -208,9 +148,9 @@ try {
   await page.evaluate(()=>{window.delayAccent=false})
   await click('Close')
   console.log('Unapplied design edit preserved across a timed Accent release')
-  await page.evaluate(() => { window.whiteStart = window.calls.length })
+  await page.evaluate(() => { window.whiteStart = window.events.length; window.hit=JSON.parse(localStorage.getItem('disco-pilot')).state.session.buildInventory.targets.sequences.find(s=>s.label==='DP Hit').no })
   await click('All White')
-  await page.waitForFunction(() => window.calls.slice(window.whiteStart).some(c => c.cmd === 'On Sequence 908'))
+  await page.waitForFunction(() => window.events.slice(window.whiteStart).includes('On Sequence '+window.hit))
   await click('Tools')
   await click('Audition')
   await page.getByText(/Output armed · rehearsal/).waitFor()
@@ -218,19 +158,20 @@ try {
   await capture('armed-audition')
   await click('Close')
   await listen()
-  await page.waitForFunction(() => window.calls.at(-1)?.cmd === 'Off Sequence 908')
+  await page.waitForFunction(() => window.events.at(-1)==='check')
   const after = await calls()
-  assert.deepEqual(after.filter(c => /^(On|Off) Sequence 908$/.test(c)).slice(-2), ['On Sequence 908', 'Off Sequence 908'])
+  assert.deepEqual(await page.evaluate(()=>window.events.slice(-2)),['stop','check'])
   await capture('listen-only')
   await click('Tools')
   await click('Audition')
   await page.keyboard.press('Escape')
-  await page.waitForFunction(() => document.activeElement?.textContent === 'Tools')
+  await page.waitForFunction(()=>document.activeElement?.hasAttribute('data-output-status'))
   for (const name of ['Preview blackout','End preview blackout']) {
     await click('Tools')
     const dialog = page.getByRole('dialog')
-    await dialog.getByText('Use the desk for blackout',{exact:true}).waitFor()
+    await dialog.getByText('Use the desk for output',{exact:true}).waitFor()
     await dialog.getByRole('button',{name,exact:true}).click()
+    await click('Close')
     assert.deepEqual(await calls(), after)
   }
   await page.getByText('Return preview settings').waitFor()
@@ -258,14 +199,18 @@ try {
   await click('Tools')
   await page.getByRole('dialog').getByRole('button',{name:'Take Over',exact:true}).click()
   await page.getByText('Listen Only',{exact:true}).waitFor()
+  assert.deepEqual(await page.evaluate(()=>window.bad),[])
   await page.reload()
   await click('Rehearse Handover')
   assert.equal(await button('Band').getAttribute('aria-pressed'),'true')
   assert.equal(await button('ARM').isDisabled(),true)
   assert.deepEqual(await calls(),[])
   assert.deepEqual(errors, [])
+  assert.deepEqual(await page.evaluate(()=>window.bad),[])
   console.log('Offline Band / DJ handover passed')
+} catch(error) {
+  console.error((await page?.locator('body').innerText())?.slice(-1700),await page?.evaluate(()=>[window.bad,window.events.slice(-10)]))
+  throw error
 } finally {
-  await browser.close()
-  await server.close()
+  await close()
 }

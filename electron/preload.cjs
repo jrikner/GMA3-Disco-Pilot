@@ -1,6 +1,7 @@
 const { contextBridge, ipcRenderer } = require('electron')
 
 contextBridge.exposeInMainWorld('electronAPI', {
+  isolated: process.argv.includes('--disco-isolated'),
   requestMicrophone: () => ipcRenderer.invoke('audio:microphone'),
   danteOutput: () => ipcRenderer.invoke('dante:output'),
   danteInterfaces: () => ipcRenderer.invoke('dante:interfaces'),
@@ -21,7 +22,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   djInterfaces: () => ipcRenderer.invoke('djlink:interfaces'),
   djStart: (address, generation) => ipcRenderer.invoke('djlink:start', address, generation),
   djStop: generation => ipcRenderer.invoke('djlink:stop', generation),
-  djTracks: (enabled, generation) => ipcRenderer.invoke('djlink:tracks', enabled, generation),
+  djTracks: (enabled, generation, number, load) => ipcRenderer.invoke('djlink:tracks', enabled, generation, number, load),
   onDjTrack: cb => {
     const listener = (_, state) => cb(state)
     ipcRenderer.on('djlink:track', listener)

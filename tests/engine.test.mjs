@@ -14,7 +14,7 @@ const plan = buildShowPlan({
     { maGroupName: 'Movers', attributes: { pt: true, rgb: true } },
     { maGroupName: 'Pars', attributes: { rgb: true } },
   ],
-  show: { library: 'compact' },
+  show: { library: 'compact', positionPreset:'2.1' },
 })
 
 function rig({ random = () => 0, createSections, ...config } = {}) {

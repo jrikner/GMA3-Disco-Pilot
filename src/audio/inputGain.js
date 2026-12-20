@@ -5,10 +5,25 @@ export const maxInputGain=id=>id===DANTE_INPUT ? 64 : 8
 export const clampInputGain=(value,id)=>Number.isFinite(value)
   ? Math.min(maxInputGain(id),Math.max(MIN_INPUT_GAIN,value)) : 1
 
+// Persist the manual setting and switch the effective gain in the same store
+// write. A restart during Auto must never turn its last adjustment into Manual.
+export function gainModePatch(state, enabled) {
+  const autoInputGain = Boolean(enabled)
+  if (state.audioDeviceId !== DANTE_INPUT) return {autoInputGain}
+  const current = clampInputGain(state.inputGain, DANTE_INPUT)
+  if (autoInputGain) return {
+    autoInputGain, inputGain: Math.min(32, current),
+    manualInputGain: state.autoInputGain ? state.manualInputGain ?? current : current,
+  }
+  return {autoInputGain, inputGain: state.autoInputGain
+    ? clampInputGain(state.manualInputGain ?? current, DANTE_INPUT) : current}
+}
+
 // Use unamplified network samples. Never chase pauses or the noise floor.
 // Leave 6 dB for transients and limit upward steps to 6 dB per window.
 export function danteGainTarget(levels,current) {
-  if(levels.length<20)return current
+  current=Math.min(32,current)
+  if(levels.length<20 || levels.some(l=>!l.interval || l.health && l.health!=='delivered'))return current
   const peak=Math.max(...levels.map(l=>l.peak))
   if(!Number.isFinite(peak))return current
   if(peak*current>0.95)return Math.max(MIN_INPUT_GAIN,0.65/peak)

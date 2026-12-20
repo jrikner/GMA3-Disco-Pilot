@@ -162,3 +162,19 @@ test('a saved palette can follow audio sections on a track without phrase analys
   assert.equal(look.layers.movement.form,saved.movement)
   assert(!look.inDrop)
 })
+
+test('independent movement and dimmer MAtricks round trip through capture, storage and emitted cues',()=>{
+  const {step,sent}=rehearsal()
+  const shown=step('verse',null,{look:saved})
+  const split=captureLook({...shown,shownMatricks:{movement:'spread',dimmer:'unison'}})
+  assert.deepEqual(split,{...saved,variant:'spread',dimmerVariant:'unison'})
+  const db=new Map(),storage={getItem:k=>db.get(k),setItem:(k,v)=>db.set(k,v)}
+  editLooks(storage,key,split)
+  sent.length=0
+  const next=step('verse',null,{load:'next',look:readLooks(storage)[key]})
+  assert.deepEqual(captureLook(next),split)
+  assert.ok(sent.includes('movement:drift:spread'),sent.join(','))
+  assert.ok(sent.includes('dimmer:pulse:unison'),sent.join(','))
+  assert.throws(()=>editLooks(storage,key,{...split,dimmerVariant:'unknown'}))
+  assert.notEqual(memoryKey(setup,key),memoryKey({...setup,show:{...setup.show,library:'full'}},key))
+})

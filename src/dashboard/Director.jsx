@@ -32,8 +32,15 @@ export default function Director({enabled, mode, onChange}) {
     if (!cue) return
     running.current = null
     const current = engine.getState()
-    if (cue.hold && current.hold) engine.setHold(false)
-    if (!cue.hold && current.performance === cue.applied) engine.setPerformance({trims:cue.before.trims,energy:cue.before.energy})
+    const edits=engine.editVersions()
+    const untouched=k=>edits[k]===cue.edits[k]
+    if (cue.hold && untouched('$hold') && current.hold) engine.setHold(false)
+    if (!cue.hold) {
+      const trims=Object.fromEntries(Object.keys(cue.before.trims).filter(k=>untouched(k) && current.performance.trims[k]===cue.applied.trims[k] &&
+        cue.before.trims[k]!==cue.applied.trims[k]).map(k=>[k,cue.before.trims[k]]))
+      const energy=untouched('$energy') && current.performance.energy===cue.applied.energy ? cue.before.energy : current.performance.energy
+      engine.setPerformance({trims,energy})
+    }
     setActive(null)
     onChange()
   }
@@ -44,7 +51,7 @@ export default function Director({enabled, mode, onChange}) {
   },[active,next,next > now])
   useEffect(() => {
     if (active && (now >= active.until || stage.blackout || mode !== active.mode ||
-        active.applied !== stage.performance || (active.hold && !stage.hold))) end()
+        (active.hold && !stage.hold))) end()
   },[now,active,stage.blackout,mode,stage.performance,stage.hold])
 
   function start(label,signature=false) {
@@ -56,7 +63,7 @@ export default function Director({enabled, mode, onChange}) {
     if (current.hold) return
     if (hold) engine.setHold(true)
     const applied = hold ? current.performance : engine.setPerformance({trims:cues[label], ...('energy' in cues[label] ? {energy:'balanced'} : {})})
-    running.current = {label:signature ? name : label, before:current.performance, applied, hold, until:t+16000, mode}
+    running.current = {label:signature ? name : label, before:current.performance, edits:engine.editVersions(), applied, hold, until:t+16000, mode}
     if (signature) cooldown(t+120000)
     tick(t)
     setActive(running.current)
@@ -83,7 +90,7 @@ export default function Director({enabled, mode, onChange}) {
     : stage.hold ? 'Release Hold to run a cue.'
     : 'Apply a temporary change for 16 seconds, then return to the previous settings.'
   return <>
-    <PlaybackDetails title="Director cues" label={active ? active.label + ' · ' + Math.ceil((active.until-now)/1000) + 's' : 'Director cues'}>
+    <PlaybackDetails title="Director cues" label={active ? <><span className={styles.cueName} title={active.label}>{active.label}</span><b>{Math.ceil((active.until-now)/1000)}s</b></> : 'Director cues'}>
       {active && <button className={styles.btnSmall} onClick={end}>Undo {active.label} · {Math.ceil((active.until-now)/1000)}s</button>}
       <p>{hint}</p>
       <select aria-label="Director cue" value={choice} onChange={e => choose(e.target.value)}>
@@ -107,10 +114,16 @@ export default function Director({enabled, mode, onChange}) {
             <button className={styles.btnSmall} onClick={() => {choose(best);compare(false)}}>Select</button>
             <button className={styles.btnSmall} onClick={() => compare(false)}>Dismiss</button>
           </div>}</>}
-        <button className={styles.btnSmall} onClick={() => window.electronAPI?.fileSave({defaultName:'director.json',content:JSON.stringify(prefs),fileType:'json'})}>Export ratings</button>
+        <button className={styles.btnSmall} onClick={async () => {
+          try{
+            const r=await window.electronAPI?.fileSave({defaultName:'director.json',content:JSON.stringify(prefs),fileType:'json'})
+            report(r?.success?'Ratings saved to '+r.filePath:r?.canceled?'Save cancelled':(r?.error||'Save failed')+'. Retry Export ratings.')
+          }catch(e){report(e.message+'. Retry Export ratings.')}
+        }}>Export ratings</button>
         <button className={styles.btnSmall} onClick={() => save(false,ratings())}>Reset ratings</button>
       </>}
-      {message}
+      <span role="status">{message}</span>
+      {message.includes('unavailable') && <button onClick={()=>save(prefs.enabled,prefs.scores)}>Retry</button>}
     </PlaybackDetails>
   </>
 }

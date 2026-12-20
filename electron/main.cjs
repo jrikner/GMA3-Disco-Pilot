@@ -2,13 +2,14 @@ const { app, BrowserWindow, Menu, MenuItem, ipcMain, session, systemPreferences 
 const path = require('path')
 const { Client, Server } = require('node-osc')
 const { openReceive } = require('./oscReceive.cjs')
-const http = require('http')
-const https = require('https')
+const {audioOnly,trusted,validateAction,validateDjStart}=require('./boundary.cjs')
+const fetchJsonViaNode=require('./fixtureLookup.cjs')
+const isolated=process.env.DISCO_ISOLATED==='1'
 const fs = require('fs')
 const os = require('os')
 const { execFile } = require('child_process')
 
-const isDev = process.env.NODE_ENV === 'development' || !app.isPackaged
+const isDev = !app.isPackaged
 
 let mainWindow
 let oscClient = null
@@ -30,103 +31,17 @@ let microphonePermissionState = {
   error: null,
 }
 
-function fetchJsonViaNode(url, timeoutMs = 10000, redirectCount = 0) {
-  return new Promise((resolve, reject) => {
-    if (!url || typeof url !== 'string') {
-      reject(new Error('A valid URL string is required'))
-      return
-    }
-
-    const parsed = new URL(url)
-    const client = parsed.protocol === 'http:' ? http : https
-
-    const req = client.get(url, {
-      headers: {
-        'Accept': 'application/json,text/plain,*/*',
-        'User-Agent': 'GMA3-Disco-Pilot/1.0 (+https://github.com)',
-      },
-    }, (res) => {
-      const { statusCode = 0, headers } = res
-
-      if ([301, 302, 307, 308].includes(statusCode) && headers.location) {
-        res.resume()
-        if (redirectCount >= 5) {
-          reject(new Error(`Too many redirects while requesting ${url}`))
-          return
-        }
-        const nextUrl = new URL(headers.location, url).toString()
-        fetchJsonViaNode(nextUrl, timeoutMs, redirectCount + 1).then(resolve).catch(reject)
-        return
-      }
-
-      if (statusCode < 200 || statusCode >= 300) {
-        res.resume()
-        reject(new Error(`HTTP ${statusCode} from ${url}`))
-        return
-      }
-
-      const chunks = []
-      res.on('data', (chunk) => chunks.push(chunk))
-      res.on('end', () => {
-        try {
-          const raw = Buffer.concat(chunks).toString('utf8')
-          resolve(JSON.parse(raw))
-        } catch (error) {
-          reject(new Error(`Invalid JSON from ${url}: ${error.message}`))
-        }
-      })
-    })
-
-    req.setTimeout(timeoutMs, () => {
-      req.destroy(new Error(`Timeout fetching ${url}`))
-    })
-
-    req.on('error', reject)
-  })
-}
-
 function sendMicrophonePermissionState() {
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send('permissions:microphone', microphonePermissionState)
   }
 }
 
-function normalizeAppUrl(value = '') {
-  return typeof value === 'string' ? value.trim().toLowerCase() : ''
-}
-
-function isTrustedAppUrl(value = '') {
-  const normalized = normalizeAppUrl(value)
-  if (!normalized) return false
-
-  if (isDev) {
-    return normalized.startsWith('http://localhost:5173') || normalized.startsWith('http://127.0.0.1:5173')
-  }
-
-  return normalized === 'file://' || normalized.startsWith('file://')
-}
-
-function isTrustedAppRequest(webContents, details = {}) {
-  if (!mainWindow || mainWindow.isDestroyed()) return false
-  if (webContents !== mainWindow.webContents) return false
-
-  const candidateUrls = [
-    details.requestingOrigin,
-    details.securityOrigin,
-    details.embeddingOrigin,
-    details.requestingUrl,
-    typeof webContents.getURL === 'function' ? webContents.getURL() : '',
-  ]
-
-  if (candidateUrls.some(isTrustedAppUrl)) {
-    return true
-  }
-
-  if (!isDev) {
-    return candidateUrls.every((value) => !normalizeAppUrl(value))
-  }
-
-  return false
+function isTrustedAppRequest(webContents) {
+  if (!mainWindow || mainWindow.isDestroyed() || webContents!==mainWindow.webContents) return false
+  const expected=isDev ? process.env.DISCO_DEV_URL || 'http://localhost:5173' :
+    require('node:url').pathToFileURL(path.join(__dirname,'../dist/index.html')).href
+  return trusted(webContents.getURL(),expected)
 }
 
 function updateDeniedMicrophonePermission() {
@@ -156,8 +71,8 @@ function registerPermissionHandlers() {
   const permissionHandler = (webContents, permission, callback, details = {}) => {
     if (permission === 'media' || permission === 'audioCapture') {
       const trustedRequest = isTrustedAppRequest(webContents, details)
-      const allowed = trustedRequest && microphonePermissionState.granted !== false
-      if (trustedRequest && !allowed) {
+      const allowed = trustedRequest && audioOnly(details) && microphonePermissionState.granted !== false
+      if (trustedRequest && microphonePermissionState.granted === false) {
         updateDeniedMicrophonePermission()
       }
       callback(allowed)
@@ -170,8 +85,8 @@ function registerPermissionHandlers() {
   const permissionCheckHandler = (webContents, permission, requestingOrigin, details = {}) => {
     if (permission === 'media' || permission === 'audioCapture') {
       const trustedRequest = isTrustedAppRequest(webContents, { ...details, requestingOrigin })
-      const allowed = trustedRequest && microphonePermissionState.granted !== false
-      if (trustedRequest && !allowed) {
+      const allowed = trustedRequest && audioOnly(details) && microphonePermissionState.granted !== false
+      if (trustedRequest && microphonePermissionState.granted === false) {
         updateDeniedMicrophonePermission()
       }
       return allowed
@@ -247,7 +162,7 @@ function endTracks() {
   stopTracks = null
   return closingTracks
 }
-app.on('before-quit', () => stopListening())
+
 function stopListening() {
   endTracks()
   stopDj?.()
@@ -255,10 +170,10 @@ function stopListening() {
   djGeneration = null
 }
 function currentFrame(event) {
-  return mainWindow && !mainWindow.isDestroyed() && event.senderFrame === mainWindow.webContents.mainFrame
+  return isTrustedAppRequest(event.sender) && event.senderFrame === mainWindow.webContents.mainFrame
 }
-const stopDante = require('./danteIpc.cjs').registerDante(ipcMain, currentFrame)
-app.on('before-quit', stopDante)
+const stopDante = require('./danteIpc.cjs').registerDante(ipcMain, event=>!isolated && currentFrame(event))
+
 ipcMain.handle('audio:microphone', async event => {
   if (!currentFrame(event)) return false
   if (app.commandLine.hasSwitch('use-fake-device-for-media-stream')) return true
@@ -271,7 +186,9 @@ ipcMain.handle('djlink:stop', (event, generation) => {
   if (currentFrame(event) && generation === djGeneration) stopListening()
 })
 ipcMain.handle('djlink:start', async (event, address, generation) => {
+  if(isolated) return {error:'Offline test'}
   if (!currentFrame(event)) return { error: 'Unknown window.' }
+  if (!validateDjStart(address,generation,djLink.interfaces())) return {error:'Select a current DJ network and retry.'}
   stopListening()
   try {
     djGeneration = generation
@@ -287,9 +204,15 @@ ipcMain.handle('djlink:start', async (event, address, generation) => {
   } catch (error) { return { error: error.message } }
 })
 
-ipcMain.handle('djlink:tracks', async (event, enabled, generation) => {
+// Enable only after the actual hardware family has passed late-claim tests.
+const trackDataQualified = false
+ipcMain.handle('djlink:tracks', async (event, enabled, generation, number, load) => {
   if (!currentFrame(event) || generation !== djGeneration || !stopDj) return { error: 'Select a DJ network first.' }
-  if (!enabled) { await endTracks(); return {} }
+  if (enabled === false) { await endTracks(); return {} }
+  if (enabled !== true && enabled !== 'retry') return {error:'Invalid Track Data request.'}
+  if (isolated || !trackDataQualified) return {error:'Track Data unavailable until isolated player conflict testing passes. Passive beat listening continues.'}
+  if (enabled==='retry') return stopTracks?.retry?.(number,load) ? {} : {error:'Track reader unavailable.'}
+  if (enabled!==true || ![1,2,3,4].includes(number))return {error:'Reserve player 1–4 first.'}
   const network = djLink.interfaces().find(i => i.address === djAddress && !i.internal)
   if (!network) return { error: 'Select the network connected to the players.' }
   if (closingTracks) await closingTracks
@@ -310,7 +233,7 @@ ipcMain.handle('djlink:tracks', async (event, enabled, generation) => {
       stopTracks = null
       try { reader.delegateDiscovery(false) } catch { /* disconnected */ }
       send({ type: 'stopped', error })
-    })
+    },number)
     return {}
   } catch (error) {
     try { reader.delegateDiscovery(false) } catch { /* disconnected */ }
@@ -343,6 +266,7 @@ ipcMain.on('setup:can-save', (event, enabled) => {
 
 function createWindow() {
   mainWindow = new BrowserWindow({
+    show: !isolated,
     width: 1400,
     height: 900,
     minWidth: 1024,
@@ -350,6 +274,8 @@ function createWindow() {
     titleBarStyle: 'hiddenInset',
     backgroundColor: '#1c1c1e',
     webPreferences: {
+      additionalArguments: isolated ? ['--disco-isolated'] : [],
+      backgroundThrottling: !isolated,
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
       nodeIntegration: false,
@@ -392,13 +318,28 @@ function localAddresses() {
   return out
 }
 
+function handle(channel,handler) {
+  ipcMain.handle(channel,async (event,options)=>{
+    if(!currentFrame(event)||!validateAction(channel,options)) return {success:false,error:'Invalid app request.'}
+    if(isolated && (channel==='net:fetchJson'||channel==='net:route'||channel.startsWith('osc:'))) return {success:false,error:'Offline test transport.'}
+    try {return await handler(event,options)}
+    catch(error){return {success:false,error:error.message}}
+  })
+}
+async function routeTo(host,port) {
+  const {address:peer}=await require('node:dns').promises.lookup(host,{family:4})
+  const {address,error}=await networkRoute({host:peer,port})
+  if(error) throw Error(error)
+  const iface=Object.entries(os.networkInterfaces()).find(([,list])=>list.some(i=>i.address===address))?.[0]
+  return {peer,replyHost:address,address,iface}
+}
 const { networkRoute } = require('./networkRoute.cjs')
-ipcMain.handle('net:route', (event, options) => {
+handle('net:route', (event, options) => {
   if (event.senderFrame !== mainWindow?.webContents.mainFrame) return { error: 'Unknown window.' }
-  return networkRoute(options)
+  return routeTo(options.host,options.port)
 })
 
-ipcMain.handle('osc:connect', async (_, { host, port } = {}) => {
+handle('osc:connect', async (_, { host, port } = {}) => {
   try {
     const target = String(host || '').trim()
     const targetPort = Number(port)
@@ -407,10 +348,12 @@ ipcMain.handle('osc:connect', async (_, { host, port } = {}) => {
       return { success: false, error: 'Port must be 1–65535.' }
     }
     closeOscClient()
-    oscClient = new Client(target, targetPort)
+    const route=await routeTo(target,targetPort)
+    oscClient = new Client(route.peer, targetPort)
 
-    const probe = await probeOscHost(target)
+    const probe = await probeOscHost(route.peer)
     return {
+      ...route,
       success: true,
       reachable: probe.reachable,
       warning: probe.warning || null,
@@ -421,7 +364,7 @@ ipcMain.handle('osc:connect', async (_, { host, port } = {}) => {
   }
 })
 
-ipcMain.handle('osc:send', (_, { address, args = [] } = {}) => {
+handle('osc:send', (_, { address, args = [] } = {}) => {
   if (!oscClient) return { success: false, error: 'Not connected' }
   if (typeof address !== 'string' || !address.startsWith('/')) {
     return { success: false, error: 'Invalid OSC address' }
@@ -437,7 +380,7 @@ ipcMain.handle('osc:send', (_, { address, args = [] } = {}) => {
   })
 })
 
-ipcMain.handle('osc:disconnect', () => {
+handle('osc:disconnect', () => {
   closeOscClient()
   return { success: true }
 })
@@ -465,7 +408,7 @@ async function startReceive(port) {
 
 // One at a time: two parts of the app asking at once must not probe the port the other just opened.
 let receiveQueue = Promise.resolve()
-ipcMain.handle('osc:startReceive', (_, { port } = {}) => {
+handle('osc:startReceive', (_, { port } = {}) => {
   const next = receiveQueue.then(() => startReceive(port))
   receiveQueue = next.catch(() => {})
   return next.catch((err) => ({ success: false, error: err.message }))
@@ -473,14 +416,14 @@ ipcMain.handle('osc:startReceive', (_, { port } = {}) => {
 
 // ── File Save (LUA plugin download) ─────────────────────────────────────────
 
-ipcMain.handle('plugin:export', async (event, pair) => {
+handle('plugin:export', async (event, pair) => {
   if (event.senderFrame !== mainWindow?.webContents.mainFrame) throw Error('Unknown window.')
   const folder = await require('./exportPlugin.cjs')(app.getPath('downloads'), pair)
   require('electron').shell.showItemInFolder(folder)
   return folder
 })
 
-ipcMain.handle('file:save', async (_, { defaultName, content, fileType }) => {
+handle('file:save', async (_, { defaultName, content, fileType }) => {
   const { dialog } = require('electron')
   const filters = fileType === 'json' ? [{ name: 'JSON', extensions: ['json'] }]
     : fileType === 'csv'
@@ -491,16 +434,23 @@ ipcMain.handle('file:save', async (_, { defaultName, content, fileType }) => {
         ? [{ name: 'Text', extensions: ['txt'] }]
         : [{ name: 'LUA Script', extensions: ['lua'] }]
   const result = await dialog.showSaveDialog(mainWindow, {
-    defaultPath: defaultName,
+    defaultPath: path.basename(defaultName),
     filters,
   })
-  if (result.canceled) return { success: false }
-  fs.writeFileSync(result.filePath, content, 'utf8')
+  if (result.canceled) return {success:false,canceled:true}
+  atomicSave(result.filePath,content)
   return { success: true, filePath: result.filePath }
 })
 
 // ── Session Profile Persistence ──────────────────────────────────────────────
 
+function atomicSave(file,content) {
+  const temp=file+'.'+require('node:crypto').randomUUID()+'.tmp'
+  try {
+    fs.writeFileSync(temp,content,{flag:'wx',mode:0o600,flush:true})
+    fs.renameSync(temp,file)
+  } finally {try {fs.unlinkSync(temp)} catch {}}
+}
 const profilesDir = path.join(app.getPath('userData'), 'profiles')
 
 function profilePath(name) {
@@ -510,33 +460,32 @@ function profilePath(name) {
   return path.join(profilesDir, safe + '.json')
 }
 
-ipcMain.handle('profile:save', (_, { name, data, overwrite }) => {
+handle('profile:save', (_, { name, data, overwrite }) => {
   if (!fs.existsSync(profilesDir)) fs.mkdirSync(profilesDir, { recursive: true })
   const filePath = profilePath(name)
   if (!filePath) return { success: false, error: 'Use letters, numbers, spaces, dots, underscores or dashes, up to 80 characters.' }
   if (fs.existsSync(filePath) && !overwrite) return { success: false, error: 'This setup already exists. Refresh and confirm replacement.' }
-  const temp = filePath + '.tmp'
-  fs.writeFileSync(temp, JSON.stringify(data, null, 2), 'utf8')
-  fs.renameSync(temp, filePath)
+  if(fs.existsSync(filePath)) atomicSave(filePath+'.previous',fs.readFileSync(filePath))
+  atomicSave(filePath, JSON.stringify(data,null,2))
   return { success: true }
 })
 
-ipcMain.handle('profile:load', (_, { name }) => {
+handle('profile:load', (_, { name }) => {
   const filePath = profilePath(name)
   if (!filePath || !fs.existsSync(filePath)) return { success: false, error: 'Not found' }
   const data = JSON.parse(fs.readFileSync(filePath, 'utf8'))
   return { success: true, data }
 })
 
-ipcMain.handle('profile:list', () => {
-  if (!fs.existsSync(profilesDir)) return { success: true, profiles: [] }
+handle('profile:list', () => {
+  if (!fs.existsSync(profilesDir)) return { success: true, path:profilesDir, profiles: [] }
   const files = fs.readdirSync(profilesDir).filter(f => f.endsWith('.json'))
-  return { success: true, profiles: files.map(f => f.slice(0, -5).normalize('NFC')) }
+  return { success: true, path:profilesDir, profiles: files.map(f => f.slice(0, -5).normalize('NFC')) }
 })
 
 // ── Remote JSON Fetch (CORS-safe fixture library access) ───────────────────
 
-ipcMain.handle('net:fetchJson', async (_, { url, timeoutMs = 10000 } = {}) => {
+handle('net:fetchJson', async (_, { url, timeoutMs = 10000 } = {}) => {
   try {
     const data = await fetchJsonViaNode(url, timeoutMs)
     return { success: true, data }
@@ -561,6 +510,7 @@ else app.on('second-instance', () => {
 })
 
 if (ownsProfile) app.whenReady().then(async () => {
+  if(isolated) session.defaultSession.webRequest.onBeforeRequest({urls:['http://*/*','https://*/*','ws://*/*','wss://*/*']},(_,cb)=>cb({cancel:true}))
   addSetupMenu()
   registerContentSecurityPolicy()
   registerPermissionHandlers()

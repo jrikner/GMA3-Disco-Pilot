@@ -1,3 +1,5 @@
+import Shortcuts from './Shortcuts.jsx'
+import SafetyStrip from './SafetyStrip.jsx'
 import DjLink from './DjLink.jsx'
 import { PerformanceSelector } from './PerformanceBar.jsx'
 import Preflight from './Preflight.jsx'
@@ -13,16 +15,36 @@ import LookAudition from './LookAudition.jsx'
 import { describe, recordEvent, snapshot } from './recorder.js'
 import styles from './OperatorTools.module.css'
 
-function Performance({ stageTab, session, showLocked, armed, compact, toggle }) {
+function Performance({ stageTab, plan, session, showLocked, armed, compact, toggle }) {
   const stage = engine.getState()
   const exposure = stage.restraintStats.exposureMs
+  const [second, setSecond] = useState(false)
   const [comparison, review] = useState(null)
   const [draft, set] = useState(() => engine.getState().performance)
+  const [undo,setUndo]=useState(null)
   const [status, report] = useState('')
+  function apply(save) {
+    const before = engine.getState().performance
+    const saved = session.performance
+    const applied = engine.setPerformance(draft)
+    if (save) useStore.getState().updateSession({performance:draft})
+    setUndo({before,saved,save,applied})
+    report(save ? 'Applied to setup draft. Save Setup updates the file.' : 'Applied for this run')
+  }
+  function revert() {
+    if (JSON.stringify(engine.getState().performance)!==JSON.stringify(undo.applied)) return report('A newer live edit superseded this change.')
+    engine.setPerformance(undo.before)
+    if (undo.save) useStore.getState().updateSession({performance:undo.saved})
+    set(undo.before)
+    setUndo(null)
+    report('Previous settings restored')
+  }
   function edit(patch) { set(mergePerformance(draft, patch)); report('Unapplied changes') }
   return <>
     <div hidden={stageTab}>
     <button className={styles.compact} aria-pressed={compact} onClick={toggle}>Compact dashboard</button>
+    <h3>Live controls · current run</h3>
+    <p>Apply changes playback immediately. Save to setup also updates the show draft. Use Save Setup to update the named file.</p>
     <h3>Performance type</h3>
     <PerformanceSelector value={draft.type} change={type => edit({type})}/>
     <p>Band holds longer and skips automatic flash and strobe. DJ reserves more movement for the drop. Genre and direction stay independent.</p>
@@ -52,10 +74,10 @@ function Performance({ stageTab, session, showLocked, armed, compact, toggle }) 
     <p>Creative limits only. Manual actions can still trigger effects.</p>
     <button disabled={armed} onClick={async () => {
       const { compareRestraint } = await import('../engine/rehearsalTrace.js')
-      review({ draft, rows: compareRestraint(draft) })
+      review({ draft, plan, rows: compareRestraint(draft,plan) })
     }}>Compare synthetic passage</button>
-    {comparison?.draft === draft && <p>Current design settings · automatic actions only</p>}
-    {comparison?.draft === draft && comparison.rows.map(r => <p key={r.restraint}><strong>{r.restraint}</strong> · {r.automaticHits} automatic {r.automaticHits === 1 ? 'hit' : 'hits'} · {r.strobeStarts} {r.strobeStarts === 1 ? 'strobe' : 'strobes'} ({r.strobeMs} ms) · longest hold {r.longestHoldMs} ms · {r.layerChanges} layer changes · queue peak {r.peakQueueDepth} · oldest {r.oldestDispatchMs} ms · {r.unresolvedEffects} unresolved effects<br/>{r.reasons.join(' · ')}</p>)}
+    {comparison?.draft === draft && comparison.plan===plan && <p>Current rig and design · automatic actions only · manual triggers excluded</p>}
+    {comparison?.draft === draft && comparison.plan===plan && comparison.rows.map(r => <p key={r.restraint}><strong>{r.restraint}</strong> · {r.automaticHits} automatic {r.automaticHits === 1 ? 'hit' : 'hits'} · {r.strobeStarts} {r.strobeStarts === 1 ? 'strobe' : 'strobes'} ({r.strobeMs} ms) · longest hold {r.longestHoldMs} ms · {r.layerChanges} layer changes · queue peak {r.peakQueueDepth} · oldest {r.oldestDispatchMs} ms · {r.unresolvedEffects} unresolved effects<br/>{r.reasons.join(' · ')}</p>)}
     <DirectionEditor draft={draft} edit={edit}/>
     <details><summary>Phrase and night limits</summary>
       <label>Change on trusted audio phrases<select value={draft.phrase} onChange={e => edit({phrase:+e.target.value})}>
@@ -81,17 +103,19 @@ function Performance({ stageTab, session, showLocked, armed, compact, toggle }) 
     <p>Layer holds take effect on Apply. Breakdowns can still park effects.</p>
     </div>
     <div hidden={!stageTab}>
-    {stageTab && !armed && <StagePreview session={session} performance={draft} layers={stage.layers && {...stage.layers,
+    {stageTab && armed && <p>Stage preview is paused while output is armed. Take Over, then Resume Preview to study the rig offline.</p>}
+    {stageTab && !armed && <StagePreview second={second} applied={stage.performance} session={session} performance={draft} layers={stage.layers && {...stage.layers,
       movement:stage.active.movement ? stage.layers.movement : null,
       dimmer:stage.active.dimmer ? stage.layers.dimmer : null,
       beam:stage.active.beam ? stage.layers.beam : null}} blackout={stage.blackout}/>}
-    <StageDesign session={session} draft={draft} edit={edit} armed={armed}/>
+    <StageDesign second={second} setSecond={setSecond} session={session} draft={draft} edit={edit} armed={armed}/>
     </div>
     <footer className={styles.apply}>
     <span role="status">{status}</span>
     <button onClick={() => edit(DEFAULT_PERFORMANCE)}>Reset draft</button>
-    <button onClick={() => { engine.setPerformance(draft); report('Applied') }}>{armed ? 'Apply live' : 'Apply'}</button>
-    <button title={armed ? 'Disarm output before saving' : showLocked ? 'Unlock setup to save changes' : 'Apply these settings and save them in this setup'} disabled={armed || showLocked} onClick={() => { useStore.getState().updateSession({ performance: draft }); report('Applied and saved') }}>Save to setup</button>
+    {undo && <button disabled={undo.save && (armed || showLocked)} onClick={revert}>Undo</button>}
+    <button onClick={() => apply(false)}>{armed ? 'Apply live' : 'Apply'}</button>
+    <button title={armed ? 'Disarm output before saving' : showLocked ? 'Unlock setup to save changes' : 'Apply these settings and save them in this setup'} disabled={armed || showLocked} onClick={() => apply(true)}>Save to setup</button>
     </footer>
   </>
 }
@@ -174,7 +198,7 @@ export default function OperatorTools({ tab, select, djTrigger, showLocked, lock
     }
     if (tab) ref.current.scrollTop = 0
     if (!tab && wasOpen.current) {
-      const target = returnToHandover.current && document.querySelector('[data-handover]:enabled')
+      const target = control.listening && document.querySelector('[data-output-status]')
       ;(target || opener.current)?.focus()
       returnToHandover.current = false
     }
@@ -187,14 +211,13 @@ export default function OperatorTools({ tab, select, djTrigger, showLocked, lock
       <nav>
         <strong className={styles.mode} style={control.armed ? {background:'#ffce62',color:'#151515',padding:'5px'} : undefined}>{control.listening ? 'Listen Only' : control.armed ? 'Output armed' : control.state.mode === 'rehearsal' ? 'Rehearsal' : 'Output disarmed'} · {control.state.show || 'No verified show'}</strong>{!control.example && ['Design','Stage','Calibrate','Audition','System','Timeline','DJ Link'].map(t => <button key={t} aria-pressed={tab === t} onClick={() => select(t)}>{t}</button>)}
         <span style={{ flex: 1 }}/>
-        {!control.listening && <button onClick={() => { returnToHandover.current = true; control.takeOver(); select(null) }}>Take Over</button>}
-        {control.armed && <button onClick={() => control.disarm()}>DISARM</button>}
-        <button style={{ color: 'var(--red)' }} onClick={() => { blackout(); select(null) }}>{control.listening ? (black ? 'End preview blackout' : 'Preview blackout') : 'Blackout'}</button>
-        {control.listening && <strong>Use the desk for blackout</strong>}
+        <SafetyStrip close={()=>select(null)}/>
         <button onClick={() => { ref.current.close(); select(null) }}>Close</button>
       </nav>
-      {!control.example && <div hidden={tab !== 'Design' && tab !== 'Stage'}><Performance stageTab={tab === 'Stage'} showLocked={showLocked} session={session} armed={control.armed} compact={compact} toggle={toggle}/></div>}
+      {control.example && <p>Stage mapping is unavailable in this temporary example. Exit the example and open Tools → Stage in your own rehearsal to place groups or try the offline sample.</p>}
+      {!control.example && <div hidden={tab !== 'Design' && tab !== 'Stage'}><Performance plan={plan} stageTab={tab === 'Stage'} showLocked={showLocked} session={session} armed={control.armed} compact={compact} toggle={toggle}/></div>}
       <Calibration visible={tab === 'Calibrate'} session={session} plan={plan} saved={calibration} control={control} showLocked={showLocked}/>
+      {tab === 'System' && <Shortcuts/>}
       {tab === 'System' && <Preflight session={session} control={control}/> }
       {tab === 'System' && <button aria-pressed={showLocked} onClick={() => lockShow(!showLocked)}>{showLocked ? 'Unlock setup' : 'Lock setup'}</button>}
       {tab === 'Timeline' && <Timeline/>}

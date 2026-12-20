@@ -57,6 +57,13 @@ export default function useAudioPipeline() {
   const autoInputGain = useStore((s) => s.autoInputGain)
   const isCapturing = useStore((s) => s.live.isCapturing)
 
+  const [cleanupWarning,setCleanupWarning]=useState('')
+  useEffect(()=>{
+    const show=e=>setCleanupWarning(e.detail)
+    window.addEventListener?.('dante-cleanup',show)
+    return ()=>window.removeEventListener?.('dante-cleanup',show)
+  },[])
+  const [retrying,setRetrying]=useState(false)
   const [isStarting, setIsStarting] = useState(false)
   const [danteLevel,setDanteLevel]=useState(null)
   const rawLevels=useRef([])
@@ -157,6 +164,7 @@ export default function useAudioPipeline() {
   // ── Start / stop ──────────────────────────────────────────────────────────
 
   const clearRetry = () => {
+    setRetrying(false)
     if (retryTimerRef.current) {
       window.clearTimeout(retryTimerRef.current)
       retryTimerRef.current = null
@@ -191,6 +199,7 @@ export default function useAudioPipeline() {
     const stale = () => token !== startTokenRef.current
     function scheduleRetry() {
       if (unicast || !shouldRunRef.current || useStore.getState().live.isCapturing || retryTimerRef.current) return
+      setRetrying(true)
       retryTimerRef.current = window.setTimeout(() => {
         retryTimerRef.current = null
         if (shouldRunRef.current && !useStore.getState().live.isCapturing) startAudio()
@@ -204,6 +213,8 @@ export default function useAudioPipeline() {
       const ended = async (reason) => {
         if (stale() || !shouldRunRef.current) return
         const loss = ++startTokenRef.current
+        startInFlightRef.current=false
+        setIsStarting(false)
         updateLive({ isCapturing: false, noSignal: false, source: 'audio', bpm: null,
           audioError: typeof reason === 'string' ? reason : 'Audio input disconnected. Retrying the selected input…' })
         await teardown()
@@ -211,7 +222,7 @@ export default function useAudioPipeline() {
       }
       const { audioContext, sourceNode, stream } = await startCapture(deviceId, {
         route:useStore.getState().danteRoute,
-        gain:useStore.getState().inputGain,
+        gain:Math.min(deviceId===DANTE_INPUT && useStore.getState().autoInputGain ? 32 : Infinity,useStore.getState().inputGain),
         onLevel:level=>{
           if(stale())return
           setDanteLevel(level)
@@ -224,7 +235,7 @@ export default function useAudioPipeline() {
           if (status.state === 'error') void ended(status.message)
         },
       })
-      if (stale()) { await stopCapture(); return }
+      if (stale()) return
       if (deviceId !== DANTE_INPUT) void loadAudioDevices()
       const tracks = stream?.getAudioTracks() || []
       detachInput.current = () => tracks.forEach(t => t.removeEventListener('ended', ended))
@@ -235,19 +246,19 @@ export default function useAudioPipeline() {
       await startBPMDetector(audioContext, sourceNode, (frame) => {
         if (!stale()) handleBpmFrame(frame)
       })
-      if (stale()) { await teardown(); return }
+      if (stale()) return
 
       // Show tempo and levels while the heavier genre model is loading.
       updateLive({ isCapturing: true, audioError: null })
       await initGenreDetector(useStore.getState().session.tonightContexts || [])
-      if (stale() || !audioContext || audioContext.state === 'closed') { await teardown(); return }
+      if (stale() || !audioContext || audioContext.state === 'closed') return
       updateLive({ genreDetectorStatus: getGenreDetectorStatus() })
 
       const genreProcessor = await startGenreDetector(audioContext, (result) => {
         if (!stale()) handleGenreResult(result)
       })
       if (genreProcessor) sourceNode.connect(genreProcessor)
-      if (stale()) { await teardown(); return }
+      if (stale()) return
 
       // A suspended context can resume without changing the selected input.
       audioContext.addEventListener?.('statechange', () => {
@@ -263,15 +274,19 @@ export default function useAudioPipeline() {
       await teardown()
       if (!stale()) updateLive({ isCapturing: false, bpm: null, source: 'audio', audioError: failure.message })
     } finally {
-      startInFlightRef.current = false
-      setIsStarting(false)
-      scheduleRetry()
+      if (!stale()) {
+        startInFlightRef.current = false
+        setIsStarting(false)
+        scheduleRetry()
+      }
     }
   }, [handleBpmFrame, handleGenreResult, loadAudioDevices, updateLive])
 
   const stopAudio = useCallback(async ({ userInitiated = false } = {}) => {
     if (userInitiated) shouldRunRef.current = false
     startTokenRef.current += 1
+    startInFlightRef.current=false
+    setIsStarting(false)
     setDanteStatus(null)
     clearRetry()
     genrePipelineRef.current = createGenrePipeline()
@@ -295,12 +310,19 @@ export default function useAudioPipeline() {
   // ── Input gain ────────────────────────────────────────────────────────────
 
   useEffect(() => {
-    applyInputGain(inputGain, { immediate: gainImmediateRef.current })
+    const auto=audioDeviceId===DANTE_INPUT && autoInputGain
+    if(audioDeviceId===DANTE_INPUT && !auto){
+      if(useStore.getState().manualInputGain!==inputGain)useStore.setState({manualInputGain:inputGain})
+    }
+    const next=auto ? Math.min(inputGain,32) : inputGain
+    if(next!==inputGain)setInputGain(next)
+    applyInputGain(next, { immediate: gainImmediateRef.current })
     gainImmediateRef.current = true
-  }, [inputGain])
+  }, [inputGain, audioDeviceId, autoInputGain,setInputGain])
 
   const setGain = useCallback((value, { immediate = true, trackAsAutoTarget = false } = {}) => {
-    const next = clampInputGain(value,useStore.getState().audioDeviceId)
+    const {audioDeviceId:id,autoInputGain:auto}=useStore.getState()
+    const next = Math.min(id===DANTE_INPUT && auto ? 32 : Infinity,clampInputGain(value,id))
     if (trackAsAutoTarget) {autoGainTargetRef.current = next; rawLevels.current=[]}
     gainImmediateRef.current = immediate
     setInputGain(next)
@@ -375,7 +397,7 @@ export default function useAudioPipeline() {
   }, [autoInputGain, audioDeviceId, isCapturing, setGain])
 
   return {
-    isStarting, audioDevices, autoGainStatus, startAudio, stopAudio, setGain,
+    isStarting, retrying, cleanupWarning, audioDevices, autoGainStatus, startAudio, stopAudio, setGain,
     autoGainTargetRef, audioDeviceId, danteStatus, danteLevel,
   }
 }

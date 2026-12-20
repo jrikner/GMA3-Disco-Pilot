@@ -58,7 +58,7 @@ function Picker({ genre, number, plan, close, choose }) {
         <Strip colors={current.colors}/>
         <span>{current.colors.map(c => c.hex.toUpperCase()).join('  ')}</span>
       </div>
-      {mapped.blocked ? <p role="status">Excluded by colour preferences or missing preset mappings.</p>
+      {mapped.blocked ? <p role="status">Check colour exclusions, stage limits and available preset mappings.</p>
         : mapped.colors[0]?.key && <p>Preset mapping · {mapped.colors.map(c=>c.label).join(' / ')}</p>}
       <footer>
         <label><input type="checkbox" checked={all} onChange={e=>setAll(e.target.checked)}/> Apply to all genres</label>
@@ -77,7 +77,7 @@ export default function WadaColours() {
   const picks = config?.picks || {}
   const plan = wadaPlan(session)
   const stage = session.show?.stageProgram != null
-  const update = (enabled, picks) => updateShow({wada:{enabled,picks}})
+  const update = (enabled, picks) => updateShow({wada:{enabled,picks,...(stage && enabled ? {useWithStage:true} : {})}})
   const setPick = (id,number,all=false) => {
     const changes = {...picks}
     for (const key of all ? GENRES : [id]) {
@@ -90,13 +90,14 @@ export default function WadaColours() {
   return <section className={ui.card} aria-label="Song colours">
     <div className={styles.header}>
       <div><strong>Song colours</strong>
-        <p>{stage ? 'The stage program controls colour in this setup.' :
+        <p>{stage ? (plan ? 'Wada colours follow your saved stage map, group weights, exclusions and saturation limit.'
+          : 'Choose Wada to use its combinations with your saved stage map.') :
           plan ? 'Choose a genre to pin a combination, or let the music choose.' :
           'Sanzo Wada’s 348 combinations are available offline.'}</p>
       </div>
       <div className={styles.segment} role="group" aria-label="Colour collection">
         <button aria-pressed={!plan} onClick={()=>update(false,picks)}>Standard</button>
-        <button aria-pressed={!!plan} disabled={stage} onClick={()=>update(true,picks)}>Wada</button>
+        <button aria-pressed={!!plan} onClick={()=>update(true,picks)}>Wada</button>
       </div>
     </div>
     {plan && <>
@@ -116,7 +117,9 @@ export default function WadaColours() {
           </div>
         })}
       </div>
-      {!Object.keys(plan.slots).length && <p role="alert">No combinations available. Check your colour exclusions and preset mappings.</p>}
+      {!Object.keys(plan.slots).length && <p role="alert">No combinations available. Check your colour exclusions and preset mappings.
+        {session.show?.colorMode === 'presets' && <button className={ui.btnSecondary}
+          onClick={()=>updateShow({colorMode:'rgb'})}>Generate RGB colours</button>}</p>}
       <p className={styles.note}>Build and verify after changes. RGB output scales to the brightest channel. Preset mode uses your mapped colours.</p>
       {genre && <Picker genre={genre} plan={plan} close={()=>edit(null)}
         number={plan.slots[genre+'-1']?.number || 1} choose={(n,all)=>setPick(genre,n,all)}/>}

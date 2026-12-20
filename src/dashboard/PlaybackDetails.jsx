@@ -11,8 +11,12 @@ export default function PlaybackDetails({ title, label = title, disabled, childr
   useEffect(() => {
     const element = panel.current
     const update = () => setOpen(element.matches(':popover-open'))
+    const leave=e=>{
+      if(element.matches(':popover-open') && !element.contains(e.target) && e.target!==trigger.current) element.hidePopover()
+    }
+    document.addEventListener('focusin',leave)
     element.addEventListener('toggle', update)
-    return () => element.removeEventListener('toggle', update)
+    return () => {document.removeEventListener('focusin',leave);element.removeEventListener('toggle', update)}
   }, [])
   useEffect(() => {
     if (disabled) panel.current.hidePopover()

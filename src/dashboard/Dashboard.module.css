@@ -342,3 +342,15 @@ button.oscStatus:hover:enabled { color: var(--label); }
   .monitorMix .detailButton { min-height:29px; }
   .optionsPanel > .detailButton { font-size:13px; }
 }
+
+.safetyStrip { display:flex; flex-wrap:wrap; align-items:center; gap:6px; position:sticky; top:0; z-index:4; background:var(--sidebar); padding:5px; font-size:12px; }
+.cueName { flex:1; white-space:nowrap; text-overflow:ellipsis; overflow:hidden; min-width:0; }
+.detailButton b { flex-shrink:0; font-variant-numeric:tabular-nums; }
+.topBar .oscStatus { min-width:136px; line-height:1.15; max-height:100%; overflow:auto; }
+.topBar .appTitle { min-width:0; }
+@media (max-width:1220px) {
+  .topBar .appTitle { display:none; }
+  .topBarRight .btnSmall {padding-inline:6px}
+  .topBarRight {gap:4px}
+  .topBar {gap:4px}
+}

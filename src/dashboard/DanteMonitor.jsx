@@ -13,7 +13,6 @@ function Meter({label,level,rms}) {
 
 export function DanteMonitor({route,record,busy,setMonitoring}) {
   const [mode,setMode]=useState('')
-  const [system,setSystem]=useState('')
   const [outputs,setOutputs]=useState([])
   const [sink,setSink]=useState('')
   const [trim,setTrim]=useState(-6)
@@ -32,11 +31,10 @@ export function DanteMonitor({route,record,busy,setMonitoring}) {
     const refresh=async()=>{
       const list=await navigator.mediaDevices.enumerateDevices().catch(()=>[])
       if (!open) return
-      setOutputs(list.filter(d=>d.kind==='audiooutput' && d.deviceId))
-      if(!list.some(d=>d.deviceId==='default' && d.label)){
-        const name=await window.electronAPI.danteOutput().catch(()=>'')
-        if(open)setSystem(name)
-      }
+      const sinks=list.filter(d=>d.kind==='audiooutput' && d.deviceId && !['default','communications'].includes(d.deviceId))
+      setOutputs(sinks)
+      const active=session.current
+      if(active?.sink && !sinks.some(d=>d.deviceId===active.sink)) active.lost()
     }
     void refresh()
     navigator.mediaDevices.addEventListener('devicechange',refresh)
@@ -73,7 +71,7 @@ export function DanteMonitor({route,record,busy,setMonitoring}) {
       setRaw(level)
       if(route.kind!=='unicast')return
       record(route,{...level,peak:level.a})
-      if(route.secondChannel)record({...route,channel:route.secondChannel},{...level,peak:level.b})
+      if(route.secondChannel)record({...route,channel:route.secondChannel,name:route.secondName},{...level,peak:level.b})
     }
     try {
       if (!preview) {
@@ -83,8 +81,18 @@ export function DanteMonitor({route,record,busy,setMonitoring}) {
         job.abort()
         return
       }
-      const ctx=job.ctx=new AudioContext({sampleRate:route.sampleRate})
-      if (sink) await ctx.setSinkId(sink)
+      if(!sink || !outputs.some(d=>d.deviceId===sink)) throw Error('Choose a connected monitor output.')
+      job.sink=sink
+      job.lost=()=>{
+        if(signal.aborted)return
+        job.abort()
+        setMessage('Output lost. Select a connected output and restart preview.')
+      }
+      const ctx=job.ctx=new AudioContext({sampleRate:route.sampleRate,sinkId:sink})
+      await ctx.setSinkId(sink)
+      if(ctx.sinkId!==sink)return job.lost()
+      ctx.addEventListener?.('sinkchange',()=>{if(ctx.sinkId!==sink)job.lost()})
+      ctx.addEventListener?.('error',job.lost)
       signal.throwIfAborted()
       await ctx.resume()
       signal.throwIfAborted()
@@ -105,14 +113,15 @@ export function DanteMonitor({route,record,busy,setMonitoring}) {
       setMessage(e.message)
     }
   }
-  const defaultName=outputs.find(d=>d.deviceId==='default')?.label
+  const connected=outputs.some(d=>d.deviceId===sink)
   return <div className={styles.monitor}>
     <div className={styles.controls}>
       <button className={ui.btnSecondary} disabled={busy || mode==='preview'} onClick={()=>start('check')}>{mode==='check'?'Stop check':'Check level'}</button>
-      <button className={ui.btnSecondary} disabled={busy || mode==='check'} onClick={()=>start('preview')}>{mode==='preview'?'Stop preview':'Preview audio'}</button>
+      <button className={ui.btnSecondary} disabled={busy || mode==='check' || (!mode && !connected)} onClick={()=>start('preview')}>{mode==='preview'?'Stop preview':'Preview audio'}</button>
       <label>Playback device
         <select value={sink} disabled={!!mode || !AudioContext.prototype.setSinkId || !outputs.some(d=>d.deviceId!=='default')} onChange={e=>setSink(e.target.value)}>
-          <option value="">{defaultName || system || 'System default'}</option>
+          <option value="">Choose an output…</option>
+          {sink && !connected && <option value={sink}>Disconnected output</option>}
           {outputs.filter(d=>d.deviceId!=='default').map((d,i)=><option key={d.deviceId} value={d.deviceId}>{d.label || 'Output '+(i+1)}</option>)}
         </select>
       </label>

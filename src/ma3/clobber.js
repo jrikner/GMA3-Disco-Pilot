@@ -1,3 +1,4 @@
+import { expectedRecipes } from './recipeEvidence.js'
 /**
  * Clobber check — Build writes to the console only after the console said the
  * exact sequences, MAtricks and speed masters it will write are free. Pure: the dump comes from the show reader (reader.js).
@@ -113,7 +114,7 @@ export function scriptProblems(commands = []) {
   const { sequences, speedMasters, matricks, presets } = scriptTargets(lines)
   for (const [kind, slots] of [['Sequence', sequences], ['Speed master', speedMasters], ['MAtricks', matricks], ['Preset', presets]]) {
     for (const { no, label } of slots) {
-      if (!label) problems.push(`${kind} ${no} is missing its DP label.`)
+      if (!label && kind !== 'Speed master') problems.push(`${kind} ${no} is missing its DP label.`)
     }
   }
   return problems
@@ -160,9 +161,13 @@ export function scriptTargets(commands = []) {
     if (group) groups.add(group[1])
   }
   const list = (map) => [...map].sort((a, b) => a[0] - b[0]).map(([no, label]) => ({ no, label }))
+  const recipes = expectedRecipes(commands)
   const byRef = (a, b) => a[0].localeCompare(b[0], 'en', { numeric: true })
   return {
-    sequences: list(sequences),
+    sequences: list(sequences).map(item => {
+      const recipe = recipes.get(item.no)
+      return recipe ? { ...item, recipe } : item
+    }),
     speedMasters: list(speedMasters),
     matricks: list(matricks),
     presets: [...presets].sort(byRef).map(([no, label]) => ({ no, label })),
@@ -234,9 +239,13 @@ export function checkTargets(dump, targets) {
     else if (no < first || no > last) unknown.push(`MAtricks ${no} is outside the checked block ${first}–${last}.`)
     else if (mats.has(no)) failed.push(`MAtricks ${no} already holds "${mats.get(no)}".`)
   }
-  for (const { no, label } of targets.speedMasters) {
+  for (const { no, label, binding } of targets.speedMasters) {
     const master = (dump.speed || []).find((m) => m.no === no)
     if (!master) unknown.push(`Speed master ${no} could not be read.`)
+    else if (binding) {
+      if (binding.no !== no || master.name !== binding.name) failed.push(`Speed master ${no} changed. Choose the shared master again.`)
+    }
+    else if (!label) continue
     else if (!(master.refs === 0 && DEFAULT_SPEED_NAME.test(master.name))) failed.push(`Speed master ${no} is in use (${master.name}, used ${master.refs} times).`)
     else if (typeof master.fader !== 'number') unknown.push(`The level of speed master ${no} (${master.name}) was not read.`)
     else if (!speedMasterUntouched(master)) failed.push(`Speed master ${no} (${master.name}) has been moved (level ${master.fader}), so something may use it.`)
@@ -281,11 +290,13 @@ export function checkTargets(dump, targets) {
 }
 
 function describe(targets) {
+  const numbers = list => list.length > 1 && list.every((n,i)=>n===list[0]+i)
+    ? list[0]+'–'+list.at(-1) : list.join(', ')
   const seq = targets.sequences.map((t) => t.no)
-  const seqText = seq.length ? `sequences ${seq[0]}–${seq[seq.length - 1]}` : 'no sequences'
+  const seqText = seq.length ? 'sequences ' + numbers(seq) : 'no sequences'
   const speed = targets.speedMasters.map((t) => t.no).join(' and ')
   const mat = (targets.matricks || []).map((t) => t.no)
-  const matText = mat.length ? `, MAtricks ${mat[0]}–${mat[mat.length - 1]}` : ''
+  const matText = mat.length ? ', MAtricks ' + numbers(mat) : ''
   const preText = targets.presets?.length ? `, ${targets.presets.length} presets` : ''
   return `${seqText}${matText}${preText}${speed ? ` and speed master${targets.speedMasters.length > 1 ? 's' : ''} ${speed}` : ''}`
 }
@@ -295,10 +306,10 @@ function describe(targets) {
  * clobber check this session (never persisted); `host` names the live
  * connection, so a reconnect also makes the check "not run". Returns `{ ok, reason }`.
  */
-export function buildGate({ commands = [], check = null, host = '' }) {
+export function buildGate({ commands = [], check = null, host = '', checkedTargets }) {
   const problems = scriptProblems(commands)
   if (problems.length) return { ok: false, reason: problems.join(' ') }
-  const targets = scriptTargets(commands)
+  const targets = checkedTargets || scriptTargets(commands)
   if (!check || check.host !== host || check.key !== targetsKey(targets)) {
     return { ok: false, reason: `Not checked yet: ${describe(targets)}. Press Check Console before sending.` }
   }
@@ -312,8 +323,8 @@ export function buildGate({ commands = [], check = null, host = '' }) {
  * The check, or null once the commands write other targets: a changed sequence start, speed master
  * or script edit puts the check back to "not run", and changing it back does not revive it.
  */
-export function keepCheck(check, commands = []) {
-  return check && check.key === targetsKey(scriptTargets(commands)) ? check : null
+export function keepCheck(check, commands = [], targets) {
+  return check && check.key === targetsKey(targets || scriptTargets(commands)) ? check : null
 }
 
 /** The live connection a check belongs to: a reconnect makes an older check "not run". */

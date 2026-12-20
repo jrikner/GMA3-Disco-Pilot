@@ -1,3 +1,4 @@
+import { expiry } from '../ma3/deskExpiry.js'
 /** The sole live engine, with rehearsal and armed commands sharing the paced queue. */
 import { recipePlayback } from '../ma3/recipePlayback.js'
 import { createLightingEngine } from './lightingEngine.js'
@@ -39,8 +40,9 @@ try { storage = typeof window !== 'undefined' ? window.localStorage : null } cat
 export const output = createLiveOutput({
   status: oscClient.getStatus,
   getGate: currentGate,
-  send: (command, action) => allowsPlayback(command, action)
-    ? oscClient.sendCmd(command, { action })
+  expiry,
+  send: (command, action, until) => allowsPlayback(command, action)
+    ? oscClient.sendCmd(expiry.wrap(command, until), { action })
     : { success: false, error: 'Command is outside the verified recipe show. Check Setup.' },
   note: oscClient.note,
   onCommand: notify,

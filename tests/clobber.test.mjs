@@ -221,13 +221,13 @@ test('a build or a removal reads the console again just before sending', async (
   const commands = commandsOf(free)
   const plan = buildShowPlan(free)
   const allowedRemoval = (d) => removalCommands(plan, d)
-  // Checked free, then the operator stored their own sequence 906 (DP Movement's number): nothing goes out.
-  const stored = { ...dump, seqUsed: [...dump.seqUsed, 906], seq: [...(dump.seq || []), { no: 906, name: 'Operator FX' }] }
+  // Checked free, then the operator stored their own sequence 904 (DP Base's number): nothing goes out.
+  const stored = { ...dump, seqUsed: [...dump.seqUsed, 904], seq: [...(dump.seq || []), { no: 904, name: 'Operator FX' }] }
   let io = fakeConsole()
   let result = await sendChecked(commands, { readConsole: async () => ({ success: true, dump: stored }), allowedRemoval, ...io })
   assert.equal(result.sent, 0)
   assert.equal(io.sent.length, 0)
-  assert.match(result.error, /changed since the check[\s\S]*906/)
+  assert.match(result.error, /changed since the check[\s\S]*904/)
   // No answer to the fresh read: nothing goes out either.
   io = fakeConsole()
   result = await sendChecked(commands, { readConsole: async () => ({ success: false, error: 'No answer.' }), allowedRemoval, ...io })
@@ -487,9 +487,9 @@ test('the Lua plugin runs the same check and refuses on a clash', { skip: !hasLu
   }
   const defaults = [[4, 'Speed4', 0], [5, 'Speed5', 0]]
   assert.match(run([[901, 'Song A']], defaults), /SENT [1-9]\d*/)
-  const clash = run([[906, 'Operator FX']], defaults)
+  const clash = run([[904, 'Operator FX']], defaults)
   assert.match(clash, /SENT 0/)
-  assert.match(clash, /906/)
+  assert.match(clash, /904/)
   assert.match(run([], [[4, 'Speed4', 2], [5, 'Speed5', 0]]), /SENT 0/)
   // A moved level, or a level that cannot be read, refuses.
   assert.match(run([], [[4, 'Speed4', 0], [5, 'Speed5', 0, 13]]), /SENT 0/)

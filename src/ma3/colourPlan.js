@@ -30,17 +30,45 @@ export function nearestNamedColor(color, available = NAMED_COLORS) {
   ))
 }
 
+export function allowedColour(c,session) {
+  return !(session.avoidColors||[]).some(a=> (a.s<25 || c.s<25) ? a.s<25 && c.s<25 : hueDistance(c.h,a.h)<30)
+}
+
+export const PALETTES = {
+  Complementary: ['blue', 'orange', 'cyan'],
+  Analogous: ['purple', 'blue', 'magenta'],
+  Ember: ['orange', 'red', 'yellow'],
+  Glacier: ['cyan', 'blue', 'purple'],
+  'Warm to cool': ['orange', 'magenta', 'blue'],
+}
+
+// Older setups may contain a Wada selection that the stage map had disabled.
+// Keep their compiled output stable until the operator explicitly opts back in.
+export function wadaEnabled(show) {
+  return show?.wada?.enabled === true && (show.stageProgram == null || show.wada.useWithStage === true)
+}
+
 const books = new WeakMap()
 
 // A new setup edit creates a new session object. Share its resolved palette
 // across the recipe compiler, the operator preview and look auditions.
 export function wadaPlan(session) {
   const show = session.show
-  if (show?.wada?.enabled !== true || show.stageProgram != null) return null
+  if (!wadaEnabled(show)) return null
   if (!books.has(session)) {
-    const mapped = NAMED_COLORS.filter(c => String(show.colorPresets?.[c.key] ?? '').trim())
-    const choices = wadaChoices(session, show.colorMode === 'presets'
-      ? c => mapped.length ? nearestNamedColor(c, mapped) : null : undefined)
+    const stage = show.stageProgram
+    const cap = Number.isFinite(stage?.saturation) ? Math.min(100,Math.max(1,Math.round(stage.saturation))) : 100
+    const excluded = new Set(stage?.excluded || [])
+    const family = Object.hasOwn(PALETTES, stage?.palette) ? PALETTES[stage.palette] : PALETTES.Complementary
+    const mapped = NAMED_COLORS.filter(c => allowedColour(c,session) && /^4\.[1-9]\d*$/.test(String(show.colorPresets?.[c.key] ?? '').trim()) &&
+      (!stage || (c.key !== 'white' && !excluded.has(c.key) && c.s <= cap &&
+        (stage.noRainbow === false || family.includes(c.key)))))
+    const choices = wadaChoices(session, c => {
+      if (stage && excluded.has(nearestNamedColor(c).key)) return null
+      if (show.colorMode === 'presets') return mapped.length ? nearestNamedColor(c, mapped) : null
+      if (stage && c.s > cap) return { h:c.h, s:cap, l:c.l }
+      return c
+    })
     books.set(session, { slots:assignWada(session, choices), choices })
   }
   return books.get(session)
@@ -54,14 +82,18 @@ export function genrePalette(genre, session = {}) {
     maxColors: 4,
   })
   const lit = palette.filter((c) => c.l >= 25)
-  return lit.length ? lit : palette
+  const safe=(lit.length ? lit : palette).filter(c=>allowedColour(c,session))
+  return safe.length?safe:NAMED_COLORS.filter(c=>allowedColour(c,session)).slice(0,1)
 }
 
 /** Colours of a COLOUR_POOL entry: its own, or its genre's palette rotated. */
 export function colourEntryColors(entry, session = {}) {
   const slot = wadaPlan(session)?.slots[entry.id]
   if (slot) return slot.colors
-  if (entry.colors) return entry.colors
+  if (entry.colors) {
+    const safe=entry.colors.filter(c=>allowedColour(c,session))
+    return safe.length ? safe : NAMED_COLORS.filter(c=>allowedColour(c,session)).slice(0,1)
+  }
   const palette = genrePalette(entry.from.genre, session)
   return palette.map((_, i) => palette[(i + entry.from.rotate) % palette.length])
 }

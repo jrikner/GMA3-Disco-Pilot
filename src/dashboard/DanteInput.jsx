@@ -1,3 +1,4 @@
+import SafetyStrip from './SafetyStrip.jsx'
 import { DanteMonitor } from './DanteMonitor.jsx'
 import { levelKey, DanteRouter, format, sameChannel } from './DanteRouter.jsx'
 import React, { useEffect, useRef, useState } from 'react'
@@ -12,7 +13,7 @@ const describe = flow => [flow.group, flow.channels+' ch', rateLabel(flow.sample
 const channel = (n,count) => Number.isInteger(n) && n > 0 && n <= count
 const api = () => window.electronAPI
 
-export default function DanteInput({close, listen}) {
+export default function DanteInput({close, listen, locked, children}) {
   const {audioDeviceId, danteRoute, setAudioDeviceId} = useStore()
   const ref = useRef(null)
   const pending = useRef(null)
@@ -84,12 +85,13 @@ export default function DanteInput({close, listen}) {
             const rx=previous.receiver
             const device=result.receivers?.find(d=>d.device===rx.device && d.source===rx.source)
             const output=device?.rows.find(r=>r.rx===rx.rx)
-            if(!output?.tx || !sameChannel(output.tx,previous)) return empty
+            if(!output?.tx || !sameChannel(output.tx,previous) || output.tx.name!==previous.name || output.txLabel!==rx.txLabel || output.label!==rx.label) return empty
             return {...output.tx,secondChannel:null,receiver:{...rx,label:output.label,txLabel:output.txLabel}}
           }
           const row=result.flows.find(r=>previous.kind==='unicast' ? sameChannel(r,previous) :
             r.name===previous.name && r.group===previous.group)
-          return !row || row.disabled ? empty : {...row,channel:previous.channel,secondChannel:previous.secondChannel}
+          return !row || row.disabled || row.name!==previous.name ? empty :
+            {...row,channel:previous.channel,secondChannel:previous.secondChannel,secondName:previous.secondName}
         })
       }
     } catch { if(pending.current === id) setError('Could not scan this network.') }
@@ -104,12 +106,12 @@ export default function DanteInput({close, listen}) {
   const unicast = flow.kind==='unicast'
   const mix = unicast && tx.find(r=>!r.disabled && r.device===flow.device && r.source===flow.source && r.channel===flow.secondChannel)
   const valid = available && !scanning && (unicast
-    ? tx.some(row=>sameChannel(row,flow) && !row.disabled) && (!flow.secondChannel || !!mix)
+    ? tx.some(row=>sameChannel(row,flow) && !row.disabled) && (!flow.secondChannel || (mix && mix.name===flow.secondName))
     : validGroup(flow.group) && (manual || !!flow.name) &&
     BITS.includes(flow.bits) && RATES.includes(flow.sampleRate) && channel(flow.channel,count) &&
     (!flow.secondChannel || (channel(flow.secondChannel,count) && flow.channel !== flow.secondChannel)))
   function apply() {
-    if (!valid || busy) return
+    if (!valid || busy || locked) return
     const route = { ...flow, address }
     setAudioDeviceId(DANTE_INPUT,route)
     close()
@@ -126,6 +128,8 @@ export default function DanteInput({close, listen}) {
     if (!value && available) void scan(address)
   }
   return <dialog className={styles.sheet} ref={ref} aria-label="Dante input" aria-modal="true" onCancel={close}>
+    {children}
+    <SafetyStrip close={close}/>
     <div className={styles.title}>
       <h2>Dante input</h2>
       <label>Network interface

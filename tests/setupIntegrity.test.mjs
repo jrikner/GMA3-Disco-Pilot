@@ -1,0 +1,62 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { compareSetups, validSetup } from '../src/store/compareSetups.js'
+
+const setup={name:'House',fixtureGroups:[{id:'one',maGroupName:'One',attributes:{dimmer:true}}],show:{colorPresets:{blue:'4.1'}}}
+const seed = state => JSON.stringify({state:{session:setup,...state},version:3})
+async function load(initial) {
+  const values = new Map([['disco-pilot',initial]])
+  const localStorage = { getItem:k=>values.get(k)??null,setItem:(k,v)=>values.set(k,v) }
+  globalThis.window={localStorage}
+  const mod=await import('../src/store/appState.js?case='+crypto.randomUUID())
+  return {values,localStorage,store:mod.default,state:mod.default.getState(),mod}
+}
+
+test('quarantines truncated, future and structurally damaged autosaves on navigation',async()=>{
+  for (const raw of ['{',JSON.stringify({version:4,state:{session:setup}}),seed({session:{fixtureGroups:[null]}})]) {
+    const {state,values,mod}=await load(raw)
+    state.setScreen('wizard')
+    state.updateSession({name:'Other'})
+    assert.equal(values.get('disco-pilot'),raw)
+    assert.equal(mod.getSaveStatus().readOnly,true)
+  }
+})
+test('restores durable settings only, never persisted live control',async()=>{
+  const {state}=await load(seed({osc:{host:'desk',port:8000,ready:true,reachable:true},screen:'dashboard',overrides:{blackout:true},live:{isCapturing:true}}))
+  assert.equal(state.osc.ready,false)
+  assert.equal(state.osc.host,'desk')
+  assert.equal(state.screen,'home')
+  assert.equal(state.live.isCapturing,false)
+  assert.equal(state.overrides.blackout,false)
+})
+test('quota preserves last good save, meter stays usable, retry restores current draft',async()=>{
+  const raw=seed({})
+  const {state,values,localStorage,mod}=await load(raw)
+  const set=localStorage.setItem
+  localStorage.setItem=()=>{throw Error('quota')}
+  state.updateSession({name:'Other'})
+  state.updateLive({bpm:121})
+  assert.equal(values.get('disco-pilot'),raw)
+  assert.match(mod.getSaveStatus().error,/quota/)
+  localStorage.setItem=set
+  mod.retrySave()
+  assert.equal(JSON.parse(values.get('disco-pilot')).state.session.name,'Other')
+})
+test('same-count routing and legacy build state changes expose values without raw commands',()=>{
+  const changes=compareSetups(setup,{...setup,actions:{a:'SECRET'},builtAt:1,show:{colorPresets:{blue:'4.2'}}})
+  assert.match(JSON.stringify(changes),/4\.1.*4\.2/)
+  assert.doesNotMatch(JSON.stringify(changes),/SECRET/)
+  assert.ok(changes.length>=3)
+})
+test('malformed group, palette, destination and performance copies are blocked',()=>{
+  for(const delta of [{fixtureGroups:[...setup.fixtureGroups,...setup.fixtureGroups]}, {fixtureGroups:[{maGroupName:'Key',attributes:42}]},{show:{colorPresets:{red:[]}}},{show:{seqStart:0}},{performance:{night:[null]}}]) assert.equal(validSetup({...setup,...delta}),false)
+})
+
+import {readProfile} from '../src/store/validateSetup.js'
+test('named current rows need real capabilities, legacy groups stay held and typed Frost reopens',()=>{
+  const read=(attributes,version=3,liveLayoutNumber=0)=>readProfile({version,session:{fixtureGroups:[{maGroupName:'One',attributes}],show:{liveLayoutNumber}}})
+  for (const bad of [undefined,{}, {note:true},{frostOpen:{low:true,set:1}}]) assert.throws(()=>read(bad),/Missing fixture/)
+  assert.equal(read(undefined,2).fixtureGroups[0].reviewRequired,true)
+  for(const frostOpen of [null,{set:1,low:false}]) assert.ok(read({dimmer:true,frostOpen}))
+  assert.throws(()=>read({dimmer:true},3,1.5),/Invalid layout/)
+})

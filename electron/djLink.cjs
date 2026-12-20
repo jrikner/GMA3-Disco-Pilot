@@ -59,6 +59,7 @@ function createReader(selected, emit) {
     if (!old && devices.size >= 128) return
     const role = flags || [2,3].includes(device?.kind) || number === 33 ? 'mixer'
       : device?.kind === 4 ? 'software'
+      : device && device.kind !== 1 ? 'other'
       : number >= 1 && number <= 6 ? 'player' : 'other'
     if (beat && (role !== 'player' || (old && old.role !== 'player'))) return
     // A broadcast can reach two network adapters at almost the same time.
@@ -152,7 +153,7 @@ function listen(address, emit) {
   }
   stop.announce = ({ number, name, address, mac, kind }) => {
     if (closed || sockets.has(50000) || number < 1 || number > 255) return
-    reader.receive(50000, buildKeepAlive({ number, name, kind, mac: mac?.replaceAll(':', '') }), address, Date.now(), true)
+    reader.receive(50000, buildKeepAlive({ number, name, kind:kind??0, mac: mac?.replaceAll(':', '') }), address, Date.now(), true)
   }
   return stop
 }

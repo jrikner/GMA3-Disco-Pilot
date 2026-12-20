@@ -10,7 +10,7 @@ import { _electron as electron } from 'playwright'
 const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'disco-ui-'))
 const app = await electron.launch({
   executablePath: path.resolve(process.argv[2]),
-  env: { ...process.env, NODE_ENV: 'production' },
+  env: { ...process.env, NODE_ENV: 'production', DISCO_ISOLATED:'1' },
   args: ['--user-data-dir=' + profile, '--use-fake-device-for-media-stream',
     '--mute-audio', '--disable-webgl', '--disable-background-networking'],
   timeout: 60000,
@@ -18,8 +18,8 @@ const app = await electron.launch({
 
 try {
   const page = await app.firstWindow()
-  const [packaged, dir] = await app.evaluate(({ app }) => [app.isPackaged, app.getPath('userData')])
-  assert(packaged && fs.realpathSync(dir) === fs.realpathSync(profile))
+  const [packaged, dir, exe] = await app.evaluate(({ app }) => [app.isPackaged, app.getPath('userData'),process.execPath])
+  assert(fs.realpathSync(exe)===fs.realpathSync(process.argv[2]) && packaged && fs.realpathSync(dir) === fs.realpathSync(profile))
   const errors = []
   page.on('pageerror', e => errors.push(e.message))
   page.setDefaultTimeout(7500)
@@ -146,7 +146,7 @@ try {
   await click('Try Band Example')
   await page.getByText('Offline · Output disabled').waitFor()
   assert.equal(await saveMenu(), false)
-  for (const [w,h] of [[1024,700],[1280,720],[1400,900]]) {
+  for (const [w,h] of [[1024,700],[1280,720],[1280,800],[1170,801],[1400,900]]) {
     await resize(w,h)
     const matrix = page.locator('section').filter({ has: page.getByText('Choose Genre', { exact: true }) })
     const overrides = page.getByRole('group', {name:'Playback overrides'}).getByRole('button')
@@ -167,8 +167,17 @@ try {
     await click('Resume Preview')
     console.log(w + ' × ' + h + ' · 9 genres, 3 overrides and handover controls fully visible')
   }
+  await click('All White')
+  await page.keyboard.press('Space')
+  await button('Tap 1 of 3').waitFor()
+  assert.equal(await button('End All White').getAttribute('aria-pressed'), 'true')
+  await click('End All White')
   await click('Calibrate')
-  await click('Smaller')
+  await shot('calibration-before')
+  console.log((await page.getByRole('dialog').innerText()).slice(0,420))
+  const adjust=page.getByRole('button',{name:/^(Smaller|Softer)$/}).first()
+  await adjust.click()
+  await click('Undo')
   await shot('calibration')
   await click('Close')
   await click('Exit example')
@@ -246,11 +255,7 @@ try {
   await shot('blackout')
   await page.keyboard.press('b')
   await button('Blackout').waitFor()
-  await click('All White')
-  await page.keyboard.press('Space')
-  await button('Tap 1 of 3').waitFor()
-  assert.equal(await button('End All White').getAttribute('aria-pressed'), 'true')
-  await click('End All White')
+  assert(await button('All White').isDisabled(), 'unproven white must stay disabled')
   await click('Take Over')
   await shot('manual')
   await click('Resume Preview')

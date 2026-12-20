@@ -196,3 +196,101 @@ select.input { background: var(--control); }
   .stepTitle { font-size: 20px; margin-bottom: 14px; }
   .nav { padding-block: 7px; }
 }
+
+.destinationHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.destinationHeader h3, .card h3 { font-size: 15px; font-weight: 610; }
+.destinationHeader select { width: auto; }
+.sequenceMode {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  background: var(--inset);
+  border-radius: var(--radius-s);
+}
+.sequenceMode span { padding: 0 7px; color: var(--label-2); font-size: 12px; }
+.sequenceMode button {
+  padding: 5px 12px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--label-2);
+}
+.sequenceMode button[aria-pressed=true] {
+  background: var(--control);
+  color: var(--label);
+  box-shadow: var(--key-shadow);
+  font-weight: 600;
+}
+.manualSequences {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(88px, 1fr));
+  gap: 10px;
+  margin-top: 15px;
+  padding-bottom: 15px;
+  border-bottom: 1px solid var(--separator);
+}
+.manualSequences label { display: grid; gap: 5px; font-size: 13px; font-weight: 540; }
+.manualSequences input[aria-invalid=true] { border-color: var(--red); }
+.destinations {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(178px, 1fr));
+  gap: 10px 20px;
+  margin: 15px 0;
+}
+.destination {
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr);
+  gap: 4px 9px;
+  align-items: center;
+  font-variant-numeric: tabular-nums;
+}
+.destination > span { grid-column: 1 / -1; font-weight: 540; }
+.destination small { overflow-wrap: anywhere; font-size: 12px; color: var(--label-2); }
+.destination input[aria-invalid=true] { border-color: var(--red); }
+.allSlots { margin-top: 9px; font-size: 12px; color: var(--label-2); }
+.allSlots > div { display: grid; grid-template-columns: repeat(auto-fit,minmax(170px,1fr)); gap: 10px; margin-top: 10px; }
+.allSlots p { padding: 3px 0; }
+.replacementList { max-height: 235px; overflow-y: auto; margin: 10px 0; font-variant-numeric: tabular-nums; }
+.replacementList label, .replacementList p { min-height: 32px; border-bottom: 1px solid var(--separator); }
+.buildSecondary { padding: 12px 0; border-top: 1px solid var(--separator); }
+.buildSecondary > summary { font-weight: 560; }
+.buildSecondary[open] > summary { margin-bottom: 12px; }
+.buildSecondary > p { margin: 6px 0; }
+.numberModes { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 8px; }
+.numberModes .sequenceMode { flex: 1 0 auto; justify-content: space-between; }
+.numberModes .sequenceMode span { flex: 1; }
+.numberModes .sequenceMode button { padding-inline: 10px; }
+.manualPatterns, .manualPresets { margin: 12px 0; font-size: 13px; }
+.manualPresets details { border-bottom: 1px solid var(--separator); }
+.manualPresets summary { padding: 10px 0; font-weight: 550; }
+.manualPresets summary span { color: var(--label-2); margin-left: 6px; font-size: 12px; font-weight: 400; }
+.manualPresets details:has([aria-invalid=true]) > summary { color: var(--red); }
+.poolNumbers {
+  display: grid;
+  grid-template-columns: repeat(auto-fit,minmax(min(100%,240px),1fr));
+  gap: 6px 22px;
+  margin: 8px 0 14px;
+}
+.poolNumbers label, .poolNumbers label > span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.poolNumbers label { justify-content: space-between; }
+.poolNumbers input { width: 70px; font-variant-numeric: tabular-nums; }
+.poolNumbers input[aria-invalid=true] { border-color: var(--red); }
+.poolField { color: var(--label-2); flex-shrink: 0; font-variant-numeric: tabular-nums; }
+.conflictDetails { margin: 10px 0; font-size: 13px; }
+.conflictDetails summary { font-weight: 560; }
+.conflictDetails p { display: grid; grid-template-columns: minmax(110px,auto) 1fr auto; align-items: center; gap: 12px; }
+.conflictDetails span { overflow-wrap: anywhere; color: var(--label-2); }
+.conflictDetails b { font-variant-numeric: tabular-nums; }
+.conflictAction { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 12px; }

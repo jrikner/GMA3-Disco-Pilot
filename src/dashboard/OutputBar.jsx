@@ -1,19 +1,20 @@
+import {keyLabel} from './shortcuts.js'
 import React from 'react'
 import styles from './Dashboard.module.css'
 import { cmdAddress } from '../osc/client.js'
 import { Icon } from '../WorkspaceBar.jsx'
 
-export default function OutputBar({ control, osc, session, layout, hasShow, setupLocked, openSetup, overrides,
-  whiteOn, toggleWhite, setBlackout, setHoldFreeze }) {
+export default function OutputBar({ bindings,control, osc, session, layout, hasShow, setupLocked, openSetup, overrides,
+  hasWhite, whiteOn, toggleWhite, setBlackout, setHoldFreeze }) {
   const { armed, rehearsal, example, listening, busy, held, blocked, state, canArm } = control
   const showAction = blocked && !example && !listening && !armed && !held && !busy
   const target = osc.host ? osc.host + ':' + osc.port + ' ' + cmdAddress(osc.prefix) : 'No console address'
-  const heading = held ? 'Output interrupted' : listening ? 'Desk control' : example ? 'Offline example'
+  const heading = state.draining ? 'Releasing · 1 s' : held ? 'Output interrupted' : listening ? 'Desk control' : example ? 'Offline example'
     : busy ? 'Checking console' : armed ? 'Live output' : canArm ? 'Verified · Output disarmed' : rehearsal ? 'Rehearsal' : 'Output disarmed'
-  const message = held ? 'Check the original console.' : listening ? 'Use the desk for blackout. Other looks may remain active.'
+  const message = state.draining ? 'Waiting for desk playback confirmation.' : held ? state.problem || 'Check the original console.' : listening ? 'Automation stopped. Use the desk for blackout.'
     : example ? 'This rig is simulated. Changes are temporary.'
     : state.problem || (busy ? 'Waiting for the show and fixture check…' : blocked || (
-      armed ? 'To rehearse offline, choose DISARM, then Rehearsal. Other looks can remain on the desk.' :
+      armed ? 'To rehearse offline, choose DISARM, then Rehearsal. Take Over releases playback in 1 s.' :
       canArm ? 'ARM sends the current look to the console.' :
       'To go live, choose Verify Console, then ARM.'))
   return <footer className={styles.outputBar} data-live={armed}>
@@ -29,20 +30,20 @@ export default function OutputBar({ control, osc, session, layout, hasShow, setu
       {hasShow ? 'Review Build' : 'Add Fixture Groups'}<Icon name="right" size={14} />
     </button>}
     <div data-pads="" className={styles.panicRow} role="group" aria-label="Playback overrides">
-      <button className={styles.panicBtn} aria-keyshortcuts="F" aria-pressed={overrides.holdFreeze}
+      <button className={styles.panicBtn} aria-keyshortcuts={keyLabel('f',bindings)} aria-pressed={overrides.holdFreeze}
         title="Pause automatic audio and genre updates. Manual controls remain available."
         onClick={() => setHoldFreeze(!overrides.holdFreeze)}>
-        {overrides.holdFreeze ? 'Resume Input' : 'Freeze Input'}<kbd aria-hidden="true">F</kbd>
+        {overrides.holdFreeze ? 'Resume Input' : 'Freeze Input'}{keyLabel('f',bindings) && <kbd aria-hidden="true">{keyLabel('f',bindings)}</kbd>}
       </button>
       <button className={`${styles.panicBtn} ${whiteOn ? styles.panicWhiteOn : ''}`}
-        disabled={overrides.blackout || (!armed && !rehearsal) || held} aria-pressed={whiteOn}
-        onClick={toggleWhite} title="Latch the white look until released">
+        disabled={!hasWhite || overrides.blackout || (!armed && !rehearsal) || held} aria-pressed={whiteOn}
+        onClick={toggleWhite} title={hasWhite?'Latch the white look until released':'Map a verified white source for all groups in Setup.'}>
         {whiteOn ? 'End All White' : 'All White'}
       </button>
       <button className={`${styles.panicBtn} ${styles.panicBlackout}`}
-        aria-keyshortcuts="B" aria-pressed={overrides.blackout} onClick={() => setBlackout(!overrides.blackout)}
+        aria-keyshortcuts={keyLabel('b',bindings)} aria-pressed={overrides.blackout} onClick={() => setBlackout(!overrides.blackout)}
         title={armed ? 'Stop the programmed look. Press again to restore.' : 'Local preview only. Use the desk for live blackout.'}>
-        {overrides.blackout ? (listening ? 'End preview blackout' : 'End Blackout') : listening ? 'Preview blackout' : 'Blackout'}<kbd aria-hidden="true">B</kbd>
+        {overrides.blackout ? (listening ? 'End preview blackout' : 'End Blackout') : listening ? 'Preview blackout' : 'Blackout'}{keyLabel('b',bindings) && <kbd aria-hidden="true">{keyLabel('b',bindings)}</kbd>}
       </button>
     </div>
   </footer>

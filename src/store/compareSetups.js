@@ -1,16 +1,10 @@
+import { normalizeSetup } from './validateSetup.js'
 import { references, setupCalibration } from '../engine/calibration.js'
 
 // Validate the parts rendered by comparison, setup and the playback pads
 // before replacing the active show. Omitted legacy fields get defaults.
 export function validSetup(session) {
-  const record = value => value && typeof value === 'object' && !Array.isArray(value)
-  const colour = c => record(c) && typeof c.label === 'string' && [c.h, c.s, c.l].every(Number.isFinite)
-  const optionalList = (list, test) => list === undefined || (Array.isArray(list) && list.every(test))
-  return Boolean(record(session) && (session.name == null || typeof session.name === 'string') &&
-    Array.isArray(session.fixtureGroups) && session.fixtureGroups.every(g => record(g) &&
-      (g.maGroupName == null || ['string','number'].includes(typeof g.maGroupName))) &&
-    optionalList(session.avoidColors, colour) && optionalList(session.emphasizeColors, colour) &&
-    optionalList(session.tonightContexts, v => typeof v === 'string'))
+  try { normalizeSetup(session); return true } catch { return false }
 }
 
 function describeCalibration(session) {
@@ -25,10 +19,18 @@ export function compareSetups(a, b) {
   const rows = []
   function compare(label, left, right) {
     if (JSON.stringify(left) === JSON.stringify(right)) return
+    if ((left && typeof left === 'object') || (right && typeof right === 'object')) {
+      for (const key of new Set([...Object.keys(left??{}),...Object.keys(right??{})])) {
+        if (key === 'protectedScript') {
+          if (left?.[key]!==right?.[key]) rows.push([label+' · recipe program',left?.[key]?'Stored':'Missing',right?.[key]?'Different':'Missing'])
+          continue
+        }
+        compare(label+' · '+key,left?.[key],right?.[key])
+      }
+      return
+    }
     const render = value => {
       if (value == null) return '—'
-      if (Array.isArray(value)) return value.map(v => v?.maGroupName ?? v?.label ?? String(v)).join(', ') || 'None'
-      if (typeof value === 'object') return Object.keys(value).length + ' entries'
       return String(value)
     }
     const l = render(left)
@@ -43,10 +45,11 @@ export function compareSetups(a, b) {
   for (const [key, label] of Object.entries({
     name: 'Name', fixtureGroups: 'Groups', tonightContexts: 'Genres',
     avoidColors: 'Excluded colours', emphasizeColors: 'Preferred colours', performance: 'Performance',
-    builtLibrary: 'Built library', buildInventory: 'Build record', layoutInventory: 'Layout record',
+    builtAt:'Build time',layoutHistory:'Layout history',calibration:'Calibration',builtLibrary: 'Built library', buildInventory: 'Build record', layoutInventory: 'Layout record',
   })) compare(label, a[key], b[key])
   for (const key of new Set([...Object.keys(a.show ?? {}), ...Object.keys(b.show ?? {})])) {
     compare(key.replace(/[A-Z]/g, c => ' ' + c.toLowerCase()), a.show?.[key], b.show?.[key])
   }
+  if (JSON.stringify(a.actions)!==JSON.stringify(b.actions)) rows.push(['Legacy actions','Review required','Will be removed on load'])
   return rows.length ? rows : [['No changes', 'Same', 'Same']]
 }

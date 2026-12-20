@@ -1,3 +1,4 @@
+import { patchKey } from '../fixtures/routes.js'
 // Nominal inputs to the layered show. A rate of 1 is one movement master
 // beat per bar. These are reference levels, independent of song sections.
 export const references = [
@@ -12,7 +13,7 @@ const limits = { size: [1, 100], depth: [1, 100], rate: [0.125, 4] }
 // global profile by name, or treat a matching rig as console verification.
 export function rigKey(session) {
   const groups = (session.fixtureGroups ?? []).filter(g => String(g?.maGroupName ?? '').trim())
-    .map(g => [String(g.maGroupName).trim(), g.fixtureType, Boolean(g.attributes?.pt)])
+    .map(g => [String(g.maGroupName).trim(), g.id, g.fixtureType, g.attributes, g.permissions, g.memberChoices, g.profile, patchKey(g)])
   return JSON.stringify([session.buildInventory?.show ?? null, groups])
 }
 

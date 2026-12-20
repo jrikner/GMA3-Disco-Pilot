@@ -1,3 +1,4 @@
+import { presetProblem, whiteSource } from '../fixtures/routes.js'
 /**
  * Show plan — what Disco Pilot owns on the console and the script that builds it.
  *
@@ -24,7 +25,7 @@
 
 import { programGroups } from '../engine/composition.js'
 import { wadaLabel } from '../profiles/wada.js'
-import { wadaPlan, colourEntryColors, colourIndex, genrePalette, NAMED_COLORS, nearestNamedColor } from './colourPlan.js'
+import { allowedColour, wadaPlan, colourEntryColors, colourIndex, genrePalette, NAMED_COLORS, nearestNamedColor } from './colourPlan.js'
 export { colourEntryColors, colourIndex, genrePalette, NAMED_COLORS, nearestNamedColor }
 import { groupRef, quote } from './commands.js'
 import { isOwnName, isOwnPresetName, privatePreset } from './clobber.js'
@@ -156,18 +157,34 @@ export function buildRecipePlan(session = {}) {
 // routes also require the strict group and preset checks for every build.
 export function buildShowPlan(session = {}, protectAll = false) {
   const config = { ...DEFAULT_SHOW_CONFIG, ...(session.show || {}) }
-  const slots = LAYER_SLOTS
+  let slots = LAYER_SLOTS
   const { groups, restricted: protectedGroups, warnings, coloursFor } = programGroups(session)
   const restricted = protectAll || protectedGroups
   const movers = groups.filter((g) => g.attributes?.pt)
   const colorGroups = groups.filter(hasColor)
+  const dimmers = groups.filter(g=>g.attributes?.dimmer !== false)
+  const flash = dimmers.filter(g=>g.attributes?.flash !== false)
+  const sourceRefs = Object.create(null)
+  const routeProblems = new Set()
+  const checkSource = (g,ref)=>{
+    const refs = sourceRefs[g.maGroupName] ??= []
+    if (refs.includes(ref)) return
+    refs.push(ref)
+    const issue = presetProblem(g,ref,config.presetEvidence)
+    if (issue) routeProblems.add(issue)
+  }
+  let hasWhite = false
   const seqStart = Math.max(1, Math.floor(Number(config.seqStart) || DEFAULT_SHOW_CONFIG.seqStart))
   const presetStart = pool => Number(config.presetStarts?.[pool]) || seqStart
+  const manualPresets = config.presetMode === 'manual'
+  const manualMatricks = config.matricksMode === 'manual'
   // The app's own movement presets (Position pool, from seqStart) are relative phasers, never a position:
   // a list saved from an import of an earlier Disco Pilot build may still name them.
   const storesMovement = movers.length > 0 && config.buildPhasers
   const notOwnMove = (ref) => {
-    if (!storesMovement) return true
+    // Individual destinations can be sparse. Keep all source aims and reject
+    // an actual collision with a generated preset after compiling the plan.
+    if (!storesMovement || manualPresets) return true
     const [pool, no] = ref.split('.').map(Number)
     return !(pool === PRESET_POOLS.position && no >= presetStart(pool) && no < presetStart(pool) + MOVEMENT_POOL.length)
   }
@@ -176,6 +193,12 @@ export function buildShowPlan(session = {}, protectAll = false) {
   // Each mover group's own position presets (the operator's, never invented), else the shared list.
   const ownPositions = Object.keys(config.groupPositions || {}).length > 0
   const groupPositions = (g) => usablePositions(config.groupPositions?.[g.maGroupName] ?? config.positionPreset)
+  const moving = movers.filter(g=>g.attributes.motion !== false && groupPositions(g).length)
+  for (const mover of movers) {
+    const aims = groupPositions(mover)
+    if (!aims.length) warnings.push(mover.maGroupName+' · movement held until a base position is approved.')
+    for (const ref of aims) checkSource(mover,ref)
+  }
   const positionCount = ownPositions ? Math.max(0, ...movers.map((g) => groupPositions(g).length)) : positions.length
   const beat = Number(config.beatSpeedMaster) || 1
   const move = Number(config.moveSpeedMaster) || 2
@@ -183,18 +206,73 @@ export function buildShowPlan(session = {}, protectAll = false) {
   const sequences = {}
   for (const slot of slots) sequences[slot.key] = seqStart + slot.offset
   const matricks = {}
-  const mapped = NAMED_COLORS.filter((c) => String(config.colorPresets?.[c.key] ?? '').trim())
-  if (!colorGroups.some((g) => coloursFor || (config.colorMode === 'presets' ? mapped.length : g.attributes?.rgb))) sequences.colour = null
+  const mapped = NAMED_COLORS.filter((c) => allowedColour(c,session) && String(config.colorPresets?.[c.key] ?? '').trim())
+  if (!colorGroups.some((g) => g.colourSource || coloursFor || (config.colorMode === 'presets' ? mapped.length : g.attributes?.rgb))) sequences.colour = null
+  if (colorGroups.length && (session.avoidColors||[]).length && (!NAMED_COLORS.some(c=>allowedColour(c,session)) || config.colorMode==='presets' && !mapped.length)) {
+    sequences.colour=null
+    warnings.push('No permitted colour remains. Remap colours, change the avoid list or leave colour to the desk.')
+  }
   if (!positionCount) sequences.position = null
-  if (!storesMovement) sequences.movement = null
+  if (!storesMovement || !moving.length) sequences.movement = null
+  if (!dimmers.length) sequences.dimmer = null
+  if (!dimmers.length && !positionCount) sequences.base = null
+  if (!flash.length) { sequences.hit = null; sequences.strobe = null }
   if (!config.buildPhasers) { sequences.dimmer = null; sequences.strobe = null }
-  if (!groups.some(hasBeam)) sequences.beam = null
+  if (!groups.some(g=>hasBeam(g) && (g.attributes.zoom || g.attributes.iris || g.attributes.prism ||
+      g.attributes.gobo || (g.attributes.frost && g.attributes.frostOpen?.low)))) sequences.beam = null
   if (sequences.movement != null || sequences.dimmer != null) {
+    // A previous check may have moved a Compact variant into a Full-only
+    // slot. Reserve the checked numbers before filling in new variants.
+    const active = v => config.library !== 'compact' || COMPACT_MATRICKS.includes(v.id)
+    const assigned = manualMatricks ? config.manualMatricks : config.matricksSlots
+    const reserved = new Set(MATRICKS_POOL.filter(active).map(v => assigned?.[v.id]))
+    let index = 0
     MATRICKS_POOL.forEach((variant, i) => {
-      if (config.library !== 'compact' || COMPACT_MATRICKS.includes(variant.id)) matricks[variant.id] = Number(config.matricksSlots?.[variant.id]) || seqStart + i
+      if (!active(variant)) return
+      const saved = assigned?.[variant.id]
+      // Retain legacy gaps for previously built shows. An explicit start
+      // requests consecutive slots without changing the effect cue IDs.
+      let no = config.matricksStart == null ? seqStart + i : config.matricksStart + index
+      if (saved != null) no = saved
+      else {
+        if (manualMatricks && no > 9999) no = 1
+        while (Number.isSafeInteger(no) && reserved.has(no)) no = manualMatricks ? no % 9999 + 1 : no + 1
+      }
+      matricks[variant.id] = no
+      reserved.add(no)
+      index++
     })
   }
 
+  const manual = config.sequenceMode === 'manual'
+  if (manual) {
+    // Keep an operator's per-role choices separate from the last automatic
+    // allocation. Suggest a free number only for a newly enabled role.
+    slots = slots.filter(s => sequences[s.key] != null)
+    const saved = config.manualSequences || {}
+    const reserved = new Set(slots.map(s => saved[s.key]))
+    let suggestion = seqStart
+    slots = slots.map(s => {
+      let no = saved[s.key]
+      if (no === undefined) {
+        if (suggestion > 9999) suggestion = 1
+        while (reserved.has(suggestion)) suggestion = suggestion % 9999 + 1
+        no = suggestion
+        reserved.add(no)
+      }
+      sequences[s.key] = no
+      return { ...s, offset:no - seqStart }
+    })
+  } else if (restricted) {
+    let next = seqStart
+    slots = slots.filter(s => sequences[s.key] != null).map((s) => {
+      const selected = config.sequenceSlots?.[s.key]
+      const no = Number.isSafeInteger(selected) && selected >= next ? selected : next
+      next = no + 1
+      sequences[s.key] = no
+      return { ...s, offset: no - seqStart }
+    })
+  }
   const script = []
   const comment = (text) => script.push({ type: 'comment', text })
   const cmd = (text) => script.push({ type: 'cmd', text })
@@ -216,6 +294,7 @@ export function buildShowPlan(session = {}, protectAll = false) {
     labelled.add(key)
     const slot = slots.find((s) => s.key === key)
     cmd(`Label Sequence ${sequences[key]} ${quote(slot.label)}`)
+    cmd(`Set Sequence ${sequences[key]} Property "Tracking" "No"`)
     // Keep the underlying layers active when a flash takes priority.
     cmd(`Set Sequence ${sequences[key]} Property "OffWhenOverridden" "No"`)
   }
@@ -226,7 +305,7 @@ export function buildShowPlan(session = {}, protectAll = false) {
     label(key)
   }
   const labelCue = (key, cue, text) => cmd(`Label Sequence ${sequences[key]} Cue ${cue} ${quote(text)}`)
-  let ownPresets = [] // the presets the layered build stores: { ref, label }
+  let ownPresets = [] // the presets the layered build stores: { id, ref, label }
   let beamIds = null // Populated only when a recipe program is produced.
   let colourSignatures = {}
   const wada = sequences.colour == null ? null : wadaPlan(session)?.slots
@@ -234,6 +313,8 @@ export function buildShowPlan(session = {}, protectAll = false) {
   const plan = () => ({
     restricted,
     colourSignatures,
+    hasWhite, sourceRefs,
+    routes:{dimmer:dimmers.map(g=>g.maGroupName),flash:flash.map(g=>g.maGroupName),movement:moving.map(g=>g.maGroupName)},
     ...(wada && Object.keys(wada).length ? { wada } : {}),
     presets: ownPresets,
     mode: 'layers',
@@ -244,6 +325,7 @@ export function buildShowPlan(session = {}, protectAll = false) {
     positions: sequences.position == null ? 0 : positionCount,
     beams: beamIds,
     speedMasters: { beat, move },
+    masterBindings: config.masterBindings,
     groups: groups.map((g) => g.maGroupName),
     script,
     warnings,
@@ -269,23 +351,50 @@ export function buildShowPlan(session = {}, protectAll = false) {
     return plan()
   }
 
-  const lastSeq = seqStart + slots.length - 1
-  const matricksNos = Object.values(matricks).sort((a,b) => a - b)
-  if (matricksNos.some((no) => no > 9999)) {
-    warnings.push(`MAtricks ${matricksNos[0]}–${matricksNos[matricksNos.length - 1]} exceed 9999. Choose an earlier starting number.`)
+  const activeSlots = slots.filter(s => sequences[s.key] !== null)
+  if (!Number.isSafeInteger(Number(config.seqStart)) || Number(config.seqStart) < 1 ||
+      activeSlots.some(({key}) => !Number.isSafeInteger(sequences[key]) || sequences[key] < 1 || sequences[key] > 9999)) {
+    warnings.push('Use distinct whole sequence numbers from 1 through 9999.')
+    return plan()
   }
-  const matricksText = matricksNos.length ? `, MAtricks ${matricksNos[0]}–${matricksNos[matricksNos.length - 1]}` : ''
-  warnings.push(`Check Console keeps free numbers and finds the next available block for occupied ones. Existing objects stay in place.`)
-  comment(`Disco Pilot show — sequences ${seqStart}–${lastSeq}${matricksText}`)
+  const duplicate = activeSlots.find((s,i) => activeSlots.findIndex(other => sequences[other.key] === sequences[s.key]) !== i)
+  if (duplicate) {
+    const no = sequences[duplicate.key]
+    const names = slots.filter(s => sequences[s.key] === no).map(s => s.label.replace(/^DP /,''))
+    warnings.push(`Sequence ${no} is assigned to ${names.join(' and ')}. Choose a different number for each.`)
+    return plan()
+  }
+  const destinations = slots.map(s => sequences[s.key]).filter(Boolean).join(', ')
+  const matricksNos = Object.values(matricks).sort((a,b) => a - b)
+  if (matricksNos.some((no) => !Number.isSafeInteger(no) || no < 1 || no > 9999)) {
+    routeProblems.add('Use whole MAtricks numbers from 1 to 9999.')
+  }
+  const repeated = matricksNos.find((n,i) => n === matricksNos[i-1])
+  if (repeated != null) routeProblems.add(`MAtricks ${repeated} is assigned twice. Choose a different number for each pattern.`)
+  const matDescription = manualMatricks ? matricksNos.join(', ') : `${matricksNos[0]}–${matricksNos.at(-1)}`
+  const matricksText = matricksNos.length ? ', MAtricks ' + matDescription : ''
+  comment(`Disco Pilot show — sequences ${destinations}${matricksText}`)
   comment('Generated program. Each layered cue references presets through recipe lines.')
   comment('Built in Preview, so your programmer and the stage are left as they are.')
   cmd('Preview On')
-  cmd(`Label Master 3.${config.beatSpeedMaster} ${quote(SPEED_MASTER_LABELS.beat)}`)
-  if (Number(config.moveSpeedMaster) !== Number(config.beatSpeedMaster)) { // the engine drives it live either way
+  if (!config.masterBindings?.beat) cmd(`Label Master 3.${config.beatSpeedMaster} ${quote(SPEED_MASTER_LABELS.beat)}`)
+  if (!config.masterBindings?.move && Number(config.moveSpeedMaster) !== Number(config.beatSpeedMaster)) { // the engine drives it live either way
     cmd(`Label Master 3.${config.moveSpeedMaster} ${quote(SPEED_MASTER_LABELS.move)}`)
   }
 
   recipeLayers()
+  const sources = new Set(Object.values(sourceRefs).flat())
+  const used = new Map()
+  for (const {ref,label} of ownPresets) {
+    if (!/^[1-9]\d*\.[1-9]\d{0,3}$/.test(ref)) routeProblems.add('Use an earlier preset start. Each pool must fit between 1 and 9999.')
+    if (used.has(ref)) routeProblems.add(`Preset ${ref} is assigned to ${used.get(ref)} and ${label}. Choose different numbers.`)
+    if (manualPresets && sources.has(ref)) routeProblems.add(`Preset ${ref} is an existing recipe source. Choose another number for ${label}.`)
+    used.set(ref,label)
+  }
+  if (routeProblems.size || !Object.values(sequences).some(Boolean)) {
+    script.length=0
+    warnings.push(...(routeProblems.size ? routeProblems : ['No permitted routes. Review fixture permissions.']))
+  }
   return plan()
 
   /**
@@ -297,17 +406,36 @@ export function buildShowPlan(session = {}, protectAll = false) {
    * presets, not preset material. Command shapes as read back on onPC 2.5.1.1.
    */
   function recipeLayers() {
-    const own = [] // { ref, label } of every preset the plan stores
+    const own = []
     const next = Object.fromEntries(Object.keys(PRESET_POOLS).map((k) => [k, presetStart(PRESET_POOLS[k])]))
-    const ownPreset = (kind, label, option, values) => {
-      const ref = `${PRESET_POOLS[kind]}.${next[kind]++}`
+    // Address by definition, not by its index. Adding a group, changing a
+    // palette or hiding an effect must not transfer its number to a neighbour.
+    const reserved = new Set()
+    if (manualPresets) for (const [id,no] of Object.entries(config.manualPresets || {})) {
+      reserved.add(id.split(':')[0] + '.' + no)
+    }
+    const ownPreset = (kind, key, label, option, values) => {
+      const pool = PRESET_POOLS[kind]
+      const id = pool + ':' + key
+      let no = manualPresets ? config.manualPresets?.[id] : undefined
+      if (no === undefined) {
+        if (manualPresets) {
+          if (next[kind] > 9999) next[kind] = 1
+          for (let i=0; i<9999 && reserved.has(pool + '.' + next[kind]); i++) next[kind] = next[kind] % 9999 + 1
+          if (reserved.has(pool + '.' + next[kind])) routeProblems.add('No unused manual numbers remain in preset pool '+pool+'.')
+        }
+        no = next[kind]++
+      }
+      if (!Number.isSafeInteger(no) || no < 1 || no > 9999) routeProblems.add('Use whole preset numbers from 1 to 9999.')
+      const ref = `${pool}.${no}`
+      reserved.add(ref)
       fresh()
       values()
       // /NoConfirmation: without it a store can open a pop-up (store mode, or preset mode when the values
       // suggest another) that blocks every later command, and only the last option counted (onPC 2.5.1.1).
       cmd(`Store Preset ${ref} /${option} /NoConfirmation`)
       cmd(`Label Preset ${ref} ${quote(`DP ${label}`)}`)
-      own.push({ ref, label: `DP ${label}` })
+      own.push({ id, ref, label: `DP ${label}` })
       return ref
     }
     ownPresets = own
@@ -320,24 +448,34 @@ export function buildShowPlan(session = {}, protectAll = false) {
 
     // ── The app's own presets ───────────────────────────────────────────────
     comment('')
-    comment(`Presets ${Object.values(PRESET_POOLS).map((p) => `${p}.${presetStart(p)}…`).join(', ')} — the values every cue refers to`)
-    const full = ownPreset('dimmer', 'Full', 'Universal', () => { select(groups); cmd('Attribute "Dimmer" At 100') })
+    comment(manualPresets ? 'Presets — individually assigned numbers' : `Presets ${Object.values(PRESET_POOLS).map((p) => `${p}.${presetStart(p)}…`).join(', ')} — the values every cue refers to`)
+    const full = dimmers.length && ownPreset('dimmer', 'full', 'Full', 'Universal', () => { select(dimmers); cmd('Attribute "Dimmer" At 100') })
     const rgbPresets = new Map()
     /** The preset a colour group takes for a colour: the operator's (presets mode) or the app's own RGB preset. */
     const colourPreset = (group, color) => {
+      if (group.colourSource && color.key!=='white' && color.l!==100) {
+        const ref = group.colourSource.preset
+        if (!/^4\.[1-9]\d*$/.test(ref)) routeProblems.add('Invalid colour reference')
+        checkSource(group,ref)
+        return ref
+      }
       if (coloursFor && (config.colorMode === 'presets' || !group.attributes?.rgb)) {
         // Already resolved against legal mappings. Never remap to an excluded preset.
-        return String(config.colorPresets[color.key]).trim()
+        const ref = String(config.colorPresets[color.key]).trim()
+        checkSource(group,ref)
+        return ref
       }
       if (config.colorMode === 'presets') {
         if (!mapped.length) return null
-        return String(config.colorPresets[nearestNamedColor(color, mapped).key]).trim()
+        const ref = String(config.colorPresets[nearestNamedColor(color, mapped).key]).trim()
+        checkSource(group,ref)
+        return ref
       }
       if (!group.attributes?.rgb) return null
       const [r, g, b] = hslToRgbPercent(color)
       const key = `${r}/${g}/${b}`
       if (!rgbPresets.has(key)) {
-        rgbPresets.set(key, ownPreset('colour', `RGB ${key} mix`, 'Universal', () => {
+        rgbPresets.set(key, ownPreset('colour', key, `RGB ${key} mix`, 'Universal', () => {
           select(colorGroups.filter((x) => x.attributes?.rgb))
           cmd(`Attribute "ColorRGB_R" At ${r}`)
           cmd(`Attribute "ColorRGB_G" At ${g}`)
@@ -346,16 +484,16 @@ export function buildShowPlan(session = {}, protectAll = false) {
       }
       return rgbPresets.get(key)
     }
-    const colourLines = (colours, layout = 'alternate') => {
-      const assigned = coloursFor?.(colours[0])
-      const eligible = wada && config.colorMode === 'rgb' ? colorGroups.filter(g => g.attributes?.rgb) : colorGroups
+    const colourLines = (colours, layout = 'alternate', cue) => {
+      const assigned = coloursFor?.(colours[0],cue)
+      const eligible = wada && !coloursFor && config.colorMode === 'rgb' ? colorGroups.filter(g => g.attributes?.rgb) : colorGroups
       return eligible.map((group, i) => {
         const color = assigned ? assigned.get(group.maGroupName) : colours[colourIndex(layout, i, eligible.length, colours.length)]
         return { group, preset: colourPreset(group, color) }
       }).filter(line => line.preset)
     }
-    const colourCues = sequences.colour == null ? [] : COLOUR_POOL.map((entry) => colourLines(colourEntryColors(entry, session), entry.layout))
-    if (coloursFor && config.colorMode === 'rgb' && colourCues.some(lines =>
+    const colourCues = sequences.colour == null ? [] : COLOUR_POOL.map((entry) => colourLines(colourEntryColors(entry, session), entry.layout, entry.id))
+    if (!manualPresets && coloursFor && config.colorMode === 'rgb' && colourCues.some(lines =>
       lines.some(line => !line.group.attributes.rgb && own.some(p => p.ref === line.preset)))) {
       // A shared reference would replace a wheel preset with our own RGB mix.
       script.length = 0
@@ -365,12 +503,21 @@ export function buildShowPlan(session = {}, protectAll = false) {
     }
     colourSignatures = Object.fromEntries(colourCues.map((lines, i) => [COLOUR_POOL[i].id, lines.map((l) => l.preset).join('|')]))
     // Stage hits raise intensity without replacing the programmed palette.
-    const white = coloursFor ? [] : colourLines([{ h: 0, s: 0, l: 100 }])
+    const distinct = new Set(Object.values(colourSignatures)).size
+    if (distinct && distinct < colourCues.length) warnings.push(distinct+' distinct colour results across '+colourCues.length+' cues. Other calls repeat the same sources.')
+    const whiteRef = config.colorPresets?.white
+    const genuine = config.colorMode === 'rgb' || (whiteRef && whiteSource(config.presetEvidence?.[whiteRef]))
+    const white = coloursFor || !genuine || !flash.length ? [] : colorGroups.filter(g=>flash.includes(g))
+      .map(group=>({group,preset:config.colorMode==='rgb'?colourPreset(group,{ h:0,s:0,l:100 }):whiteRef})).filter(l=>l.preset)
+    if (config.colorMode==='presets') for (const {group,preset} of white) checkSource(group,preset)
+    hasWhite = white.length > 0 && white.length === groups.length
+    if (!hasWhite) warnings.push('All White unavailable. Check flash permission and measured white coverage on every group.')
+
     const effectPresets = (pool, list, kind, speedMaster, relative) => Object.fromEntries(pool.map((entry) => [entry.id,
-      ownPreset(kind, entry.label, 'Universal', () => { select(list); phaserLines(entry, { speedMaster, relative }).forEach(cmd) })]))
-    const dimmerFx = sequences.dimmer == null ? {} : effectPresets(DIMMER_POOL, groups, 'dimmer', beat, false)
-    const strobe = sequences.strobe == null ? null : effectPresets([STROBE], groups, 'dimmer', beat, false).strobe
-    const moveFx = sequences.movement == null ? {} : effectPresets(MOVEMENT_POOL, movers, 'position', move, true)
+      ownPreset(kind, entry.id, entry.label, 'Universal', () => { select(list); phaserLines(entry, { speedMaster, relative }).forEach(cmd) })]))
+    const dimmerFx = sequences.dimmer == null ? {} : effectPresets(DIMMER_POOL, dimmers, 'dimmer', beat, false)
+    const strobe = sequences.strobe == null ? null : effectPresets([STROBE], flash, 'dimmer', beat, false).strobe
+    const moveFx = sequences.movement == null ? {} : effectPresets(MOVEMENT_POOL, moving, 'position', move, true)
     const beamGroups = groups.filter(hasBeam)
     // Frost only where the reader found the type's "open" channel set; a frosted value only where open
     // is at DMX 0 (one type seen on the console has frost in at 0 and open higher up).
@@ -380,15 +527,22 @@ export function buildShowPlan(session = {}, protectAll = false) {
     const openFrost = beamGroups.filter((g) => g.attributes?.frostOpen && !g.attributes.frostOpen.low).map((g) => g.maGroupName)
     if (openFrost.length) warnings.push(`Frost stays open on ${openFrost.join(', ')}: open is not at DMX 0 on that type, so a frosted value is not known.`)
     // An entry that needs an attribute no group has would store an empty preset (verifyPart rejects it): skip it.
-    const beams = sequences.beam == null ? [] : BEAM_POOL.filter((entry) => !entry.needs || groups.some((g) => g.attributes?.[entry.needs])).map((entry) => ({
+    const beamTargets = entry => {
+      const flags = Object.keys(entry.steps?.[0] || entry.values).map(k=>BEAM_FLAGS[k])
+      const required = flags.length > 1 ? flags.filter(f=>f!=='zoom') : flags
+      return beamGroups.filter(g=>required.every(f=>g.attributes[f] && (f!=='frost' || g.attributes.frostOpen?.low)))
+    }
+    const beams = sequences.beam == null ? [] : BEAM_POOL.filter(entry=>beamTargets(entry).length).map((entry) => ({
       entry,
       // Global: per fixture type, so a gobo or prism slot is that type's own channel set.
-      preset: ownPreset('beam', entry.label, 'Global', () => {
+      preset: ownPreset('beam', entry.id, entry.label, 'Global', () => {
         if (entry.needs) {
           select(groups.filter((g) => g.attributes?.[entry.needs]))
           for (const [attr, value] of Object.entries(entry.values)) cmd(beamValue(attr, value))
           return
         }
+        // Explicitly reopen supported optics on other groups so a previous
+        // gobo, prism or frost cannot linger after switching to this cue.
         for (const group of beamGroups) {
           const has = (attr) => group.attributes?.[BEAM_FLAGS[attr]] && (attr !== 'Frost1' || group.attributes.frostOpen)
           cmd(groupRef(group.maGroupName))
@@ -401,17 +555,17 @@ export function buildShowPlan(session = {}, protectAll = false) {
           cmd('ClearSelection')
         }
       }),
-      groups: entry.needs ? groups.filter((g) => g.attributes?.[entry.needs]) : beamGroups,
+      groups: entry.needs ? beamTargets(entry) : beamGroups,
     }))
 
     const pools = Object.values(PRESET_POOLS).map((pool) => own.filter((p) => p.ref.startsWith(`${pool}.`)).map((p) => p.ref)).filter((l) => l.length)
-    warnings.push(`It also writes ${own.length} presets of its own: ${pools.map((l) => (l.length > 1 ? `${l[0]}–${l.at(-1).split('.')[1]}` : l[0])).join(', ')}, under the same check.`)
-    if (movers.length && !positionCount) warnings.push('No position preset set — movers will move around their home position.')
+    if (!manualPresets) warnings.push(`It also writes ${own.length} presets of its own: ${pools.map((l) => (l.length > 1 ? `${l[0]}–${l.at(-1).split('.')[1]}` : l[0])).join(', ')}, under the same check.`)
+
 
     // ── MAtricks variants: the pool objects the effect recipe lines refer to ─
     if (matricksNos.length) {
       comment('')
-      comment(`MAtricks ${matricksNos[0]}–${matricksNos[matricksNos.length - 1]} — how effects spread over the fixtures`)
+      comment(`MAtricks ${matDescription} — how effects spread over the fixtures`)
       cmd('ClearSelection')
       MATRICKS_POOL.filter((v) => matricks[v.id] != null).forEach((variant) => {
         cmd('Reset Selection MAtricks')
@@ -456,24 +610,29 @@ export function buildShowPlan(session = {}, protectAll = false) {
       const list = groupPositions(g)
       return list.length ? [{ group: g, preset: list[i % list.length] }] : []
     })
-    recipeSequence('base', 'DP Base — intensity (+ position)', [{ cue: 1, lines: [...groups.map((g) => ({ group: g, preset: full })), ...positionLines(0)] }])
-    recipeSequence('colour', 'DP Colour — one cue per palette', colourCues.map((lines, i) => ({ cue: i + 1, lines: lines.length ? lines : groups.map((g) => ({ group: g, preset: full })), text: (wada?.[COLOUR_POOL[i].id] ? wadaLabel(wada[COLOUR_POOL[i].id].number) + ' · ' : '') + COLOUR_POOL[i].label })))
-    recipeSequence('position', 'DP Position — one cue per position', Array.from({ length: sequences.position == null ? 0 : positionCount }, (_, i) => ({
-      cue: i + 1, lines: positionLines(i), text: `Position ${positionLines(i).map((l) => `${l.group.maGroupName} ${l.preset}`).join(', ')}`,
-    })))
-    recipeSequence('hit', 'DP Hit — flashed on a drop', [{ cue: 1, lines: [...groups.map((g) => ({ group: g, preset: full })), ...white] }],
+    recipeSequence('base', 'DP Base — intensity (+ position)', [{ cue: 1, lines: [...dimmers.map((g) => ({ group: g, preset: full })), ...positionLines(0)] }])
+    recipeSequence('colour', 'DP Colour — one cue per palette', colourCues.map((lines, i) => ({ cue: i + 1, lines, text: (wada?.[COLOUR_POOL[i].id] ? wadaLabel(wada[COLOUR_POOL[i].id].number) + ' · ' : '') + COLOUR_POOL[i].label })))
+    recipeSequence('position', 'DP Position — one cue per position', Array.from({ length: sequences.position == null ? 0 : positionCount }, (_, i) => {
+      const lines = positionLines(i)
+      const label = 'Position ' + lines.map(l => l.group.maGroupName + ' ' + l.preset).join(', ')
+      // The routed references remain in the recipe and matrix. Keep the optional
+      // display label short enough for the desk and the guarded OSC command.
+      const text = new TextEncoder().encode(label).length <= 96 ? label : 'Position ' + (i + 1) + ' · ' + lines.length + ' groups'
+      return {cue:i+1,lines,text}
+    }))
+    recipeSequence('hit', 'DP Hit — flashed on a drop', [{ cue: 1, lines: [...flash.map((g) => ({ group: g, preset: full })), ...white] }],
       () => cmd(`Set Sequence ${sequences.hit} Property "Priority" "High"`))
     const effectCuesOf = (pool, presets, list) => pool.flatMap((entry) => MATRICKS_POOL.filter((v) => matricks[v.id] != null).map((variant) => ({
       cue: effectCue(pool, entry.id, variant.id),
       lines: list.map((g) => ({ group: g, preset: presets[entry.id], matricks: matricks[variant.id] })),
       text: `${entry.label} ${variant.label}`,
     })))
-    recipeSequence('dimmer', `DP Dimmer FX — cue = effect×100 + MAtricks variant, on Speed ${beat}`, effectCuesOf(DIMMER_POOL, dimmerFx, groups))
+    recipeSequence('dimmer', `DP Dimmer FX — cue = effect×100 + MAtricks variant, on Speed ${beat}`, effectCuesOf(DIMMER_POOL, dimmerFx, dimmers))
     // The engine runs movement on its temp fader (its size); raising the temp after Goto and Off then plays that cue
     // again, not cue 1 (read back on onPC 2.5.1.1).
-    recipeSequence('movement', `DP Movement — cue = form×100 + MAtricks variant, on Speed ${move}`, effectCuesOf(MOVEMENT_POOL, moveFx, movers),
+    recipeSequence('movement', `DP Movement — cue = form×100 + MAtricks variant, on Speed ${move}`, effectCuesOf(MOVEMENT_POOL, moveFx, moving),
       () => cmd(`Set Sequence ${sequences.movement} Property "RestartMode" "Current Cue"`))
-    recipeSequence('strobe', 'DP Strobe — fast dimmer phaser above the effects', strobe ? [{ cue: 1, lines: groups.map((g) => ({ group: g, preset: strobe })) }] : [],
+    recipeSequence('strobe', 'DP Strobe — fast dimmer phaser above the effects', strobe ? [{ cue: 1, lines: flash.map((g) => ({ group: g, preset: strobe })) }] : [],
       () => cmd(`Set Sequence ${sequences.strobe} Property "Priority" "High"`))
     beamIds = beams.map((b) => b.entry.id)
     recipeSequence('beam', 'DP Beam — one cue per beam entry', beams.map((b) => ({ cue: poolCue(BEAM_POOL, b.entry.id), lines: b.groups.map((g) => ({ group: g, preset: b.preset })), text: b.entry.label })))
@@ -530,7 +689,7 @@ export function removalCommands(plan, dump) {
   // A speed master Build claimed was default-named at its default level (the clobber check allows no other),
   // so it goes back to exactly that: "Speed n" at 60 BPM.
   const speed = new Map((dump?.speed || []).map((m) => [m.no, m.name]))
-  const masters = [...new Set([plan.speedMasters?.beat, plan.speedMasters?.move])]
+  const masters = [...new Set(Object.entries(plan.speedMasters || {}).filter(([role]) => !plan.masterBindings?.[role]).map(([,no]) => no))]
     .filter((no) => Object.values(SPEED_MASTER_LABELS).some((label) => isOwnName(speed.get(no), label)))
   // Every sequence off before the first delete, MAtricks last, one command a second (REMOVAL_INTERVAL_MS).
   return [

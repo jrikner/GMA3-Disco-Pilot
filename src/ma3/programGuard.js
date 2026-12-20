@@ -1,3 +1,4 @@
+import { effectiveGroup, patchKey, presetEvidence, presetProblem } from '../fixtures/routes.js'
 import { recommendGroups } from './recommend.js'
 import { groupRef } from './commands.js'
 import { scriptTargets } from './clobber.js'
@@ -28,15 +29,35 @@ export function groupProblem(plan, session, dump) {
   if (!plan.restricted) return ''
   if (!Array.isArray(dump?.groups) || !Array.isArray(dump.types)) return 'Read fixture groups and types again.'
   const rows = recommendGroups(dump)
+  const evidence = presetEvidence(dump)
+  // Re-check held groups too. Their membership can change independently.
+  for (const saved of session.fixtureGroups.filter(g=>g.evidence)) {
+    const current = rows.filter(r=>r.no===saved.evidence.no)
+    if (current.length!==1 || patchKey(saved)!==patchKey(current[0])) return 'Patch changed · '+saved.maGroupName+'. Reimport and review.'
+  }
   for (const name of plan.groups) {
     const ref = groupRef(name)
     const numeric = /^Group (\d+)$/.exec(ref)
     const matches = rows.filter(row => numeric ? row.no === Number(numeric[1]) :
       row.name.trim().toLowerCase() === name.trim().toLowerCase())
     const row = matches[0]
-    const imported = session.fixtureGroups.find(g => String(g?.maGroupName ?? '').trim() === name)?.id
+    const saved = session.fixtureGroups.find(g => String(g?.maGroupName ?? '').trim() === name)
+    const imported = saved?.id
+    if (row?.evidence) {
+      if (!saved?.evidence || patchKey(saved)!==patchKey(row)) return 'Import '+name+' to check its members and mode.'
+      const current = effectiveGroup({...saved,evidence:row.evidence,hazard:row.hazard})
+      for (const key of ['dimmer','pt','rgb','colorWheel','zoom','iris','gobo','prism','frost']) {
+        if (effectiveGroup(saved).attributes[key] && !current.attributes[key]) return name+' · '+key+' is no longer available on every member.'
+      }
+      if (current.hazard) return name+' · '+current.hazardReason
+      for (const binding of plan.sourceRefs?.[name] || []) {
+        const problem = presetProblem(current,binding,evidence)
+        if (problem) return problem
+        if (evidence[binding]?.m!==session.show?.presetEvidence?.[binding]?.m || JSON.stringify(evidence[binding]?.coverage)!==JSON.stringify(session.show?.presetEvidence?.[binding]?.coverage)) return binding+' changed. Reimport to review.'
+      }
+    }
     const types = dump.groups.find(g => g.no === row?.no)?.t
-    if (matches.length !== 1 || row.hazard || !row.count ||
+    if (matches.length !== 1 || (!row.evidence && row.hazard) || !row.count ||
         (/^ma-\d+$/.test(imported) && row.no !== Number(imported.slice(3))) ||
         !Array.isArray(types) || types.some(([i,n]) => !Number.isInteger(n) || n < 1 ||
           !Array.isArray(dump.types[i-1]?.attrs) || !dump.types[i-1].attrs.length) ||
@@ -48,5 +69,8 @@ export function groupProblem(plan, session, dump) {
 }
 
 export function verificationTargets(plan) {
-  return plan.restricted ? scriptTargets(parseScriptText(scriptToText(plan.script))) : planTargets(plan)
+  if (!plan.restricted) return planTargets(plan)
+  const targets = scriptTargets(parseScriptText(scriptToText(plan.script)))
+  targets.speedMasters = planTargets(plan).speedMasters.sort((a,b) => a.no - b.no)
+  return targets
 }

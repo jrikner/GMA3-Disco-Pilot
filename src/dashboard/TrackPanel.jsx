@@ -33,6 +33,7 @@ function TrackLook({ track }) {
   const example = useStore(s => s.beforeExample)
   const key = memoryKey(session, track.song)
   const saved = useTracks(s => s.looks[key])
+  const previous = useTracks(s=>!saved && track.song && Object.entries(s.looks).find(([id])=>id.endsWith('/'+track.song))?.[1])
   const [problem, setProblem] = useState('')
   const stage = engine.getState()
   const capture = () => {
@@ -51,10 +52,16 @@ function TrackLook({ track }) {
   }
   if (example || !key) return null
   const active = stage.program?.recalled && stage.program.load === track.playingGrid?.load
+  const describe = look => [
+    look.colour,
+    look.movement ? look.movement+' · '+look.variant : 'movement parked',
+    look.dimmer ? look.dimmer+' · '+(look.dimmerVariant ?? look.variant) : 'chase parked',
+  ].join(', ')
   return <div className={styles.row}>
     <div className={styles.trackDetail}>
       <strong>{saved ? active ? 'Saved look active' : 'Look saved' : 'Track memory'}</strong>
-      <small>{saved ? 'Recalls this look for this track and setup.' : 'Save colour, motion and chase for this track on this Mac.'}</small>
+      <small>{saved ? describe(saved) : 'Save colour, motion and chase for this track on this Mac.'}</small>
+      {previous && <small role="status">Earlier mapping · {describe(previous)}. Review the current stage and choose Remember Look to save it for this setup. Automatic recall is paused.</small>}
       {problem && <small role="alert" className={styles.problem}>{problem}</small>}
     </div>
     {saved && <button onClick={() => change(true)}>Forget Look</button>}
@@ -63,13 +70,14 @@ function TrackLook({ track }) {
 }
 
 export default function TrackPanel({ available, devices, selected, following }) {
-  const { status, tracks, error, toggle, number, follow } = useTracks()
+  const { status, tracks, error, toggle, number, follow, reserved, retry } = useTracks()
   const dj = engine.getState().performance.type === 'dj'
   const enabled = status !== 'off'
   const ready = status === 'ready'
-  const rows = devices.map(d => trackView(tracks[endpoint(d)], d, Date.now())).filter(Boolean)
+  const conflicts=useStore(s=>s.djState.conflicts || null)
+  const rows = devices.filter(d=>!conflicts?.includes(d.number)).map(d => trackView(tracks[endpoint(d)], d, Date.now())).filter(Boolean)
   const hint = !available ? 'Select the network connected to your players above.'
-    : !enabled ? 'Reads rekordbox analysis as a virtual player. Requires a free player number from 1 to 4.'
+    : !enabled ? 'Passive beats only. Active reads require a reserved number and isolated conflict qualification.'
     : status === 'starting' ? 'Joining the DJ network…' : !ready ? 'Disconnecting…'
     : 'Virtual player ' + number + (rows.length ? ' · Audio confirms drops.' : ' · Waiting for a rekordbox track.')
   return <section className={styles.group} aria-label="Track data">
@@ -79,6 +87,11 @@ export default function TrackPanel({ available, devices, selected, following }) 
         <small role="status">{hint}</small>
         {error && <small role="alert" className={styles.problem}>{error}</small>}
       </div>
+      <label>Reserved number
+        <select value={reserved} disabled={enabled} onChange={e=>useTracks.setState({reserved:Number(e.target.value)})}>
+          {[1,2,3,4].map(n=><option key={n} value={n}>{n}</option>)}
+        </select>
+      </label>
       <button disabled={!toggle || (!enabled && !available) || status === 'stopping'}
         onClick={() => toggle(!enabled)}>{enabled ? 'Stop Track Data' : 'Start Track Data'}</button>
     </div>
@@ -102,8 +115,10 @@ export default function TrackPanel({ available, devices, selected, following }) 
         <div className={styles.row}>
           <div className={styles.trackDetail}>
             <strong>Player {t.number} · {t.title || 'Untitled track'}{t.artist && ' — ' + t.artist}</strong>
-            <small>{[t.state, position, t.label, !t.grid.length && 'No grid', !t.phrases.length && 'No phrase analysis'].filter(Boolean).join(' · ')}</small>
+            <small>{[t.state, t.analysisStatus, position, t.label, !t.grid.length && 'No grid', !t.phrases.length && 'No phrase analysis'].filter(Boolean).join(' · ')}</small>
           </div>
+          {retry && ['Unavailable','Partial','Failed','No database'].includes(t.analysisStatus) &&
+            <button onClick={()=>retry(t)}>Retry analysis</button>}
           {live && (t.warning || t.upcoming) && <strong className={t.warning ? styles.warning : ''}>{t.warning || t.upcoming}</strong>}
         </div>
         <Structure track={t}/>

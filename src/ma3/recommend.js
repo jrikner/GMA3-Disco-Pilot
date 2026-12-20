@@ -4,6 +4,7 @@
  * operator reviews before anything is applied.
  */
 
+import { denyAll, memberProblem, presetEvidence, presetProblem, reviewedGroup } from '../fixtures/routes.js'
 import { groupRef } from './commands.js'
 import { DEFAULT_SHOW_CONFIG, MATRICKS_POOL_SIZE, NAMED_COLORS, buildRecipePlan, hslToRgbPercent } from './showPlan.js'
 import { DEFAULT_CHECKED_RANGE, isOwnPresetName, speedMasterUntouched } from './clobber.js'
@@ -100,16 +101,31 @@ export function recommendGroups(dump) {
     const type = dump.types[typeIndex - 1]
     const { fixtureType, attributes } = type ? classifyType(type) : { fixtureType: 'Other', attributes: {} }
     const name = String(g.name ?? '')
+    const members = g.members?.map(m => {
+      const t = dump.types[m.ti - 1]
+      const info = t && classifyType({...t, attrs:m.attrs})
+      const reason = effectsReason('', [[m.ti]], dump.types)
+      const unsafe = (m.attrs || []).find(a=>HAZARD_ATTRS.test(a) && !(auraWash(t) && AURA_FX.test(a)))
+      return { ...m, type:t?.name, mode:t?.mode, frost:t?.fr, capabilities:info?.attributes,
+        effect:!!(reason || unsafe), reason:reason || unsafe, unknown:!info || info.fixtureType==='Other' }
+    })
+    const evidence = members && {show:dump.show,pool:g.pool || dump.pool,no:g.no,count:g.n,members}
+    // Never use a parent fixture's union of cells as proof for selected channels.
+    if (members) for (const k of Object.keys(attributes)) {
+      if (!members.every(m=>m.capabilities?.[k] && (k!=='frostOpen' || JSON.stringify(m.capabilities[k])===JSON.stringify(attributes[k])))) attributes[k]=false
+    }
     const hazardReason = effectsReason(name, g.t || [], dump.types)
+    const issue = memberProblem({evidence}) || (typeCount !== g.n && !evidence ? 'Mixed selection · reimport with member data' : '')
     return {
       no: g.no,
       name,
       count: g.n,
       typeIndex,
       typeName: type?.name || 'Unknown',
-      pure: Boolean(type) && typeCount / g.n >= 0.9,
+      pure: Boolean(type) && typeCount === g.n && !issue,
+      evidence, issue,
       // A single effects device in a mixed group is enough to exclude the group.
-      hazard: Boolean(hazardReason),
+      hazard: Boolean(hazardReason || (issue && !members)),
       hazardReason,
       fixtureType,
       attributes,
@@ -235,6 +251,7 @@ function recommendGroupPositions(dump, groups) {
   const out = {}
   for (const g of groups.filter((row) => row.attributes.pt)) {
     const list = dump.pos
+      .filter(p=>!g.evidence || !presetProblem(g,'2.'+p.no,{['2.'+p.no]:p}))
       .filter((p) => (/universal/i.test(p.m || '') || (Array.isArray(p.gr) ? p.gr.includes(g.no) || (/global/i.test(p.m || '') && (p.ty || []).includes(g.typeIndex)) : (p.ty || []).includes(g.typeIndex)))
         && !UNSAFE_POSITION.test(String(p.name ?? '').toLowerCase()))
       .sort((a, b) => rank(a) - rank(b) || a.no - b.no)
@@ -249,9 +266,10 @@ function recommendNumbers(dump, session) {
   // Build once at a known start. Each pool moves independently by the same offset.
   const base = 901
   // Applying the proposed numbers resets old per-pool offsets in buildPatch.
-  const baseline = { ...show, seqStart: base, presetStarts: {}, matricksSlots: {} }
+  const baseline = { ...show, sequenceMode:'auto', presetMode:'auto', matricksMode:'auto',
+    seqStart: base, sequenceSlots: {}, presetStarts: {}, matricksSlots: {}, matricksStart: undefined }
   const plan = buildRecipePlan({ ...session, show: baseline })
-  // Reserve the entire advertised sequence block, including optional layers.
+  // Only slots emitted by the selected fixture routes can conflict.
   const sequences = plan.slots.map(({ offset }) => base + offset)
   const mats = Object.values(plan.matricks)
   const presets = plan.presets.map(({ ref }) => ref.split('.').map(Number))
@@ -282,8 +300,8 @@ function recommendNumbers(dump, session) {
   const speedFree = (dump.speed || []).filter(speedMasterUntouched).map((m) => m.no)
   const keep = (no) => speedFree.includes(no)
   const spare = speedFree.filter((no) => no !== show.beatSpeedMaster && no !== show.moveSpeedMaster)
-  const beatSpeedMaster = keep(show.beatSpeedMaster) ? show.beatSpeedMaster : spare.shift() ?? null
-  const moveSpeedMaster = keep(show.moveSpeedMaster) ? show.moveSpeedMaster : spare.shift() ?? null
+  const beatSpeedMaster = show.masterBindings?.beat || keep(show.beatSpeedMaster) ? show.beatSpeedMaster : spare.shift() ?? null
+  const moveSpeedMaster = show.masterBindings?.move || keep(show.moveSpeedMaster) ? show.moveSpeedMaster : spare.shift() ?? null
 
   const describe = (no) => {
     const m = (dump.speed || []).find((x) => x.no === no)
@@ -293,6 +311,7 @@ function recommendNumbers(dump, session) {
   }
   return {
     seqStart,
+    offsets: plan.slots.map(slot => slot.offset),
     seqConflict: !checked(show.seqStart) ? 'not-checked' : !free(show.seqStart),
     beatSpeedMaster,
     moveSpeedMaster,
@@ -324,6 +343,8 @@ export function recommend(dump, show = DEFAULT_SHOW_CONFIG, picks = {}, session 
   const operatorPos = { ...dump, pos: (dump.pos || []).filter((p) => !isOwnPresetName(p.name)) }
   const rec = {
     groups,
+    previous:session.fixtureGroups || [],
+    presetEvidence:presetEvidence(dump),
     colors,
     usePresets: Object.keys(colors).length >= 6 && uncoveredGroups({ groups, colors }, ticked).length === 0,
     position: recommendPosition(operatorPos),
@@ -341,7 +362,7 @@ export function recommend(dump, show = DEFAULT_SHOW_CONFIG, picks = {}, session 
 /** The session changes for what the operator ticked in the review. */
 export function buildPatch(rec, { groupNos, useColors, usePosition, useNumbers }, show = DEFAULT_SHOW_CONFIG) {
   const picked = rec.groups.filter((g) => groupNos.includes(g.no))
-  const next = { ...show }
+  const next = { ...show, presetEvidence:rec.presetEvidence }
   if (useColors) {
     next.colorMode = 'presets'
     next.colorPresets = Object.fromEntries(Object.entries(rec.colors).map(([key, c]) => [key, c.preset]))
@@ -353,23 +374,31 @@ export function buildPatch(rec, { groupNos, useColors, usePosition, useNumbers }
     // A mover group no preset reaches gets none, rather than the shared list that does not reach it either.
     const own = Object.keys(rec.groupPositions || {}).length ? picked.filter((g) => g.attributes.pt) : []
     next.groupPositions = Object.fromEntries(own.map((g) => [g.maGroupName, (rec.groupPositions[g.no] || []).map((p) => p.preset).join(', ')]))
+    if (picked.some(g=>g.evidence)) {
+      for (const g of picked.filter(g=>g.attributes.pt)) next.groupPositions[g.maGroupName] ??= ''
+    }
   }
   if (useNumbers) {
+    for (const key of ['sequenceMode','presetMode','matricksMode']) if (next[key] === 'manual') next[key] = 'auto'
+    delete next.sequenceSlots
     delete next.presetStarts
     delete next.matricksSlots
+    delete next.matricksStart
     for (const key of ['seqStart', 'beatSpeedMaster', 'moveSpeedMaster']) {
       if (rec.numbers[key] != null) next[key] = rec.numbers[key]
     }
   }
   return {
-    fixtureGroups: picked.map((g) => ({
+    fixtureGroups: picked.map((g) => reviewedGroup({
+      ...(g.evidence ? {evidence:g.evidence, detected:{fixtureType:g.fixtureType,attributes:{...g.attributes}},
+        permissions:g.hazard || g.issue ? denyAll() : {}} : {}),
       id: `ma-${g.no}`,
       fixtureType: g.fixtureType,
       maGroupName: g.maGroupName,
       attributes: { ...g.attributes },
       attributesCustomized: true,
       ...(g.hazard ? { hazard: true, hazardReason: g.hazardReason } : {}),
-    })),
+    },rec.previous?.find(old=>old.id==='ma-'+g.no))),
     show: next,
   }
 }

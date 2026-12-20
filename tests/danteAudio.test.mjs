@@ -193,13 +193,33 @@ test('Dante meters count accepted packets only, retain independent peaks and cle
   r.feed(packet(0))
   r.feed(packet(0))
   r.tick(100)
-  assert.deepEqual(levels[0],{packets:1,interval:1,a:0.25,b:0.5,peak:0.125,rms:0.125})
+  assert.deepEqual(levels[0],{health:'incomplete',blocks:0,packets:1,interval:1,a:0.25,b:0.5,peak:0.125,rms:0.125})
   r.tick(100)
-  assert.deepEqual(levels[1],{packets:1,interval:0,a:0,b:0,peak:0,rms:0})
+  assert.deepEqual(levels[1],{health:'incomplete',blocks:0,packets:1,interval:0,a:0,b:0,peak:0,rms:0})
   r.feed(packet(48,48,[0,0]))
   r.tick(100)
-  assert.deepEqual(levels[2],{packets:2,interval:1,a:0,b:0,peak:0,rms:0})
+  assert.deepEqual(levels[2],{health:'incomplete',blocks:0,packets:2,interval:1,a:0,b:0,peak:0,rms:0})
   r.stop()
   r.tick(200)
   assert.equal(levels.length,3)
+})
+
+test('R10-03 sparse packets, dropout, delivered digital silence and valid PCM remain distinct',async()=>{
+  const levels=[]
+  const r=rig({onLevel:s=>levels.push(s)})
+  await r.start(route)
+  for(let i=0;i<30;i++) {r.feed(packet(i*4800,8));r.tick(100)}
+  assert.equal(levels.at(-1).health,'incomplete')
+  assert.equal(r.blocks.length,0)
+  r.tick(300)
+  assert.equal(levels.at(-1).health,'dropout')
+  let start=0
+  for(const signal of [false,true]) {
+    for(let i=0;i<10;i++){
+      for(let n=0;n<10;n++){r.feed(packet(start,48,signal?[0,.25]:[0,0]));start+=48}
+      r.tick(10)
+    }
+    assert.equal(levels.at(-1).health,signal?'delivered':'silence')
+  }
+  r.stop()
 })

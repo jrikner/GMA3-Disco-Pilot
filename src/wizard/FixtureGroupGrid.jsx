@@ -1,4 +1,6 @@
-import React, { useState } from 'react'
+import { denyAll } from '../fixtures/routes.js'
+import FixtureRoutes from './FixtureRoutes.jsx'
+import React, { useRef, useState } from 'react'
 import useStore from '../store/appState.js'
 import styles from './Wizard.module.css'
 import ImportFromConsole from './ImportFromConsole.jsx'
@@ -40,7 +42,10 @@ const ATTRIBUTES = [
   { key: 'colorWheel', label: 'Colour wheel' },
   { key: 'strobe',     label: 'Strobe' },
   { key: 'dimmer',     label: 'Dimmer' },
-  { key: 'zoom',       label: 'Zoom / iris' },
+  { key: 'zoom',       label: 'Zoom' },
+  { key: 'iris', label:'Iris' },
+  { key: 'prism', label:'Prism' },
+  { key: 'frost', label:'Frost' },
   { key: 'gobo',       label: 'Gobos' },
 ]
 
@@ -58,6 +63,7 @@ const emptyGroup = () => ({
 
 export default function FixtureGroupGrid() {
   const { session, updateSession } = useStore()
+  const revisions = useRef(new Map())
   const [profileUiState, setProfileUiState] = useState({})
 
   const [firstGroup] = useState(emptyGroup)
@@ -84,13 +90,14 @@ export default function FixtureGroupGrid() {
     updateSession({
       fixtureGroups: groups.map(g =>
         g.id === id
-          ? { ...g, attributesCustomized: true, attributes: { ...g.attributes, [attrKey]: value } }
+          ? { ...g, attributesCustomized: true, permissions:{...g.permissions,[attrKey]:false}, attributes: { ...g.attributes, [attrKey]: value } }
           : g
       ),
     })
   }
 
   const updateProfileState = (id, patch) => {
+    revisions.current.set(id,(revisions.current.get(id) || 0)+1)
     setProfileUiState((prev) => ({
       ...prev,
       [id]: { ...(prev[id] || {}), ...patch },
@@ -102,13 +109,17 @@ export default function FixtureGroupGrid() {
     const query = state.query || group.maGroupName || group.fixtureType
 
     updateProfileState(group.id, { loading: true, error: '', results: [] })
-    const results = await searchFixtureDefinitions({ query })
+    const revision = revisions.current.get(group.id)
+    let problem
+    const results = await searchFixtureDefinitions({ query, reportError:message=>{problem=message} })
+    if (revisions.current.get(group.id)!==revision) return
+    if (useStore.getState().session!==session) return updateProfileState(group.id,{loading:false,error:'Setup changed. Search again.'})
 
     if (results.length === 0) {
       updateProfileState(group.id, {
         loading: false,
         results: [],
-        error: 'No online profiles found. You can continue with manual type and attributes.',
+        error: problem ? problem+'. Retry Search or use manual type and attributes.' : 'No online profiles found. You can continue with manual type and attributes.',
       })
       return
     }
@@ -130,6 +141,7 @@ export default function FixtureGroupGrid() {
         return {
           ...g,
           fixtureType,
+          permissions:denyAll(),
           attributes: g.attributesCustomized ? g.attributes : defaults,
         }
       }),
@@ -144,12 +156,16 @@ export default function FixtureGroupGrid() {
     if (!profileSummary) return
 
     updateProfileState(group.id, { importing: true, error: '' })
-    const profile = await getFixtureProfile(profileSummary, state.selectedModeName)
+    const revision = revisions.current.get(group.id)
+    let problem
+    const profile = await getFixtureProfile(profileSummary, state.selectedModeName, message=>{problem=message})
+    if (revisions.current.get(group.id)!==revision) return
+    if (useStore.getState().session!==session) return updateProfileState(group.id,{importing:false,error:'Setup changed. Import again.'})
 
     if (!profile) {
       updateProfileState(group.id, {
         importing: false,
-        error: 'Could not download this profile right now. Manual workflow is still available.',
+        error: problem ? problem+'. Retry Import or use manual type and attributes.' : 'No exact readable mode. Check profile and mode. Manual workflow is still available.',
       })
       return
     }
@@ -159,8 +175,10 @@ export default function FixtureGroupGrid() {
         g.id === group.id
           ? {
               ...g,
-              fixtureType: profile.fixtureType || g.fixtureType,
-              attributes: {
+              permissions:denyAll(),
+              profile:{id:profileSummary.id,mode:profile.selectedModeName,revision:profile.raw?.revision || null},
+              fixtureType: g.attributesCustomized ? g.fixtureType : profile.fixtureType || g.fixtureType,
+              attributes: g.attributesCustomized ? g.attributes : {
                 ...getDefaultCapabilities(),
                 ...(profile.capabilities || {}),
               },
@@ -256,6 +274,7 @@ export default function FixtureGroupGrid() {
               </div>
 
               <div className={styles.label} style={{ marginTop: 14 }}>Fixture capabilities</div>
+              <p className={styles.hint}>Changing fixture type or profile clears output permissions. Review routing below before building.</p>
               <div className={styles.capabilities}>
                 {ATTRIBUTES.map(attr => (
                   <label key={attr.key} className={styles.checkboxLabel}>
@@ -269,6 +288,7 @@ export default function FixtureGroupGrid() {
                 ))}
               </div>
 
+              {group.maGroupName && <FixtureRoutes group={group} session={session}/>}
               <details className={styles.advanced} style={{ margin: '10px 0 0' }}>
                 <summary>Online fixture lookup</summary>
                 <div className={styles.row}>
@@ -278,7 +298,7 @@ export default function FixtureGroupGrid() {
                       aria-label="Search fixture profiles"
                       placeholder="Manufacturer or model"
                       value={rowState.query || ''}
-                      onChange={(e) => updateProfileState(group.id, { query: e.target.value })}
+                      onChange={(e) => updateProfileState(group.id, { query: e.target.value, loading:false, importing:false, results:[] })}
                     />
                   </div>
                   <button className={styles.btnSecondary} onClick={() => searchProfiles(group)}>
@@ -313,7 +333,7 @@ export default function FixtureGroupGrid() {
                         className={styles.input}
                         placeholder="Mode name (optional)"
                         value={rowState.selectedModeName || ''}
-                        onChange={(e) => updateProfileState(group.id, { selectedModeName: e.target.value })}
+                        onChange={(e) => updateProfileState(group.id, { selectedModeName: e.target.value, importing:false })}
                       />
                     </div>
                     <button className={styles.btnSecondary} onClick={() => importSelectedProfile(group)}>

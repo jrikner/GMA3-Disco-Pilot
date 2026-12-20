@@ -17,7 +17,9 @@ const shot = async name => {
 }
 try {
   if (executablePath) {
-    app = await _electron.launch({executablePath,args:[...args,'--user-data-dir='+dir],timeout:90000})
+    assert.ok(fs.realpathSync(executablePath).includes('/release/pilot-1218/stage-'))
+    app = await _electron.launch({executablePath,env:{...process.env,DISCO_ISOLATED:'1'},args:[...args,'--user-data-dir='+dir],timeout:90000})
+    assert.deepEqual(await app.evaluate(({app})=>[app.isPackaged,process.execPath]),[true,executablePath])
     assert.equal(fs.realpathSync(await app.evaluate(({app})=>app.getPath('userData'))),fs.realpathSync(dir))
     page = await app.firstWindow()
   } else {

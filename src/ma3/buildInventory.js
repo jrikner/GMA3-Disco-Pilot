@@ -1,3 +1,4 @@
+import { evidenceProblem, canonical } from './recipeEvidence.js'
 import { isOwnName, isOwnPresetName, privatePreset, readProblems, speedMasterUntouched } from './clobber.js'
 
 const pools = { sequences: 'seq', speedMasters: 'speed', matricks: 'mat', presets: 'presets' }
@@ -7,6 +8,10 @@ const lookup = (dump, kind, no) => dump[pools[kind]]?.find((item) =>
   (kind === 'presets' ? `${item.pool}.${item.no}` : item.no) === no)
 const counts = (kind) => kind === 'sequences' ? ['cues', 'mats', 'lines'] : kind === 'presets' ? ['d'] : []
 const same = (kind, record, actual) => actual && record && actual.name === record.name &&
+  (kind !== 'sequences' || (Array.isArray(record.recipe) && canonical(record.recipe) === canonical(actual.recipe) &&
+    record.tracking === actual.tracking && record.priority === actual.priority &&
+    record.restart === actual.restart && record.overridden === actual.overridden)) &&
+  record.content === actual.content &&
   counts(kind).every((key) => actual[key] === record[key] && Number.isSafeInteger(record[key]))
 
 // Recipe presets supplied by the operator are dependencies, not owned slots.
@@ -16,10 +21,10 @@ function presetReferenceSnapshot(dump, ref) {
   const rows = pool === 2 ? dump?.pos : pool === 4 ? dump?.color : null
   const matches = Array.isArray(rows) ? rows.filter(row => row?.no === no) : []
   if (matches.length !== 1 || typeof matches[0].name !== 'string') return null
-  const { name, m, ty, gr, c } = matches[0]
+  const { name, m, ty, gr, c, coverage, content } = matches[0]
   if (isOwnPresetName(name)) return null
   if ([ty, gr, c].some(values => values != null && !Array.isArray(values))) return null
-  return JSON.stringify([name, m, ty?.slice().sort(), gr?.slice().sort(), c?.slice().sort()])
+  return JSON.stringify([name, m, ty?.slice().sort(), gr?.slice().sort(), c?.slice().sort(),canonical(coverage),content])
 }
 
 export function matchesInventory(inventory, endpoint, dump) {
@@ -30,11 +35,23 @@ export function matchesInventory(inventory, endpoint, dump) {
 }
 
 export function captureInventory(id, endpoint, dump, targets) {
-  const saved = { id, endpoint, show: dump.show, targets: {} }
-  for (const kind of kinds) saved.targets[kind] = (targets[kind] || []).map(({ no, label }) => {
+  const saved = { id, endpoint, show: dump.show, targets: {}, masterBindings: [] }
+  const problems = readProblems(dump, targets)
+  if (problems.length || dump.preview !== false) throw Error(problems[0] || 'Leave Preview first.')
+  for (const t of targets.speedMasters || []) if (t.binding) {
+    if (t.binding.no !== t.no || lookup(dump, 'speedMasters', t.no)?.name !== t.binding.name) throw Error('Changed speed master ' + t.no)
+    saved.masterBindings.push(t.binding)
+  }
+  for (const kind of kinds) saved.targets[kind] = (targets[kind] || []).filter(t => !t.binding).map(({ no, label, recipe }) => {
     const actual = lookup(dump, kind, no)
+    if (kind === 'sequences') {
+      const problem = evidenceProblem({ no, label, recipe }, actual, dump)
+      if (problem) throw Error(problem)
+    }
+    if (kind !== 'speedMasters' && !actual?.content) throw Error(`Could not read contents at ${kind} ${no}.`)
     if (!isOwnName(actual?.name, label) || !same(kind, actual, actual)) throw Error(`Could not verify ${kind} ${no}. Check the console.`)
-    return { no, label, name: actual.name, ...Object.fromEntries(counts(kind).map((k) => [k, actual[k]])) }
+    return { no, label, name: actual.name, content: actual.content,
+      ...(recipe && {recipe: actual.recipe, tracking: actual.tracking, priority: actual.priority, restart:actual.restart, overridden:actual.overridden}), ...Object.fromEntries(counts(kind).map((k) => [k, actual[k]])) }
   })
   if (targets.presetRefs?.length) {
     saved.presetRefs = Object.fromEntries(targets.presetRefs.map(ref => {
@@ -57,6 +74,16 @@ export function inventoryProblems(inventory, endpoint, dump, targets) {
   if (!problems.length && !covers({ sequences: [], speedMasters: [], presets: [], matricks: [], ...targets }, dump)) problems.push('Incomplete inventory read.')
   if (problems.length) return problems
   for (const kind of kinds) for (const item of targets[kind] || []) {
+    if (kind === 'speedMasters' && item.binding) {
+      if (lookup(dump, kind, item.no)?.name !== item.binding.name ||
+          !inventory.masterBindings?.some(b => b.no === item.no && b.name === item.binding.name))
+        problems.push(`Speed master ${item.no} changed. Choose it again in Build.`)
+      continue
+    }
+    if (kind === 'sequences') {
+      const issue = evidenceProblem(item, lookup(dump,kind,item.no),dump)
+      if (issue) problems.push(issue)
+    }
     const record = inventory.targets[kind].find((r) => r.no === item.no && r.label === item.label)
     if (!same(kind, record, lookup(dump, kind, item.no))) problems.push(`Build changed or missing at ${kind} ${item.no}.`)
   }
@@ -73,7 +100,8 @@ export function inventoryProblems(inventory, endpoint, dump, targets) {
 export function unowned(inventory, endpoint, dump, targets) {
   const owned = matchesInventory(inventory, endpoint, dump)
   const conflicts = []
-  for (const kind of kinds) for (const { no } of targets[kind] || []) {
+  for (const kind of kinds) for (const { no, binding } of targets[kind] || []) {
+    if (binding) continue
     const actual = lookup(dump, kind, no)
     if (!actual || (kind === 'speedMasters' && speedMasterUntouched(actual))) continue
     const record = owned && inventory.targets[kind].find((r) => r.no === no)
@@ -130,7 +158,7 @@ export function targetSnapshot(dump, targets) {
     return row && Object.keys(row).sort().map((key) => [key, row[key]])
   }))
   const presetRefs = (targets.presetRefs || []).map(ref => presetReferenceSnapshot(dump, ref))
-  return JSON.stringify([slots, presetRefs])
+  return canonical([slots, presetRefs])
 }
 
 export function inventoryRange(targets, inventory) {
@@ -141,7 +169,7 @@ export function inventoryRange(targets, inventory) {
 // A saved profile can outlive a rebuild in another setup. Reserve affected
 // slots before writing so even interrupted builds invalidate older claims.
 const ledgerKey = (endpoint, show) => 'dp-build:' + JSON.stringify([endpoint, show])
-const slotKeys = (targets) => kinds.flatMap((kind) => (targets[kind] || []).map(({ no }) => kind + ':' + no))
+const slotKeys = (targets) => kinds.flatMap((kind) => (targets[kind] || []).filter(t => !t.binding).map(({ no }) => kind + ':' + no))
 function claims(storage, endpoint, show) {
   const values = JSON.parse(storage.getItem(ledgerKey(endpoint, show)) || '{}')
   if (!values || typeof values !== 'object' || Array.isArray(values)) throw Error('Invalid local build records.')
@@ -168,7 +196,8 @@ export function locallyOwned(storage, inventory) {
 export function retainedSlots(inventory, endpoint, dump, targets) {
   const prior = matchesInventory(inventory, endpoint, dump) ? inventory : null
   const retained = new Set()
-  for (const kind of kinds) for (const { no } of targets[kind] || []) {
+  for (const kind of kinds) for (const { no, binding } of targets[kind] || []) {
+    if (binding) continue
     const actual = lookup(dump, kind, no)
     if (!actual || (kind === 'speedMasters' && speedMasterUntouched(actual))) continue
     const key = kind + ':' + no
@@ -189,4 +218,68 @@ export function removableInventory(inventory) {
     targets: Object.fromEntries(kinds.map((kind) =>
       [kind, inventory.targets[kind].filter(({ no }) => !retained.has(kind + ':' + no))])),
   }
+}
+
+const historyKey = (endpoint, show) => 'dp-receipts:' + JSON.stringify([endpoint, show])
+
+export function buildHistory(storage, endpoint, show) {
+  const entries = JSON.parse(storage.getItem(historyKey(endpoint, show)) || '[]')
+  if (!Array.isArray(entries) || entries.some(r => !matchesInventory(r, endpoint, { show }))) {
+    throw Error('Build history is damaged. Preserve the setup and recover the original records before programming.')
+  }
+  return entries
+}
+
+export function recordReceipt(storage, receipt) {
+  const { endpoint, show, id } = receipt
+  const kept = buildHistory(storage, endpoint, show).filter(r => r.id !== id)
+  storage.setItem(historyKey(endpoint, show), JSON.stringify([receipt, ...kept]))
+}
+
+export function checkpointTargets(targets, passed) {
+  const keys = new Set(passed)
+  return {
+    ...targets,
+    sequences: targets.sequences.filter(t => keys.has('seq:' + t.no)),
+    presets: targets.presets.filter(t => keys.has('def:Preset ' + t.no)),
+    matricks: targets.matricks.filter(t => keys.has('def:MAtricks ' + t.no)),
+  }
+}
+
+export function reusableReceipt(storage, endpoint, dump, script, targets) {
+  return buildHistory(storage, endpoint, dump.show).find(r => r.protectedScript === script &&
+    r.passed?.length && locallyOwned(storage, r) &&
+    !inventoryProblems(r, endpoint, dump, checkpointTargets(targets, r.passed)).length)
+}
+
+// A label, setup file or receipt alone never establishes a right to replace.
+// Use the last local claim for this address and compare its full saved contents.
+// The desk's own token, object handle and references are checked separately.
+export function replacementCandidates(storage, endpoint, dump, targets) {
+  const issues = readProblems(dump, targets)
+  if (issues.length) throw Error(issues[0])
+  if (dump.preview !== false || !dump.show?.trim() || !dump.user || !dump.profile ||
+      !Number.isSafeInteger(dump.poolNo) || dump.poolNo < 1 || !covers(targets, dump)) {
+    throw Error('Read the show, data pool, programming user and all requested slots outside Preview first.')
+  }
+  const history = buildHistory(storage, endpoint, dump.show)
+  const owners = claims(storage, endpoint, dump.show)
+  const rows = []
+  for (const [kind, type] of Object.entries({ sequences:'Sequence', presets:'Preset', matricks:'MAtricks' })) {
+    for (const { no, label, recipe } of targets[kind]) {
+      const key = kind + ':' + no
+      const old = lookup(dump, kind, no)
+      const id = owners[key]
+      const receipt = history.find(r => r.id === id)
+      const saved = receipt?.targets[kind].find(t => t.no === no)
+      const part = kind === 'sequences' ? 'seq:' + no : 'def:' + type + ' ' + no
+      if (!old || !saved || !receipt.passed?.includes(part) || receipt.retained?.includes(key) ||
+          !/^[a-f0-9]{16}$/.test(saved.content) || !same(kind, saved, old) ||
+          targets.presetRefs?.includes(String(no)) ||
+          (kind === 'sequences' && (!saved.recipe?.length || !old.recipe?.length))) continue
+      rows.push({ key, kind, type, no, id, content:saved.content, before:old.name + (recipe ? ' (' + old.cues + ' cues)' : ''),
+        after:label, cueCount:recipe?.length })
+    }
+  }
+  return rows
 }

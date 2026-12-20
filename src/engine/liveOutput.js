@@ -50,7 +50,7 @@ function isPlanShutdown(command, action, sequences) {
 }
 
 export function createLiveOutput({
-  status, getGate, send, note, onCommand, onDisarm = () => {}, now = Date.now, setTimer, storage,
+  status, getGate, send, expiry, note, onCommand, onDisarm = () => {}, now = Date.now, setTimer, storage,
   setDeliveryTimer = setTimeout, clearDeliveryTimer = clearTimeout,
 }) {
   const listeners = new Set()
@@ -150,12 +150,31 @@ export function createLiveOutput({
         if (!pending.has(effect)) pending.set(effect, entry)
       }
     }
+    // With a desk lease, one atomic stop fences later starts, releases all
+    // dispatched layers and confirms playback independently of UDP delivery.
+    const release = wasArmed && expiry && !lost && ownsOutput()
+    if (release) {
+      pending.clear()
+      pending.set('playback', { sending:true })
+    }
     active.clear()
     onDisarm()
     publish({
       mode: 'disarmed', listening: state.listening || takingOver, verified: false,
       problem, interrupted: state.interrupted || (lost && (wasArmed || pending.size > 0)),
     })
+    if (release) {
+      updatePending()
+      expiry.stop().then(() => {
+        pending.delete('playback')
+        updatePending()
+      }, error => {
+        pending.set('playback', { sending:false })
+        publish({interrupted:true,problem:'Release unconfirmed. Check the original console. '+error.message})
+        updatePending()
+      })
+      return
+    }
     if (wasArmed && !lost && sameSocket()) {
       // Only previously authorised Off commands can finish after disarm.
       // No new action is accepted while they drain.
@@ -169,11 +188,11 @@ export function createLiveOutput({
 
   // The promise concerns local dispatch only. A stalled transport must not
   // leave the operator permanently stuck waiting for recovery.
-  async function deliver(command, action) {
+  async function deliver(command, action, until) {
     let timer
     try {
       return await Promise.race([
-        send(command, action),
+        send(command, action, until),
         new Promise(resolve => {
           timer = setDeliveryTimer(() => resolve({ success: false, error: 'Local send timed out. Check the console.' }), SEND_TIMEOUT_MS)
         }),
@@ -183,7 +202,7 @@ export function createLiveOutput({
     } finally { clearDeliveryTimer(timer) }
   }
 
-  function dispatch(command, action, shutdown = false) {
+  function dispatch(command, action, shutdown = false, until) {
     if (state.mode === 'rehearsal') { event(command, action, 'rehearsal'); return }
     const effect = action.replace(/^off:/, '')
     // The queue already removed this authorised shutdown. If dispatch loses
@@ -225,7 +244,7 @@ export function createLiveOutput({
           pending.set(effect, entry)
           pendingChanged = true
         }
-        const result = deliver(command, action)
+        const result = deliver(command, action, until)
         if (pendingChanged) updatePending()
         event(command, action, 'armed')
         result.then(reply => {
@@ -341,7 +360,7 @@ export function createLiveOutput({
       shuttingDown = true
       queueMicrotask(() => { shuttingDown = false })
     },
-    enqueue(command, action = 'custom') {
+    enqueue(command, action = 'custom', until) {
       if (state.mode === 'disarmed') return
       let effectRelease = false
       if (state.mode === 'armed') {
@@ -365,7 +384,7 @@ export function createLiveOutput({
       // disarm. Keep the approved effect releases and the plan's own shutdown.
       const shutdown = shuttingDown && state.mode === 'armed' &&
         (effectRelease || isPlanShutdown(command, action, config.sequences))
-      queue(command, action, shutdown)
+      queue(command, action, shutdown, until)
     },
   }
 }

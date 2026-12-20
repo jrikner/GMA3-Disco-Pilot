@@ -176,6 +176,8 @@ export function createLightingEngine({
     quietSince: null, // the first frame of the current silent or far-below-level stretch
     level: 0, // the song's running level (rms)
   })
+  const edits = {}
+  function edited(k) { edits[k]=(edits[k]||0)+1 }
   let state = initialState()
   const policy = () => RESTRAINT[state.performance.restraint]
   const restrained = () => state.performance.restraint !== 'off'
@@ -187,9 +189,9 @@ export function createLightingEngine({
 
   // ── Output ──────────────────────────────────────────────────────────────────
 
-  function emit(action, command) {
+  function emit(action, command, until) {
     if (!plan || state.listening || !command) return
-    send?.(command, action)
+    send?.(command, action, until)
   }
 
   function sequenceNumber(key) {
@@ -219,7 +221,7 @@ export function createLightingEngine({
     hitTimer = null
   }
 
-  function setSequence(key, on, { force = false, blackout = false } = {}) {
+  function setSequence(key, on, { force = false, blackout = false, until } = {}) {
     // Blackout suspends manual white. Stop, disarm and mute still release it.
     if (key === 'hit' && !on) {
       if (blackout && state.white) exposure('white', false)
@@ -229,7 +231,7 @@ export function createLightingEngine({
     if (number == null) return
     if (!force && Boolean(state.active[key]) === on) return
     state.active[key] = on
-    emit(`${on ? 'on' : 'off'}:${key}`, on ? sequenceOn(number) : sequenceOff(number))
+    emit(`${on ? 'on' : 'off'}:${key}`, on ? sequenceOn(number) : sequenceOff(number), on && key === 'strobe' ? state.strobeUntil : until)
     if (key === 'strobe') {
       exposure('strobe', on)
       if (!on && state.layers) state.layers.strobe = false
@@ -418,7 +420,7 @@ export function createLightingEngine({
       recent: avoidRepeats ? state.recent : [], colourSignatures: avoidRepeats ? plan?.colourSignatures : undefined,
     })
     if (plan?.wada) {
-      const keys = [1,2,3].map(n => genre + '-' + n).filter(id => plan.wada[id] && id !== previous?.colour)
+      const keys = [1,2,3].map(n => genre + '-' + n).filter(id => plan.wada[id] && id !== previous?.colour && (!previous || plan.colourSignatures?.[id]!==plan.colourSignatures?.[previous.colour]))
       if (keys.length) state.identity.colour = keys[Math.min(keys.length-1, Math.floor(random()*keys.length))]
     }
     for (const key of ['colour', 'position']) {
@@ -456,7 +458,7 @@ export function createLightingEngine({
     if (entering) {
       // MAtricks is the variation inside a song: a new section gets a new variant
       // (at most once a bar, against a detector that flaps between sections)
-      if (!state.program && state.layerSection !== undefined && canVary()) {
+      if ((!state.program || (state.program.audio && !state.program.recalled)) && state.layerSection !== undefined && canVary()) {
         state.matricks = nextVariant()
         markLook()
       }
@@ -477,7 +479,7 @@ export function createLightingEngine({
     state.layers = s
 
     const layer = (key, on, action, command) => {
-      const sig = on ? action : 'off' // a different fade alone is not a change
+      const sig = on ? (key==='colour' && plan.wada ? plan.colourSignatures?.[s.colour] || action : action) : 'off' // a different fade alone is not a change
       if (!force && state.layerSent[key] === sig) return
       state.layerSent[key] = sig
       state.active[key] = on
@@ -590,7 +592,7 @@ export function createLightingEngine({
     const target = GENRES.includes(genre) ? genre : fallbackGenre
     const changed = target !== state.genre
     state.genre = target
-    if (state.blackout) return changed
+    if (state.blackout) { if (changed || !state.identity) newSong(reason); return changed }
     const profile = getProfile(target)
     if (changed || !state.identity) newSong(reason)
     applyLayers({ manual: reason === 'manual', fade: fade ?? profile.transitionTime })
@@ -685,7 +687,7 @@ export function createLightingEngine({
   function flashHit() {
     if (!canStart('hit')) return false
     cancelHit()
-    setSequence('hit', true, { force: true })
+    setSequence('hit', true, { force: true, until: now()+Math.max(HIT_MIN_MS, beatMs()) })
     if (!state.active.hit) return false
     exposure('hit', true)
     hitTimer = setTimer(() => {
@@ -798,7 +800,10 @@ export function createLightingEngine({
       if (plan && !state.frozen) applyLayers()
     },
 
+    editVersions() { return {...edits} },
     setPerformance(patch) {
+      for (const [k,v] of Object.entries(patch.trims||{})) if(v!==state.performance.trims[k]) edited(k)
+      if ('energy' in patch && patch.energy!==state.performance.energy) edited('$energy')
       const updated = mergePerformance(state.performance, patch)
       for (const [key, locked] of Object.entries(updated.locks)) {
         if (!locked) delete state.held[key]
@@ -813,8 +818,10 @@ export function createLightingEngine({
         state.octaveAdjusted = false
         state.octaveSince = null
       }
+      const changed = JSON.stringify(updated)!==JSON.stringify(state.performance)
       state.performance = updated
       if (!state.frozen) applyLayers()
+      if (changed) onEvent({type:"performance"})
       return updated
     },
 
@@ -958,8 +965,10 @@ export function createLightingEngine({
         onEvent({ type: 'sectionChanged', section: section.section, confidence: section.confidence,
           reason: quietLong ? 'Sustained low level' : section.section !== 'drop' ? 'Audio section change'
             : state.dropConfirmed ? 'Drop confirmed after build' : 'Unconfirmed drop, holding verse effects' })
-        if (section.section === 'drop' && !state.listening && (!state.program || state.dropConfirmed)) {
-          if (dropActs()) triggerDrop({ auto: true })
+        if (section.section === 'drop' && !state.listening && (!state.program || (state.program.audio && !state.program.recalled) || state.dropConfirmed)) {
+          if (dropActs() && frame.drums === false) {
+            onEvent({type:'decision',reason:'No recent percussion. Automatic flash and strobe suppressed.'})
+          } else if (dropActs()) triggerDrop({ auto: true })
           else if (!restrained() && state.dropDetection && !state.hold) {
             state.dropAllowed = state.dropConfirmed
             state.softDrop = !state.dropConfirmed
@@ -984,7 +993,7 @@ export function createLightingEngine({
       const advance = bars ? boundary && previousSource === source && held >= hold - PHRASE_SLACK_BEATS : source === 'link'
         ? freshBeat && state.beatInBar === 1 && state.linkBeats >= hold
         : trusted && phraseStarted && held >= hold - PHRASE_SLACK_BEATS
-      if (advance && !state.program && state.genre && !state.hold && (!restrained() || canVary())) {
+      if (advance && (!state.program || (state.program.audio && !state.program.recalled)) && state.genre && !state.hold && (!restrained() || canVary())) {
         state.matricks = nextVariant()
         markLook()
         onEvent({ type: 'decision', reason: !bars && source === 'link' ? 'DJ downbeat after look hold'
@@ -1008,6 +1017,7 @@ export function createLightingEngine({
     triggerAccent: () => !state.listening && state.running && !state.blackout && !state.white && hitTimer == null && flashHit(),
 
     setHold(on) {
+      edited('$hold')
       if (state.hold && !on) state.restraintReason = ''
       if (on) state.program = null
       state.hold = Boolean(on)

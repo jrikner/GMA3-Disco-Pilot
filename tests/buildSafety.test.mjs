@@ -1,3 +1,4 @@
+import { supplyEvidence } from './fixtures/recipeConsole.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { buildShowPlan } from '../src/ma3/showPlan.js'
@@ -22,6 +23,7 @@ const dump = {
   presets: [{ pool: 1, no: 901, name: 'DP Full', d: 3 }, { pool: 1, no: 999, name: 'DP Full#2', d: 2 }],
   presetPools: [1], speed: [{ no: 4, name: 'DP Beat', refs: 0, fader: 50 }],
 }
+supplyEvidence(dump,targets)
 const inventory = captureInventory('setup-1', endpoint, dump, targets)
 
 test('removal needs a matching show, endpoint, exact names and counts, and a complete read', () => {
@@ -116,10 +118,9 @@ test('an exception after entering Preview still requests cleanup', async () => {
 test('new layered layouts include beam and strobe and remove only by saved identity', () => {
   const lua = pluginSource({ config: { layered: true, token: 'newlayout' } })
   assert.ok(lua.includes('layer:beam') && lua.includes('layer:strobe'))
-  assert.ok(lua.includes('remove_newlayout'))
+  assert.ok(lua.includes('Expired removal'))
   assert.throws(() => removeCommand({}))
-  assert.equal(removeCommand({ layout: 6, macros: [9, 20], appearances: [30, 42], token: 'newlayout' }),
-    'Plugin DiscoPilot "remove_newlayout 6 9 30"')
+  assert.throws(()=>removeCommand({token:'newlayout',layout:6,macros:[9],appearances:[30]}))
   assert.ok(tileStates({ layered: true, modernLayout: true }).some((tile) => tile.endsWith('.Beam')))
   let toggled
   assert.ok(applyPress('layer:beam', { toggleEffect: (key) => { toggled = key } }, { layered: true }))

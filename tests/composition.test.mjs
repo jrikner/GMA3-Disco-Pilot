@@ -79,6 +79,7 @@ test('palette continuity protects keys, separate audience and common colour thro
 test('rehearsal samples layer decisions on mapped groups without mutating recorded inputs', () => {
   const stage = { groups: { G1: { roles: ['high'], position: { x: 20, y: 80 } } } }
   const session = rig(3)
+  session.show={positionPreset:'2.1'}
   session.fixtureGroups[1].attributes.zoom = true
   const layers = Object.freeze({ colour: 'cold-split', movement: Object.freeze({ form: 'pan', size: 50 }),
     dimmer: { effect: 'pulse', intensity: 80 }, beam: 'tight' })

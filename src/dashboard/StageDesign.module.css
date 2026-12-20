@@ -29,6 +29,7 @@
 .row { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem .8rem; }
 .row label { min-width: 0; max-width: 100%; }
 .row label:has(:checked), .panel strong { color: var(--accent); }
+.mapScroll { overflow: auto; max-height: 440px; min-width: 0; }
 .map {
   padding: 18px;
   position: relative;
@@ -40,7 +41,22 @@
 }
 .field { position: relative; height: 100%; touch-action: none; cursor: crosshair; }
 .map .pin { position: absolute; transform: translate(-50%, -50%); border-radius: 50%; min-width: 32px; font-size: .75rem; }
-.map .pin[aria-pressed=true] { color: var(--bg); background: var(--accent); z-index: 1; }
+.map .pin[data-cell] { white-space: nowrap; width: max-content; font-size: .73rem; font-variant-numeric: tabular-nums; min-height: 28px; min-width: 30px; padding: 3px; border-radius: 7px; }
+.gridMap { padding-left: 84px; padding-right: 28px; }
+.gridLabel {
+  position: absolute;
+  transform: translateY(-50%);
+  left: -77px;
+  max-width: 70px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  font-size: .73rem;
+  color: var(--label-2);
+}
+.gridLabel[aria-pressed=true] { color: var(--accent); }
+.map .pin[data-selected=true] { border-color: var(--accent); color: var(--accent); z-index: 1; }
+.map .pin[aria-pressed=true] { color: var(--bg); background: var(--accent); z-index: 2; }
 .list { display: grid; max-height: 16rem; overflow: auto; margin-top: .6rem; }
 .list > div { display: grid; grid-template-columns: 2fr 2fr 1fr 2fr; gap: .6rem; padding: .45rem; border-top: 1px solid #ffffff18; }
 .swatch { display: inline-block; margin-right: .4rem; width: .95em; height: .95em; border-radius: 50%; }
@@ -48,3 +64,15 @@
 .panel details > .row { margin-bottom: .65rem; }
 .scene { display: block; width: 100%; max-height: 18rem; background: linear-gradient(#06080d, #121929); border-radius: var(--radius); }
 .compare { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: .75rem; }
+
+.compare > div { min-width: 0; }
+.panel .row .cameraControl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  flex: 1 1 13rem;
+  gap: .55rem;
+  align-items: center;
+  white-space: nowrap;
+  overflow-wrap: normal;
+}
+.panel .cameraControl input { width: 100%; min-width: 0; margin: 0; }

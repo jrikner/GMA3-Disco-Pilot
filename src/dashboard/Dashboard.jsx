@@ -1,3 +1,5 @@
+import {liveConfig} from '../ma3/liveLayout.js'
+import {shortcutFor,keyLabel,shortcutMap} from './shortcuts.js'
 import DanteInput from './DanteInput.jsx'
 import { DANTE_INPUT, channelLabel } from '../audio/dante.js'
 import { automaticEffects } from './automaticEffects.js'
@@ -19,7 +21,7 @@ import Director from './Director.jsx'
 
 import { setupCalibration } from '../engine/calibration.js'
 import OperatorTools from './OperatorTools.jsx'
-import { pauseRecording, recordEvent, describe } from './recorder.js'
+import { snapshot, pauseRecording, recordEvent, describe } from './recorder.js'
 import { DEFAULT_PERFORMANCE, mergePerformance } from '../engine/performance.js'
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import useStore from '../store/appState.js'
@@ -73,6 +75,34 @@ function useConsoleLog() {
 const poolLabel = (pool, id) => pool.find((e) => e.id === id)?.label ?? id
 
 export default function Dashboard() {
+  useEffect(()=>{
+    if(!window.electronAPI?.isolated) return
+    window.qualification=()=>{
+      const {isCapturing,bpm,rms,genre,phrase,noSignal,genreDetectorStatus}=useStore.getState().live
+      const {section,layers,listening}=engine.getState()
+      const {mode,pending}=output.getState()
+      return {at:Date.now(),detector:genreDetectorStatus?.reason,isCapturing,bpm,rms,genre,phrase,noSignal,section,layers,listening,mode,pending,
+        events:snapshot().events.slice(-100)}
+    }
+    return ()=>{delete window.qualification}
+  },[])
+  const [bindings,setBindings]=useState(shortcutMap)
+  useEffect(()=>{
+    const refresh=()=>setBindings(shortcutMap())
+    window.addEventListener('shortcut-change',refresh)
+    return ()=>window.removeEventListener('shortcut-change',refresh)
+  },[])
+  const opener=useRef(null)
+  const openDialog=(event,set)=>{
+    opener.current=event.currentTarget
+    set(true)
+  }
+  const closeDialog=set=>{
+    const button=opener.current
+    set(false)
+    requestAnimationFrame(()=>button?.isConnected && button.focus({preventScroll:true}))
+  }
+  const hint=action=>keyLabel(action,bindings) && <kbd aria-hidden="true">{keyLabel(action,bindings)}</kbd>
   const {
     live, osc, djState,
     overrides, setLockedGenre, clearLockedGenre,
@@ -83,7 +113,7 @@ export default function Dashboard() {
   } = useStore()
 
   const {
-    isStarting, audioDevices, autoGainStatus, startAudio, stopAudio, setGain, autoGainTargetRef, audioDeviceId, danteStatus, danteLevel,
+    isStarting, retrying, cleanupWarning, audioDevices, autoGainStatus, startAudio, stopAudio, setGain, autoGainTargetRef, audioDeviceId, danteStatus, danteLevel,
   } = useAudioPipeline()
   // A silent system default (often a virtual device): offer a real input, never over a chosen one.
   const [editDante, setEditDante] = useState(false)
@@ -129,7 +159,7 @@ export default function Dashboard() {
       plan,
       fallbackGenre: initialGenre(session.tonightContexts),
     })
-  }, [plan, session.tonightContexts])
+  }, [plan])
 
   useEffect(() => {
     engine.setCalibration(calibration)
@@ -137,7 +167,8 @@ export default function Dashboard() {
 
   useEffect(() => {
     engine.setPerformance(mergePerformance(DEFAULT_PERFORMANCE, session.performance))
-  }, [plan, session.tonightContexts, session.performance])
+    forceRender(n=>n+1)
+  }, [plan, session.performance])
 
   useEffect(() => {
     let dropTimer, genreTimer
@@ -233,6 +264,7 @@ export default function Dashboard() {
   }
 
   const toggleWhite = () => {
+    if(!plan.hasWhite) return
     engine.setHit(!engine.getState().white)
     forceRender(n => n + 1)
   }
@@ -240,7 +272,7 @@ export default function Dashboard() {
   // The console layout shows the same state and presses the same buttons.
   const layout = useLiveLayout({
     enabled: armed && Boolean(session.show?.liveLayout),
-    available: useMemo(() => Object.keys(plan.sequences).filter(k => plan.sequences[k] != null), [plan]),
+    available: useMemo(() => liveConfig({},plan).available, [plan]),
     controls: {
       lockGenre,
       unlockGenre: clearLockedGenre,
@@ -261,16 +293,19 @@ export default function Dashboard() {
     setContextWeights(next)
   }
 
+  const [exportMessage,setExportMessage]=useState('')
   const saveHistory = async () => {
     if (!history.length) return
     const csv = ['time,genre,bpm,confidence',
       ...history.map((h) => `${new Date(h.ts).toISOString()},${h.genre},${h.bpm},${(h.confidence * 100).toFixed(1)}`),
     ].join('\n')
-    await window.electronAPI?.fileSave({
+    try {const result=await window.electronAPI?.fileSave({
       defaultName: `disco-pilot-${session.name || 'session'}-${new Date().toISOString().slice(0, 10)}.csv`,
       content: csv,
       fileType: 'csv',
     })
+    setExportMessage(result?.success?'Saved to '+result.filePath:result?.canceled?'Save cancelled':(result?.error||'Save failed')+'. Retry Export CSV.')
+    }catch(error){setExportMessage(error.message+'. Retry Export CSV.')}
   }
 
   // ── Keyboard ──────────────────────────────────────────────────────────────
@@ -295,7 +330,8 @@ export default function Dashboard() {
   const keyHandlerRef = useRef(null)
   keyHandlerRef.current = (event) => {
     if (!acceptsShortcut(event)) return
-    const key = event.key.toLowerCase()
+    const key = shortcutFor(event.key.toLowerCase())
+    if (!key) return
     if ((showConsole || document.querySelector('[aria-modal="true"]')) && (key !== 'b' || overrides.blackout)) return
     if (document.querySelector(':popover-open') && (key !== 'b' || overrides.blackout)) return
     if ((overrides.blackout || held) && ['n','d'].includes(key)) return
@@ -354,7 +390,7 @@ export default function Dashboard() {
         <span className={styles.appTitle}>{session.name || 'Disco Pilot'}</span>
 
         {example ? <span className={styles.oscStatus} role="status">Offline · Output disabled</span> : (
-          <button className={styles.oscStatus} disabled={showLocked || listening} onClick={() => setShowConsole(true)} title="Open console connection">
+          <button className={styles.oscStatus} disabled={showLocked || listening} onClick={event=>openDialog(event,setShowConsole)} title="Open console connection">
             <span className={`${styles.oscDot} ${styles[header.dot] || ''}`} />
             {header.text}
             {!rehearsal && consoleStatus.ready && (osc.reachable === false || /reply port/i.test(osc.lastError || '')) && (
@@ -377,7 +413,7 @@ export default function Dashboard() {
             <button className={styles.btnSmall} disabled={setupLocked} onClick={() => setScreen('wizard')}>
               <Icon name="settings" size={16} />Setup
             </button>
-            <button className={styles.btnSmall} disabled={showLocked || listening} onClick={() => setShowConsole(true)}>
+            <button className={styles.btnSmall} disabled={showLocked || listening} onClick={event=>openDialog(event,setShowConsole)}>
               <Icon name="Console" size={16} />Console
             </button>
             {!listening && <div className={styles.outputMode} role="group" aria-label="Playback mode" data-live={armed}>
@@ -423,11 +459,11 @@ export default function Dashboard() {
           <h2 className={styles.panelTitle}>Audio &amp; tempo</h2>
           <button
             className={`${styles.btnSmall} ${live.isCapturing ? styles.btnOn : styles.btnAccent}`}
-            onClick={() => (live.isCapturing
+            onClick={() => (live.isCapturing || retrying || isStarting
               ? stopAudio({ userInitiated: true })
               : startAudio(audioDeviceId, { userInitiated: true }))}
           >
-            {isStarting ? 'Starting…' : live.isCapturing ? 'Stop Listening' : 'Start Listening'}
+            {live.isCapturing ? 'Stop Listening' : isStarting ? 'Cancel start' : retrying ? 'Stop retry' : 'Start Listening'}
           </button>
         </div>
         <div className={styles.bpmRow}>
@@ -436,8 +472,8 @@ export default function Dashboard() {
             : <div className={`${styles.bpmDisplay} ${styles.bpmEmpty}`} role="img" aria-label="no tempo yet">No tempo yet</div>}
           {(overrides.manualBpm ?? live.bpm) ? <div className={styles.bpmLabel}>BPM{overrides.manualBpm ? ' · tapped' : ''}</div> : null}
           <div className={styles.tempoActions}>
-            <button className={styles.tap} aria-keyshortcuts="Space" onClick={tap} title="Tap at least three times to set tempo">
-              {tapTimes.length && tapTimes.length < 3 ? `Tap ${tapTimes.length} of 3` : 'Tap Tempo'} <kbd aria-hidden="true">Space</kbd>
+            <button className={styles.tap} aria-keyshortcuts={keyLabel(' ',bindings)} onClick={tap} title="Tap at least three times to set tempo">
+              {tapTimes.length && tapTimes.length < 3 ? `Tap ${tapTimes.length} of 3` : 'Tap Tempo'} {hint(' ')}
             </button>
             {overrides.manualBpm && <button className={styles.link} onClick={() => {
               setTapTimes([])
@@ -485,13 +521,14 @@ export default function Dashboard() {
           </select>
           {window.electronAPI?.danteInterfaces && !example &&
             <button className={styles.btnSmall} aria-label="Configure Dante input" disabled={showLocked || isStarting}
-              onClick={()=>setEditDante(true)}>Dante…</button>}
+              onClick={event=>openDialog(event,setEditDante)}>Dante…</button>}
         </div>
-        {editDante && <DanteInput close={()=>setEditDante(false)} listen={changeInput}/>}
+        {editDante && <DanteInput locked={showLocked} close={()=>closeDialog(setEditDante)} listen={changeInput}/>}
         {dante && danteStatus && !raw && !live.audioError && <div role="status" className={styles.footnote}
           style={{color:danteStatus.state==='receiving'?'var(--green)':'var(--orange)',marginBottom:6}}>
           {danteStatus.message}
         </div>}
+        {cleanupWarning && <div role="alert" className={styles.footnote}>{cleanupWarning}</div>}
         {live.audioError && (
           <div className={styles.footnote} style={{ color: 'var(--red)', marginBottom: 8 }} role="alert">
             {!dante && /denied|not ?allowed/i.test(live.audioError)
@@ -507,8 +544,9 @@ export default function Dashboard() {
               : 'the system default input'}. Choose another audio input.
             {fallbackInput && (
               <button
-                className={styles.btnSmall} style={{ marginLeft: 8 }}
+                className={styles.btnSmall} style={{ marginLeft: 8 }} disabled={showLocked || isStarting}
                 onClick={async () => {
+                  if(showLocked || isStarting)return
                   setAudioDeviceId(fallbackInput.deviceId) // remembered, like a pick in the picker
                   await stopAudio()
                   await startAudio(fallbackInput.deviceId, { userInitiated: true })
@@ -527,7 +565,7 @@ export default function Dashboard() {
               type="range"
               aria-label="Input gain"
               min={MIN_INPUT_GAIN}
-              max={maxInputGain(audioDeviceId)}
+              max={dante && autoInputGain ? 32 : maxInputGain(audioDeviceId)}
               step={0.05}
               value={inputGain}
               onChange={(e) => setGain(Number(e.target.value), { immediate: true, trackAsAutoTarget: true })}
@@ -557,14 +595,14 @@ export default function Dashboard() {
         </div>
         <div className={styles.overrideGrid} data-pads="">
           <button className={styles.overrideBtn} disabled={overrides.blackout || !stage.genre || held}
-            onClick={() => engine.nextLook()}>Next Look<kbd aria-hidden="true">N</kbd></button>
+            onClick={() => engine.nextLook()}>Next Look{hint('n')}</button>
           <button className={styles.overrideBtn} aria-pressed={stage.hold} title="Keep this look while the musical clock runs"
             onClick={() => { engine.setHold(!stage.hold); forceRender(n => n+1) }}>
             {stage.hold ? 'Release Hold' : 'Hold Look'}
           </button>
           <button className={styles.overrideBtn} disabled={!readyForCue}
             title="Trigger the drop now. Manual drops can include flash and strobe."
-            onClick={() => engine.triggerDrop()}>Drop<kbd aria-hidden="true">D</kbd></button>
+            onClick={() => engine.triggerDrop()}>Drop{hint('d')}</button>
           <button className={styles.overrideBtn} disabled={!readyForCue || whiteOn || stage.active.hit}
             title="Flash white for one beat" onClick={() => engine.triggerAccent()}>Flash Accent</button>
           <button className={styles.overrideBtn} onClick={() => {
@@ -579,7 +617,7 @@ export default function Dashboard() {
         </div>
         <button data-pad="" className={styles.replay} disabled={(!armed && !rehearsal) || held}
           onClick={() => { engine.resync(); layout.refresh() }}>
-          {armed ? 'Resend to Console' : 'Replay Preview'} <kbd aria-hidden="true">R</kbd>
+          {armed ? 'Resend to Console' : 'Replay Preview'} {hint('r')}
         </button>
       </section>
 
@@ -623,7 +661,7 @@ export default function Dashboard() {
             aria-pressed={!overrides.lockedGenre}
             onClick={clearLockedGenre}
           >
-            <kbd aria-hidden="true">0</kbd>Automatic
+            {hint('0')}Automatic
           </button>
           {TONIGHT_CONTEXTS.map((ctx, index) => (
             <button
@@ -632,7 +670,7 @@ export default function Dashboard() {
               className={`${styles.genreChip} ${overrides.lockedGenre === ctx.id ? styles.locked : ''}`}
               onClick={() => lockGenre(ctx.id)}
             >
-              <kbd aria-hidden="true">{index + 1}</kbd>{ctx.label}
+              {hint(String(index+1))}{ctx.label}
             </button>
           ))}
         </div>
@@ -720,7 +758,7 @@ export default function Dashboard() {
           {dante && danteStatus && <p>{danteStatus.message}</p>}
           {autoGainStatus && <p>{autoGainStatus}</p>}
           {live.genreDetectorStatus?.mode && live.genreDetectorStatus.mode !== 'maest' &&
-            <p>Tempo is the only input to automatic genre selection. A manual genre overrides it.</p>}
+            <p>{live.genreDetectorStatus.reason==='no_webgl'?'WebGL unavailable. ':''}Tempo is the only input to automatic genre selection. A manual genre overrides it.</p>}
           {(live.topGenres || []).filter(g => !live.rockBlocked || g.genre !== 'rock').slice(0, 3).map(({ genre, raw }) => (
           <div key={genre} className={styles.genreCandidateRow}>
             <span style={{ minWidth: 120 }}>{getProfile(genre).label}</span>
@@ -753,7 +791,7 @@ export default function Dashboard() {
               </div>
             ))}
             {history.length > 0 && (
-              <button className={styles.btnSmall} style={{ marginTop: 6 }} onClick={saveHistory}>Export CSV…</button>
+              <><button className={styles.btnSmall} style={{ marginTop: 6 }} onClick={saveHistory}>Export CSV…</button><span role="status">{exportMessage}</span></>
             )}
         </PlaybackDetails>
         <PlaybackDetails title={rehearsal || example ? 'Simulated commands' : 'Command log'}>
@@ -772,11 +810,11 @@ export default function Dashboard() {
         </PlaybackDetails>
       </section>
 
-      <OutputBar control={control} osc={osc} session={session} layout={layout} hasShow={hasShow}
+      <OutputBar bindings={bindings} hasWhite={plan.hasWhite} control={control} osc={osc} session={session} layout={layout} hasShow={hasShow}
         setupLocked={setupLocked} openSetup={step => { setWizardStep(step); setScreen('wizard') }}
         overrides={overrides} whiteOn={whiteOn} toggleWhite={toggleWhite} setBlackout={setBlackout} setHoldFreeze={setHoldFreeze} />
 
-      {!example && showConsole && <ConsolePanel control={control} locked={armed || busy || held} rehearsal={rehearsal} plan={plan} onClose={() => setShowConsole(false)} />}
+      {!example && showConsole && <ConsolePanel control={control} locked={armed || busy || held} rehearsal={rehearsal} plan={plan} onClose={()=>closeDialog(setShowConsole)} />}
     </div>
   )
 }

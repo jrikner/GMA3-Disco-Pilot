@@ -91,6 +91,7 @@ export default function DjLink() {
       </div>}
     </div>
     {(error || problem) && <p role="alert" className={styles.problem}>{error || problem}</p>}
+    {djState.conflicts?.length>0 && <p role="alert">Duplicate player {djState.conflicts.join(', ')}. Pair a specific player for beats only. Mixer and analysis ignored for these numbers.</p>}
     <p>{guidance}</p>
     {address && <>
       <TrackPanel available={listening && networks.some(n => !n.internal && n.address === address)}

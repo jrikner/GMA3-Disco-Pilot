@@ -9,7 +9,7 @@
     "build:beat-link": "sh tools/beat-link/build.sh",
     "build": "npm run build:beat-link && vite build && electron-builder",
     "preview": "vite preview",
-    "test": "node --test tests/*.test.mjs && node scripts/test-live-bpm.mjs && node scripts/test-bpm-detection.mjs && node scripts/test-drop-detection.mjs",
+    "test": "node --test tests/*.test.mjs && node scripts/test-live-bpm.mjs && node scripts/test-bpm-detection.mjs && node scripts/test-drop-detection.mjs && node scripts/test-playback-drops.mjs",
     "test:e2e": "node tests/e2e/app.e2e.mjs",
     "test:e2e:genre": "node tests/e2e/genre.e2e.mjs",
     "test:e2e:import": "node tests/e2e/import.e2e.mjs",
@@ -77,7 +77,10 @@
       "dist/**/*",
       "!dist/test-audio",
       "electron/**/*",
-      "src/djlink/liveDeck.js"
+      "src/djlink/liveDeck.js",
+      "src/store/validateSetup.js",
+      "src/engine/calibration.js",
+      "src/fixtures/routes.js"
     ],
     "directories": {
       "output": "release"

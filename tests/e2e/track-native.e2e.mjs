@@ -1,3 +1,8 @@
+// These transports use host networking. Never run as a default smoke test.
+if(process.env.DISCO_HARDWARE_TEST!== 'track-native'){
+  console.log('Skipped host transport. Select an isolated target before opting in.')
+  process.exit(0)
+}
 // Isolated Electron. Only the JAR's offline mode is run. Replay its output
 // through the main-process reader while an actual loopback beat socket runs.
 import { _electron as electron } from 'playwright'

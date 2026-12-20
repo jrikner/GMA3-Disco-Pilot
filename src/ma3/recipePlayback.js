@@ -1,3 +1,4 @@
+import { allowedLayoutCommand } from './layoutProtocol.js'
 import { recipeLines, recipeProblem } from './recipePolicy.js'
 
 // Compile once per setup. Live playback may select only cues the recipe
@@ -9,12 +10,7 @@ export function recipePlayback(plan) {
   const effects = new Set([plan.sequences.hit, plan.sequences.strobe].filter(Boolean).map(String))
   return (command, action) => {
     if (typeof command !== 'string' || /[\r\n;]/.test(command)) return false
-    // The optional on-desk layout receives display text only. Never pass
-    // installation, editing or playback commands through the status path.
-    if (action === 'layout' && command.startsWith("Plugin 'DiscoPilotDinner")) {
-      return /^Plugin 'DiscoPilotDinner(?:[01]{4})?' "sync \w{1,40} [a-f0-9]{32} [1-9]\d* (?:\d{1,3}\.){3}\d{1,3} 9124 \d+\.[1-5]\.[^"|;\\\r\n]{0,24}(?:\|\d+\.[1-5]\.[^"|;\\\r\n]{0,24})*"$/.test(command)
-    }
-    if (action === 'layout') return /^Plugin DiscoPilot(?:Dinner)? "(?:f [\d.]+ 9124 |s )\d+\.\d+\.[^"|;\r\n]*(?:\|\d+\.\d+\.[^"|;\r\n]*)*"$/.test(command)
+    if (action === 'layout') return allowedLayoutCommand(command)
     const speed = command.match(/^Master 3\.([1-9]\d*) At BPM (\d+(?:\.\d+)?)$/)
     if (speed) return masters.has(speed[1]) && +speed[2] >= 1 && +speed[2] <= 225
     const target = command.match(/^(On|Off|Goto|FaderMaster|FaderTemp) Sequence ([1-9]\d*)(.*)$/)

@@ -33,7 +33,6 @@ export default function MonitorMix({listening,deviceId,route,previewOpen}){
         setOutputs(available)
         if(sink && !available.some(d=>d.deviceId===sink)){
           stop()
-          setSink('')
           setError('Monitor output disconnected.')
         }
       } catch {
@@ -63,7 +62,9 @@ export default function MonitorMix({listening,deviceId,route,previewOpen}){
     setMode('starting')
     setError('')
     try {
-      const adjust=await startMonitor(source,sink,owner.signal,setMeter)
+      const adjust=await startMonitor(source,sink,owner.signal,setMeter,()=>{
+        if(job.current===owner){stop();setError('Output lost. Restart monitoring explicitly.')}
+      })
       if(owner.signal.aborted)return
       owner.adjust=adjust
       adjust(currentGain.current)
@@ -74,7 +75,8 @@ export default function MonitorMix({listening,deviceId,route,previewOpen}){
       setError(e.message)
     }
   }
-  const enabled=!!sink && listening && !previewOpen
+  const connected=outputs.some(d=>d.deviceId===sink)
+  const enabled=connected && listening && !previewOpen
   const peak=meter?.peak
   const destination=outputs.find(d=>d.deviceId===sink)?.label
   const gainLabel=(gain>0?'+':'')+gain+' dB'
@@ -88,6 +90,7 @@ export default function MonitorMix({listening,deviceId,route,previewOpen}){
       <select id="monitorOutput" className={styles.select} aria-label="Monitor output" value={sink} disabled={!!mode}
         onChange={e=>setSink(e.target.value)}>
         <option value="">{outputs.length?'Choose output…':'No audio outputs available'}</option>
+        {sink && !connected && <option value={sink}>Disconnected output</option>}
         {outputs.map((d,i)=><option key={d.deviceId} value={d.deviceId}>{d.label || 'Output '+(i+1)}</option>)}
       </select>
       <div className={styles.meterLabel}>

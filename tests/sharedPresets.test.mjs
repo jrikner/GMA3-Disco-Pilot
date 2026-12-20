@@ -1,3 +1,4 @@
+import { supplyEvidence } from './fixtures/recipeConsole.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -13,6 +14,7 @@ const dump = {
   seq: [901, 951].map(no => ({ no, name: 'DP Colour', cues: 1, mats: 0, lines: 1 })),
   presetPools: [2, 4], presets: [{ pool: 4, no: 901, name: 'DP RGB 11/41/100 mix', d: 1, users: [901] }],
 }
+supplyEvidence(dump,targets)
 const inventory = captureInventory('a', endpoint, dump, targets)
 const removal = read => inventoryRemoval(inventory, endpoint, read)
 

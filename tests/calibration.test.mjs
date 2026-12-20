@@ -6,7 +6,7 @@ import { buildShowPlan } from '../src/ma3/showPlan.js'
 import { compareSetups } from '../src/store/compareSetups.js'
 import { directions } from '../src/engine/direction.js'
 
-const setup = { fixtureGroups: [{ maGroupName: 'Heads', fixtureType: 'Spot', attributes: { rgb:true, pt:true } }] }
+const setup = { show:{positionPreset:'2.1'}, fixtureGroups: [{ maGroupName: 'Heads', fixtureType: 'Spot', attributes: { rgb:true, pt:true } }] }
 const groove = { size: 45, rate: .75, depth: 30 }
 const trained = { version: 1, rig: rigKey(setup), points: [null, groove, null] }
 const saved = { ...setup, calibration: trained }

@@ -12,11 +12,11 @@ import { splitParts } from '../src/ma3/buildParts.js'
 
 const setup = {
   fixtureGroups: [{id:'ma-2', maGroupName:'Aura', attributes:{rgb:true,pt:true,dimmer:true}}],
-  show: {seqStart:970, library:'compact', beatSpeedMaster:12, moveSpeedMaster:13},
+  show: {seqStart:970, positionPreset:'2.1', library:'compact', beatSpeedMaster:12, moveSpeedMaster:13},
 }
 const empty = {
   show:'Practice', preview:false, seqRange:[901,1200], seq:[], seqUsed:[], mat:[], matSize:9999,
-  presets:[], presetPools:[1,2,4,21], color:[], pos:[],
+  presets:[], presetPools:[1,2,4,21], color:[], pos:[{no:1,name:'Focus'}],
   groups:[{no:2,name:'Aura',n:8,t:[[1,8]]}], types:[{name:'Wash',attrs:['Dimmer','Pan','Tilt','ColorRGB_R']}],
   speed:Array.from({length:16},(_,i)=>({no:i+1,name:'Speed'+(i+1),fader:50,refs:0})),
 }
@@ -28,7 +28,7 @@ test('an empty console pool has capacity, and occupied compact MAtricks move to 
   const taken={...empty,mat:initial.targets.matricks.map(t=>({no:t.no,name:t.label}))}
   const moved=allocateBuild(setup,taken)
   assert.deepEqual(moved.targets.matricks.map(m=>m.no),[972,975,976,977])
-  assert.deepEqual(moved.targets.sequences,initial.targets.sequences)
+  assert.deepEqual(moved.targets.sequences.map(s=>s.no),initial.targets.sequences.map(s=>s.no))
   assert.deepEqual(moved.targets.presets,initial.targets.presets)
   const next={...setup,show:{...setup.show,...moved.changes}}
   const plan=buildRecipePlan(next)
@@ -38,6 +38,23 @@ test('an empty console pool has capacity, and occupied compact MAtricks move to 
   assert.deepEqual(allocateBuild(next,taken).moves,[])
   assert.equal(checkTargets(taken,initial.targets).status,'failed')
   assert.equal(moved.result.status,'passed')
+})
+
+test('switching a checked Compact build at 917 to Full never stores MAtricks 919 twice', () => {
+  const compact = { ...setup, show: { ...setup.show, seqStart:917 } }
+  const taken = { ...empty, mat: [917,918,920,921].map(no=>({no,name:'In use'})) }
+  const previous = allocateBuild(compact, taken).changes
+  assert.equal(previous.matricksSlots.spread, 919)
+  const next = { ...setup, show: { ...compact.show, ...previous, library:'full' } }
+  const plan = buildRecipePlan(next)
+  assert.equal(recipeProblem(plan),'')
+  assert.equal(new Set(Object.values(plan.matricks)).size,9)
+  assert.equal(plan.matricks.spread,919)
+  const checked = allocateBuild(next,taken)
+  assert.equal(checked.result.status,'passed')
+  const regenerated = buildRecipePlan({ ...next, show: { ...next.show, ...checked.changes } })
+  assert.equal(recipeProblem(regenerated),'')
+  assert.deepEqual(verificationTargets(regenerated),checked.targets)
 })
 
 test('preserves free requested slots and relocates old DP labels, occupied presets and active masters',()=>{

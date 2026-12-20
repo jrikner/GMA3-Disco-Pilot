@@ -15,14 +15,16 @@ function java() {
 
 // Only the main process chooses the executable, archive and mode. Never run a
 // shell or pass track names, metadata or renderer-provided arguments to Java.
-function launch(archive, address, receive, ended) {
+function launch(archive, address, receive, ended, reserved=4) {
   if (!fs.existsSync(archive)) throw Error('Track reader missing. Rebuild with the Beat Link helper.')
-  const child = childProcess.spawn(java(), ['-Djava.awt.headless=true', '-jar', archive, '--live', '--interface', address],
+  const child = childProcess.spawn(java(), ['-Djava.awt.headless=true', '-jar', archive, '--live', '--interface', address, '--player',String(reserved)],
     { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true })
+  let watchdog, joined=false
   let buffer = '', stopping = false, failure, kill
   const startup = setTimeout(() => stop('No player responded. Check the network and available player numbers.'), 30000)
   const closed = new Promise(resolve => {
     child.once('close', () => {
+      clearTimeout(watchdog)
       clearTimeout(startup)
       clearTimeout(kill)
       ended(failure || (stopping ? '' : 'Track reader disconnected. Check the player and retry.'))
@@ -33,6 +35,7 @@ function launch(archive, address, receive, ended) {
     if (!stopping) {
       stopping = true
       failure = reason
+      clearTimeout(watchdog)
       clearTimeout(startup)
       child.stdin.end()
       kill = setTimeout(() => child.kill('SIGKILL'), 2500)
@@ -55,10 +58,25 @@ function launch(archive, address, receive, ended) {
       try { packet = JSON.parse(line) } catch { continue }
       if (packet?.type === 'error') return void stop(String(packet.message || 'Track data unavailable.').slice(0, 180))
       if (!Number.isInteger(packet?.number) || typeof packet.address !== 'string') continue
-      if (packet.type === 'ready') clearTimeout(startup)
+      if (packet.type === 'ready') {
+        if(packet.number!==reserved || packet.address!==address)return void stop('Unexpected virtual player number or interface.')
+        joined=true
+        clearTimeout(startup)
+      }
+      if(joined && packet.type==='device' && packet.number===reserved)return void stop('Reserved player number is now occupied.')
+      if(joined && (packet.type==='heartbeat' || packet.type==='ready')) {
+        clearTimeout(watchdog)
+        watchdog=setTimeout(()=>stop('Track reader stalled. Returning to passive listening.'),4000)
+        if(packet.type==='heartbeat')continue
+      }
       receive(packet)
     }
   })
-  return () => stop()
+  const close=()=>stop()
+  close.retry=(number,load)=>{
+    if(!joined || stopping || !Number.isInteger(number) || number<1 || number>6 || !Number.isSafeInteger(load) || load<1)return false
+    return child.stdin.write('retry '+number+' '+load+'\n')
+  }
+  return close
 }
 module.exports = { launch }

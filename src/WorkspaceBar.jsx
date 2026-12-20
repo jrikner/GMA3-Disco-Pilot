@@ -1,5 +1,5 @@
 import React from 'react'
-import useStore from './store/appState.js'
+import useStore, {getSaveStatus,onSaveStatus,retrySave} from './store/appState.js'
 import SaveSetup from './SaveSetup.jsx'
 import styles from './wizard/Wizard.module.css'
 
@@ -31,6 +31,7 @@ export function Icon({ name, size = 18 }) {
 
 export default function WorkspaceBar({ step, busy, children, actions, canSave = true, onSaved }) {
   const { session, setScreen, setWizardStep } = useStore()
+  const status=React.useSyncExternalStore(onSaveStatus,getSaveStatus)
   const atHome = step === undefined
   return (
     <div className={styles.wizard}>
@@ -57,6 +58,10 @@ export default function WorkspaceBar({ step, busy, children, actions, canSave = 
             <SaveSetup session={session} disabled={busy} onSaved={onSaved} />
           )}
         </header>
+        {status.error && <div role="alert" className={styles.notice}>
+          {status.error} {!status.readOnly && <button className={styles.btnSecondary} onClick={retrySave}>Retry autosave</button>}
+          {' '}Use Save Setup to save under a different name.
+        </div>}
         {children}
       </main>
     </div>

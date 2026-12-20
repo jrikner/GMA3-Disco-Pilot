@@ -13,7 +13,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const wav = process.env.E2E_WAV || path.join(root, 'public/test-audio/bpm125-drop-validation.wav')
 const seconds = Number(process.env.E2E_LISTEN_SECONDS || 75)
 
-const server = await createServer({ root, server: { port: 4180, strictPort: true }, logLevel: 'error' })
+const server = await createServer({ root, server: { host:'127.0.0.1', port:0 }, logLevel: 'error' })
 await server.listen()
 const browser = await chromium.launch({
   executablePath: process.env.E2E_CHROMIUM || undefined,
@@ -22,7 +22,7 @@ const browser = await chromium.launch({
 try {
   const page = await browser.newPage()
   page.on('console', (m) => { if (/GenreDetector/.test(m.text())) console.log('page:', m.text().slice(0, 300)) })
-  await page.goto('http://localhost:4180/')
+  await page.goto(server.resolvedUrls.local[0])
   const result = await page.evaluate(async (listenMs) => {
     const g = await import('/src/audio/genreDetector.js')
     const t0 = performance.now()

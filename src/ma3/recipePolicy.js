@@ -70,6 +70,7 @@ function readRecipes(commands, plan) {
         recipes[seq][cue] = lines
         if (commands[i]?.startsWith(`Label Sequence ${seq} "`)) {
           i++
+          expect(`Set Sequence ${seq} Property "Tracking" "No"`)
           expect(`Set Sequence ${seq} Property "OffWhenOverridden" "No"`)
         }
         while (commands[i]?.startsWith('Assign MAtricks ')) {
@@ -126,6 +127,9 @@ function checkLayers(plan, recipes) {
   const variants = Object.keys(plan.matricks)
   const labels = new Map(plan.presets.map(({ ref, label }) => [ref, label]))
   const groups = plan.groups.map(groupRef)
+  const dimmers = plan.routes.dimmer.map(groupRef)
+  const flash = plan.routes.flash.map(groupRef)
+  const moving = plan.routes.movement.map(groupRef)
   const groupOrder = (lines, expected = groups) =>
     lines.length === expected.length && lines.every((line, i) => groupRef(line.group) === expected[i])
   const position = line => line.preset.startsWith('2.') && !labels.has(line.preset)
@@ -133,14 +137,14 @@ function checkLayers(plan, recipes) {
   const intensity = line => line.preset.startsWith('1.') && labels.get(line.preset) === 'DP Full'
   const uses = (line, pool, entry) => line.preset.startsWith(pool + '.') && labels.get(line.preset) === 'DP ' + entry.label
   const valid = {
-    base: lines => groupOrder(lines.filter(intensity)) && lines.every(line => intensity(line) || position(line)),
-    hit: lines => groupOrder(lines.filter(intensity)) && lines.every(line => intensity(line) || colour(line)),
+    base: lines => groupOrder(lines.filter(intensity), dimmers) && lines.every(line => intensity(line) || position(line)),
+    hit: lines => groupOrder(lines.filter(intensity), flash) && lines.every(line => intensity(line) || colour(line)),
     colour: (lines, n) => lines.every(colour) && lines.map(line => line.preset).join('|') === plan.colourSignatures[COLOUR_POOL[n - 1].id],
     position: lines => lines.every(position),
     beam: (lines, n) => lines.every(line => uses(line, 21, BEAM_POOL[n - 1])),
-    dimmer: (lines, n) => groupOrder(lines) && lines.every(line => uses(line, 1, DIMMER_POOL[Math.floor(n / 100) - 1])),
-    movement: (lines, n) => lines.every(line => uses(line, 2, MOVEMENT_POOL[Math.floor(n / 100) - 1])),
-    strobe: lines => groupOrder(lines) && lines.every(line => uses(line, 1, STROBE)),
+    dimmer: (lines, n) => groupOrder(lines,dimmers) && lines.every(line => uses(line, 1, DIMMER_POOL[Math.floor(n / 100) - 1])),
+    movement: (lines, n) => groupOrder(lines,moving) && lines.every(line => uses(line, 2, MOVEMENT_POOL[Math.floor(n / 100) - 1])),
+    strobe: lines => groupOrder(lines,flash) && lines.every(line => uses(line, 1, STROBE)),
   }
   const expected = {
     base: [1], hit: [1], strobe: [1],
@@ -153,7 +157,7 @@ function checkLayers(plan, recipes) {
     expected[layer] = pool.flatMap(entry => variants.map(id => effectCue(pool, entry.id, id)))
   }
   const active = Object.entries(plan.sequences).filter(([, no]) => no != null)
-  requireLine(plan.sequences.base && plan.sequences.hit && Object.keys(recipes).length === active.length, 'Missing or unexpected recipe sequences.')
+  requireLine((!dimmers.length || plan.sequences.base) && (!flash.length || plan.sequences.hit) && Object.keys(recipes).length === active.length, 'Missing or unexpected recipe sequences.')
   for (const [layer, no] of active) {
     const cues = recipes[no]
     requireLine(cues && expected[layer]?.length === Object.keys(cues).length, `Incomplete ${layer} recipe sequence.`)
@@ -167,7 +171,7 @@ function checkLayers(plan, recipes) {
       requireLine(cues[cue].every(line => line.matricks === variant), `Check ${layer} cue ${cue} and its MAtricks assignments.`)
     }
   }
-  const basePositions = recipes[plan.sequences.base][1].filter(position)
+  const basePositions = recipes[plan.sequences.base]?.[1].filter(position) ?? []
   const firstPositions = recipes[plan.sequences.position]?.[1] ?? []
   requireLine(JSON.stringify(basePositions) === JSON.stringify(firstPositions), 'The base recipe must use the first position for each mapped group.')
 }

@@ -23,8 +23,8 @@ const scopes = new WeakMap()
 export function memoryKey(session, song) {
   if (!song || !session) return null
   if (!scopes.has(session)) scopes.set(session, fingerprint(JSON.stringify([
-    session.name, rigKey(session), session.show?.positionPreset, session.show?.groupPositions,
-    session.avoidColors, session.emphasizeColors, session.show?.colourPresets,
+    'visible-v2',session.name, rigKey(session),session.fixtureGroups,session.show?.colorMode,session.show?.colorPresets,session.show?.presetEvidence, session.show?.positionPreset, session.show?.groupPositions,
+    session.avoidColors, session.emphasizeColors, session.show?.colourPresets, session.show?.library ?? 'full',
     ...(session.show?.wada?.enabled ? [session.show.wada,session.show.colorMode,session.show.colorPresets] : []),
   ])))
   return scopes.get(session) + '/' + song
@@ -33,17 +33,21 @@ export function memoryKey(session, song) {
 // No numeric cue addresses, positions, flash settings, intensities or commands.
 export function cleanLook(value) {
   const valid = (pool, id) => pool.some(item => item.id === id)
-  if (!value || !valid(COLOUR_POOL,value.colour) || !valid(MOVEMENT_POOL,value.movement) ||
-      !valid(DIMMER_POOL,value.dimmer) || !valid(MATRICKS_POOL,value.variant)) return null
-  const { colour, movement, dimmer, variant } = value
-  return { colour, movement, dimmer, variant }
+  if (!value || !valid(COLOUR_POOL,value.colour) || (value.movement!==null && !valid(MOVEMENT_POOL,value.movement)) ||
+      (value.dimmer!==null && !valid(DIMMER_POOL,value.dimmer)) || !valid(MATRICKS_POOL,value.variant)) return null
+  const { colour, movement, dimmer, variant, dimmerVariant = variant } = value
+  if (!valid(MATRICKS_POOL,dimmerVariant)) return null
+  return { colour, movement, dimmer, variant,
+    ...(dimmer && dimmerVariant !== variant ? {dimmerVariant} : {}) }
 }
 
 export function captureLook(stage) {
   if (!stage.running || stage.listening || stage.blackout || stage.white || stage.frozen ||
       stage.hold || stage.inDrop || !stage.program || !stage.layers) return null
-  return cleanLook({colour:stage.layers.colour, movement:stage.layers.movement?.form ?? stage.identity?.movement,
-    dimmer:stage.layers.dimmer?.effect ?? stage.identity?.dimmer, variant:stage.layers.movement ? stage.shownMatricks?.movement ?? stage.program.variant :
+  return cleanLook({colour:stage.layers.colour, movement:stage.layers.movement?.form ?? null,
+    dimmer:stage.layers.dimmer?.effect ?? null,
+    dimmerVariant:stage.layers.dimmer ? stage.shownMatricks?.dimmer ?? stage.program.dimmerVariant : undefined,
+    variant:stage.layers.movement ? stage.shownMatricks?.movement ?? stage.program.variant :
       stage.layers.dimmer ? stage.shownMatricks?.dimmer ?? stage.program.variant : stage.program.variant})
 }
 

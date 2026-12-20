@@ -6,11 +6,22 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
+import { createHash } from 'node:crypto'
 
+assert.equal(process.env.DISCO_ISOLATED,'1')
+assert.ok(!process.env.MONITOR_OUTPUT, 'This simulation never opens a monitor.')
+const stage=path.resolve(fs.realpathSync(process.argv[2]),'../../../../..')
+assert.equal(path.dirname(stage),fs.realpathSync('release/pilot-1218'))
+assert.match(path.basename(stage),/^stage-[a-zA-Z0-9]+$/)
+const proof=JSON.parse(fs.readFileSync(path.join(stage,'evidence/candidate-proof.json'),'utf8'))
+const archive=path.join(stage,'mac-arm64/Disco Pilot Layout Sync.app/Contents/Resources/app.asar')
+assert.equal(createHash('sha256').update(fs.readFileSync(archive)).digest('hex'),proof.archive)
+const executablePath=path.join(stage,'mac-arm64/Disco Pilot Layout Sync.app/Contents/MacOS/Disco Pilot Layout Sync')
+assert.equal(fs.realpathSync(process.argv[2]),executablePath)
 const dir = fs.mkdtempSync(path.join(os.tmpdir(),'disco-dante-'))
 const app = await _electron.launch({
-  executablePath:path.resolve(process.argv[2]),
-  args:['--user-data-dir='+dir,'--mute-audio',...(process.env.MONITOR_OUTPUT?[]:['--use-fake-device-for-media-stream']),
+  executablePath,
+  args:['--user-data-dir='+dir,'--mute-audio','--use-fake-device-for-media-stream',
     '--disable-webgl','--disable-background-networking'],
   env:{...process.env,NODE_ENV:'production'},timeout:90000,
 })
@@ -27,21 +38,26 @@ const click = name=>button(name).click()
 const label = name=>name === 'Multicast address' ? page.getByLabel(name) : page.getByRole('combobox',{name,exact:true})
 try {
   assert.equal(fs.realpathSync(await app.evaluate(({app})=>app.getPath('userData'))),fs.realpathSync(dir))
+  const identity=await app.evaluate(({app})=>({exe:process.execPath,packaged:app.isPackaged,isolated:process.env.DISCO_ISOLATED,muted:app.commandLine.hasSwitch('mute-audio'),fake:app.commandLine.hasSwitch('use-fake-device-for-media-stream')}))
+  assert.deepEqual(identity,{exe:executablePath,packaged:true,isolated:'1',muted:true,fake:true})
+  console.log(identity,dir)
+  assert.equal(await page.evaluate(()=>window.electronAPI.isolated),true)
   await button('Set Up Console').waitFor()
   await page.evaluate(()=>{
     const session={name:'Offline',fixtureGroups:[{maGroupName:'Truss',attributes:{rgb:true,pt:true,dimmer:true}}]}
     localStorage.setItem('disco-pilot',JSON.stringify({version:3,state:{session}}))
   })
   await page.reload()
-  await app.evaluate(({BrowserWindow})=>{
+  await app.evaluate(({BrowserWindow,ipcMain,app})=>{
     const os = process.getBuiltinModule('os')
     const cp = process.getBuiltinModule('child_process')
     const udp = process.getBuiltinModule('dgram')
     const {EventEmitter} = process.getBuiltinModule('events')
     const {PassThrough} = process.getBuiltinModule('stream')
-    BrowserWindow.getAllWindows()[0].setContentSize(1024,700)
+    BrowserWindow.getAllWindows()[0].setContentSize(1440,900)
     os.networkInterfaces = ()=>({en9:[{family:'IPv4',address:'10.3.2.1',internal:false}]})
     const state=globalThis.router={requests:0,releases:0}
+    cp.execFile=()=>{throw Error('No external processes permitted')}
     cp.spawn=(cmd,args)=>{
       if(cmd!=='/usr/bin/dns-sd'||args[1]!=='en9') throw Error('Unexpected discovery')
       const child=Object.assign(new EventEmitter(),{stdout:new PassThrough(),stderr:new PassThrough(),kill(){this.emit('close')}})
@@ -67,11 +83,18 @@ try {
       s.send=(b,n,addr,cb)=>{
         if(n===4321) return cb()
         if(n!==4455||addr!=='10.3.2.6') throw Error('Unexpected receiver destination')
-        if(b.readUInt16BE(6)===257){state.releases++;return cb()}
+        if(b.readUInt16BE(6)===257){
+          if(!b.subarray(10).equals(Buffer.alloc(6,state.requests))) throw Error('Wrong flow released')
+          state.releases++
+          const reply=Buffer.from(b)
+          reply.writeUInt16BE(1,8)
+          setImmediate(()=>s.emit('message',reply,{address:addr,port:n}))
+          return cb()
+        }
         if(b.readUInt16BE(22)!==2||b.readUInt16BE(26)!==1||b.readUInt16BE(28)!==2)throw Error('Incorrect TX pair')
         state.requests++
         const media=sockets[b.readUInt16BE(b.readUInt16BE(24)+2)-51000]
-        const ack=Buffer.alloc(16,1)
+        const ack=Buffer.alloc(16,state.requests)
         b.copy(ack,0,0,8)
         ack.writeUInt16BE(16,2)
         ack.writeUInt16BE(1,8)
@@ -91,16 +114,32 @@ try {
       s.close=()=>{clearInterval(s.interval);s.emit('close')}
       return s
     }
+    const requireModule=process.getBuiltinModule('node:module').createRequire(app.getAppPath()+'/electron/main.cjs')
+    const {registerDante}=requireModule('./danteIpc.cjs')
+    const renderer=BrowserWindow.getAllWindows()[0].webContents
+    const adapter={
+      handle(channel,fn){
+        if(!channel.startsWith('dante:'))throw Error('Wrong channel')
+        ipcMain.removeHandler(channel)
+        ipcMain.handle(channel,channel==='dante:output'?()=>'' : fn)
+      },
+      on(channel,fn){
+        if(!channel.startsWith('dante:'))throw Error('Wrong channel')
+        ipcMain.removeAllListeners(channel)
+        ipcMain.on(channel,fn)
+      }
+    }
+    globalThis.stopMockDante=registerDante(adapter,event=>event.sender===renderer && event.senderFrame===renderer.mainFrame)
   })
   const stats=()=>app.evaluate(()=>globalThis.router)
   await page.getByRole('button',{name:/Dante input/}).click()
   await click('Input A · Mix TX 1 Left')
   await click('Mix B · Mix TX 2 Right')
   assert.deepEqual(await stats(),{requests:0,releases:0})
-  await click('Preview audio')
+  await click('Check level')
   await page.waitForFunction(()=>document.querySelector('meter')?.value>0)
   await shot('preview')
-  await click('Stop preview')
+  await button('Check level').waitFor()
   await click('Use Dante')
   await click('Rehearse Offline')
   await button('Start Listening').waitFor()
@@ -108,6 +147,17 @@ try {
   await click('Start Listening')
   await page.getByTitle('Receiving Dante from 10.3.2.6 · Before input gain').waitFor()
   await page.waitForFunction(()=>Number(document.querySelector('[aria-label="Input level"]').getAttribute('aria-valuenow'))>10)
+  const auto=page.getByRole('checkbox',{name:'Auto',exact:true})
+  const gain=page.getByLabel('Input gain',{exact:true})
+  await auto.uncheck()
+  await gain.press('End')
+  assert.equal(await gain.inputValue(),'64')
+  await auto.check()
+  assert.equal(await gain.inputValue(),'32')
+  assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('disco-pilot')).state.manualInputGain),64)
+  await auto.uncheck()
+  assert.equal(await gain.inputValue(),'64')
+  console.log('64 manual, 32 Auto, 64 restored',await stats())
   // Opt in with an explicit device name. Electron stays muted throughout.
   if(process.env.MONITOR_OUTPUT){
     const mix=page.getByRole('button',{name:/^Monitor mix/})
@@ -154,6 +204,6 @@ try {
   await button('Start Listening').waitFor()
   assert.deepEqual(await stats(),{requests:2,releases:2})
   assert.deepEqual(errors,[])
-  console.log('Isolated packaged unicast passed. Named TX A+B, no automatic request, preview meter, analyser, both releases.')
+  console.log('Isolated packaged unicast passed. Named TX A+B, no automatic request, muted check, analyser, both releases.')
 } catch(error){console.log((await page.locator('body').innerText()).slice(-800));await shot('router-error');throw error}
 finally{await app.close();fs.rmSync(dir,{recursive:true,force:true})}

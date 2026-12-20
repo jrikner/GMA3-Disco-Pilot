@@ -19,13 +19,15 @@ function phrasesOrEmpty(phrases) {
 const clean = value => typeof value === 'string' ? value.trim().slice(0, 256) : ''
 // Never reuse analysis across a source, media slot, track or hardware change.
 export function updateTrack(previous, packet, device, now) {
-  if (!device || device.role !== 'player' || endpoint(packet) !== endpoint(device) || !packet.trackId) return null
-  const same = previous?.trackId === packet.trackId && previous.key === endpoint(device) &&
+  if (!device || device.ambiguous || device.role !== 'player' || endpoint(packet) !== endpoint(device) || !packet.trackId) return null
+  if (previous?.generation != null && (!Number.isSafeInteger(packet.generationId) || packet.generationId < previous.generation)) return previous
+  const same = previous?.generation === packet.generationId && previous?.mediaId === packet.mediaId && previous?.trackId === packet.trackId && previous.key === endpoint(device) &&
     (!previous.mac || previous.mac === device.mac)
   const old = same ? previous : {}
   const beat = Number.isInteger(packet.beat) && packet.beat > 0 ? packet.beat : null
-  const jumped = old.beat && beat && (beat < old.beat || beat > old.beat + 2)
+  const jumped = old.beat && beat && (beat < old.beat || beat > old.beat + 2 || (beat===old.beat+2 && now-old.movedAt<0.7*60000/(device.bpm*(device.multiplier||1))))
   const track = {
+    generation:packet.generationId,mediaId:packet.mediaId,analysisStatus:packet.analysisStatus || old.analysisStatus,
     loadedAt: same ? old.loadedAt : now,
     key: endpoint(device), mac: device.mac, number: device.number, trackId: packet.trackId, at: now,
     title: 'title' in packet ? clean(packet.title) : old.title,
@@ -43,7 +45,7 @@ export function updateTrack(previous, packet, device, now) {
 }
 
 export function trackView(track, deck, now) {
-  if (!track || !deck || endpoint(deck) !== track.key || (track.mac && track.mac !== deck.mac) ||
+  if (!track || !deck || deck.ambiguous || endpoint(deck) !== track.key || (track.mac && track.mac !== deck.mac) ||
       now < track.at || now - track.at >= 2500) return null
   const { grid, beat, phrases, endBeat } = track
   const point = grid[beat - 1]

@@ -52,8 +52,10 @@ export function phraseProgram(input, state, plan) {
   const index = parseInt(input.song,36) || 0
   const [base, accent, motion, chase] = (index % 2 && alternatives[genre]) || families[genre] || families.corporate
   const alternate = state.alternateFor === input.load
-  const saved = alternate ? null : cleanLook(input.look)
   const built = Object.keys(plan.matricks || {})
+  const look = alternate ? null : cleanLook(input.look)
+  const saved = look && (!look.movement || built.includes(look.variant)) &&
+    (!look.dimmer || built.includes(look.dimmerVariant ?? look.variant)) ? look : null
   const variants = ['spread','wings2','reverse'].filter(id => built.includes(id))
   const preferred = alternate || (step.audio && !saved) ? state.matricks
     : saved?.variant || (variants.length ? variants[index % variants.length] : null)
@@ -63,9 +65,10 @@ export function phraseProgram(input, state, plan) {
   const wada = plan.wada && genre + '-' + (lift ? 2 + index % 2 : 1)
   const signature = saved || (alternate ? state.identity : null)
   return { ...step, load:input.load, song:input.song, recalled:Boolean(saved), variant,
+    ...(saved?.dimmerVariant ? {dimmerVariant:saved.dimmerVariant} : {}),
     colour:wada ? (plan.wada[signature?.colour] ? signature.colour : wada)
       : input.customColours ? genre + '-1' : signature?.colour ?? colour,
-    movement:signature?.movement ?? motion, dimmer:signature?.dimmer ?? chase }
+    movement:saved ? saved.movement : signature?.movement ?? motion, dimmer:saved ? saved.dimmer : signature?.dimmer ?? chase }
 }
 
 // Shape musical choices before calibration, phase limits, direction and locks.
@@ -73,6 +76,8 @@ export function phraseProgram(input, state, plan) {
 export function phraseLayers(layers, program, section, plan) {
   if (!program || (program.audio && !program.recalled)) return
   layers.colour = program.colour
+  if (program.recalled && program.movement===null) layers.movement=null
+  if (program.recalled && program.dimmer===null) layers.dimmer=null
   if (section === 'breakdown') {
     if (!program.audio) layers.dimmer = null
     return

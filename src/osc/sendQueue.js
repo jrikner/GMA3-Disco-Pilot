@@ -42,10 +42,10 @@ export function createSendQueue({
   let waiting = false
   const dispatchTimes = []
 
-  const out = (command, action, shutdown) => { lastAt = now()
+  const out = (command, action, shutdown, until) => { lastAt = now()
     dispatchTimes.push(lastAt)
     if (dispatchTimes.length > 512) dispatchTimes.shift()
-    send(command, action, shutdown) }
+    send(command, action, shutdown, until) }
   // The live sender checks verification age at dispatch. On a backwards
   // wall-clock jump it must see the reversal before the clock catches up.
   function remainingGap() {
@@ -64,11 +64,11 @@ export function createSendQueue({
     // A hit may have gone out since this was scheduled: keep the gap after it.
     if (remainingGap() > 0) { schedule(); return }
     const next = queue.shift()
-    if (next) out(next.command, next.action, next.shutdown)
+    if (next) out(next.command, next.action, next.shutdown, next.until)
     schedule()
   }
 
-  function enqueue(command, action, shutdown = false) {
+  function enqueue(command, action, shutdown = false, until) {
     // Custom strobe commands (e.g. Go+ or a macro) may have no parseable
     // sequence key. Never let a queued start follow its urgent release.
     if (action === 'off:strobe' || action === 'on:strobe') {
@@ -82,7 +82,7 @@ export function createSendQueue({
       const goto = queue.find(q => q.action?.startsWith('movement:'))
       if (goto) {
         queue = queue.filter(q => !KEEP.has(q.action) && q.action !== 'size:movement')
-        queue.splice(queue.indexOf(goto), 0, { command, action, key, shutdown, queuedAt: now() })
+        queue.splice(queue.indexOf(goto), 0, { command, action, key, shutdown, until, queuedAt: now() })
         return
       }
     }
@@ -96,10 +96,10 @@ export function createSendQueue({
     // A Goto/On/Off takes the place of the one it replaces; a level goes last. So a layer's Goto stays
     // ahead of its master raise (raising a master first would start the sequence at cue 1).
     const at = key?.startsWith('seq:') && !URGENT.has(action) ? queue.findIndex((q) => q.key === key) : -1
-    if (at >= 0) { queue[at] = { command, action, key, shutdown, queuedAt: now() }; queue = queue.filter((q, i) => i === at || q.key !== key); return }
+    if (at >= 0) { queue[at] = { command, action, key, shutdown, until, queuedAt: now() }; queue = queue.filter((q, i) => i === at || q.key !== key); return }
     if (key) queue = queue.filter((q) => q.key !== key)
-    if (URGENT.has(action)) out(command, action, shutdown)
-    else { queue.push({ command, action, key, shutdown, queuedAt: now() }); schedule() }
+    if (URGENT.has(action)) out(command, action, shutdown, until)
+    else { queue.push({ command, action, key, shutdown, until, queuedAt: now() }); schedule() }
   }
   // An old drain callback may still run. It sees only the new queue.
   enqueue.clear = () => {

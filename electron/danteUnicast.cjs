@@ -59,30 +59,42 @@ function createUnicastFlow(route, media, { createSocket, every, cancel, now }, f
   const control = createSocket({ type: 'udp4' })
   const sequence = randomInt(1, 65535)
   let timer, handle, senderPort, lastAudio, requestedAt, releaseDeadline
-  let closed = false
+  let closed = false, finish
+  const released = new Promise(resolve=>{finish=resolve})
+  function complete(confirmed,reason) {
+    if (!finish) return
+    const done=finish
+    finish=null
+    closeControl()
+    done({confirmed,handle:handle?.toString('hex'),source:route.source,reason})
+  }
   function closeControl() {
     if (releaseDeadline) clearTimeout(releaseDeadline)
     try { control.close() } catch { /* never bound or disconnected */ }
   }
   function stop() {
-    if (closed) return
+    if (closed) return released
     closed = true
     if (timer != null) cancel(timer)
     // Only the opaque handle in the matched success reply can be released.
     // If the request was cancelled before it arrived, the sender expires
     // the unconfirmed flow because no keepalives are ever sent.
-    if (!handle) return closeControl()
+    if (!handle) {
+      complete(false,'Subscription was never acknowledged. No release sent.')
+      return released
+    }
     const release = header(16, sequence + 1, RELEASE)
     release.set(handle, 10)
     // Let the datagram leave before closing, even on a route switch.
     // Never hold the socket open indefinitely for a failed send.
-    releaseDeadline = setTimeout(closeControl, 250)
-    releaseDeadline.unref()
-    try { control.send(release, route.port, route.source, closeControl) }
-    catch { closeControl() }
+    releaseDeadline = setTimeout(()=>complete(false,'Release unconfirmed'), 300)
+    try { control.send(release, route.port, route.source, e=>{if(e)complete(false,'Release failed. '+e.message)}) }
+    catch (e) { complete(false,'Release failed. '+e.message) }
+    return released
   }
   function failure(error) {
     if (!closed) fail(error)
+    else if(handle)complete(false,'Release failed. '+error.message)
   }
   function tick() {
     if (closed) return
@@ -98,6 +110,13 @@ function createUnicastFlow(route, media, { createSocket, every, cancel, now }, f
     control.on('error', failure)
     control.on('close', () => failure(Error('The Dante control socket closed.')))
     control.on('message', (b, from) => {
+      if (closed && handle && from.address===route.source && from.port===route.port &&
+          b.length>=10 && b.length<=1500 && b.readUInt16BE(2)===b.length &&
+          [VERSION,route.dbcp1,route.dbcp].includes(b.readUInt16BE(0)) &&
+          b.readUInt16BE(4)===sequence+1 && b.readUInt16BE(6)===RELEASE) {
+        const ok=b.readUInt16BE(8)===1
+        return complete(ok,ok?'Released':'Release rejected')
+      }
       if (closed || handle || requestedAt == null ||
           from.address !== route.source || from.port !== route.port ||
           b.length < 10 || b.length > 1500 || b.readUInt16BE(2) !== b.length ||

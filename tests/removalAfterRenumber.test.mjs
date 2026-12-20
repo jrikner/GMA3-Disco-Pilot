@@ -1,3 +1,4 @@
+import { supplyEvidence } from './fixtures/recipeConsole.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { buildShowPlan, parseScriptText, scriptToText } from '../src/ma3/showPlan.js'
@@ -27,6 +28,8 @@ test('renumbering 905 to 901 removes only the verified build, including presets 
     speed: original.speedMasters.map(({ no, label }) => ({ no, name: label, refs: 0, fader: 50 })),
     presets: [outside, ...original.presets.map(({ no, label }) => ({ pool: 1, no: Number(no.split('.')[1]), name: label, d: 1 }))],
   }
+  dump.groups=[{no:2,name:"Pars"}]
+  supplyEvidence(dump,original)
   const saved = captureInventory('original', endpoint, dump, original)
   const range = readRange(inventoryRange(edited, saved))
   assert.equal(range.seqFrom, 901)

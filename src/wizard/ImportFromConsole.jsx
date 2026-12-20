@@ -1,19 +1,26 @@
+import * as consoleClient from '../osc/client.js'
 import React, { useState } from 'react'
 import useStore from '../store/appState.js'
 import styles from './Wizard.module.css'
 import { importShow } from '../ma3/importShow.js'
 import { recommend, buildPatch, uncoveredGroups } from '../ma3/recommend.js'
+import { importStage, fixtureMap } from '../engine/fixtureMap.js'
+import { normalizeSetup } from '../store/validateSetup.js'
+import { protectDraft } from '../store/drafts.js'
 import { NAMED_COLORS, SEQUENCE_SLOTS } from '../ma3/showPlan.js'
 
 // Kept outside the component so the review survives moving between steps.
 let last = null
+const hasManualNumbers = show => [show.sequenceMode,show.matricksMode,show.presetMode].includes('manual')
 
-function startPicks(rec) {
+function startPicks(rec, show) {
+  const prior = rec.groups.filter(g=>rec.previous.some(old=>old.id==='ma-'+g.no))
   return {
-    groupNos: rec.groups.filter((g) => g.recommended).map((g) => g.no),
-    useColors: rec.usePresets,
-    usePosition: Boolean(rec.position?.strong),
-    useNumbers: rec.numbers.seqConflict || Boolean(rec.numbers.beatConflict || rec.numbers.moveConflict),
+    groupNos: (prior.length ? prior : rec.groups.filter((g) => g.recommended)).map((g) => g.no),
+    useColors: !prior.length && rec.usePresets,
+    usePosition: !prior.length && Boolean(rec.position?.strong),
+    useNumbers: !hasManualNumbers(show) && !show.exactSlots && !show.matricksStart && !Object.keys(show.presetStarts || {}).length &&
+      Boolean(rec.numbers.seqConflict || rec.numbers.beatConflict || rec.numbers.moveConflict),
   }
 }
 
@@ -25,18 +32,22 @@ function GroupRow({ group, checked, onToggle }) {
         <strong>{group.name || `Group ${group.no}`}</strong>
         <span className={styles.hint}> · Group {group.no} · {group.count} × {group.typeName}{group.pure ? '' : ' and others'} · {group.fixtureType}</span>
       </span>
+      {group.issue && <span className={styles.hint}>{group.issue}</span>}
       {group.hazard && <span className={`${styles.tag} ${styles.bad}`}>Excluded · {group.hazardReason}</span>}
     </label>
   )
 }
 
 export default function ImportFromConsole() {
-  const { session, updateSession, updateShow } = useStore()
+  const { session, updateSession, osc } = useStore()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [replyHost, setReplyHost] = useState('')
-  const [state, setState] = useState(last)
-  const [applied, setApplied] = useState(false)
+  const [draft, setState] = useState(last)
+  const socket=consoleClient.getStatus().connectionId
+  const valid=()=>consoleClient.matchesDestination(useStore.getState().osc) && consoleClient.getStatus().connectionId===socket && useStore.getState().session===session
+  const state=draft?.socket===socket && draft.session===session && consoleClient.matchesDestination(osc) ? draft : null
+  const [applied, setApplied] = useState(null)
 
   const remember = (next) => { last = next; setState(next) }
   const setPicks = (patch) => {
@@ -46,25 +57,49 @@ export default function ImportFromConsole() {
   }
 
   const run = async () => {
+    if(!valid()) return setError('Test Connection for this destination first.')
     setBusy(true)
     setError('')
-    setApplied(false)
-    const result = await importShow({ replyHost, seqFrom: session.show.seqStart, seqTo: session.show.seqStart + SEQUENCE_SLOTS.length - 1 })
-    setBusy(false)
-    if (!result.success) { setError(result.error); return }
-    const rec = recommend(result.dump, session.show, {}, session)
-    remember({ dump: result.dump, rec, picks: startPicks(rec) })
+    setApplied(null)
+    remember(null)
+    try {
+      const result = await importShow({ fixturesOnly: true, replyHost, seqFrom: session.show.seqStart, seqTo: session.show.seqStart + SEQUENCE_SLOTS.length - 1 })
+      if (!valid()) return setError('Destination or setup changed. Read again.')
+      if (!result.success) return setError(result.error)
+      const rec = recommend(result.dump, session.show, {}, session)
+      if (!rec.groups.length) return setError('The current MA data pool returned no populated groups. Check the pool and group selections.')
+      remember({ socket, session, dump: result.dump, rec, picks: startPicks(rec, session.show) })
+    } catch (e) { setError(e.message) }
+    finally { setBusy(false) }
   }
 
   const apply = () => {
-    const patch = buildPatch(state.rec, state.picks, session.show)
-    updateSession({ fixtureGroups: patch.fixtureGroups })
-    updateShow(patch.show)
-    setApplied(true)
+    if(!valid() || !state) return setError('Destination or setup changed. Read again.')
+    try {
+      const patch = buildPatch(state.rec, state.picks, session.show)
+      const stage = importStage(session.performance?.stage, patch.fixtureGroups)
+      if (stage) patch.performance = {...session.performance,stage}
+      const next = normalizeSetup({...session,...patch,builtAt:null,builtLibrary:null})
+      const summary = [
+        'Apply the console selection and keep the previous draft?',
+        'Replace '+session.fixtureGroups.length+' groups with '+patch.fixtureGroups.length+' selected groups.',
+        pins.length ? 'Refresh '+pins.length+' stage markers using '+[...new Set(pins.map(p=>p.source))].join(' / ')+'.' : '',
+        state.picks.useColors ? 'Use matched colour presets.' : '',
+        state.picks.usePosition ? 'Use the proposed aims.' : '',
+        state.picks.useNumbers ? 'Use Auto numbering, reset generated pool starts to '+next.show.seqStart+' and use speed masters '+next.show.beatSpeedMaster+' and '+next.show.moveSpeedMaster+'.' : '',
+        'The build will need verification. No commands will be sent.',
+      ]
+      if (!window.confirm(summary.filter(Boolean).join('\n'))) return
+      if (!valid()) throw Error('Draft changed. Read the console again.')
+      protectDraft(window.localStorage,session,useStore.getState().profileName)
+      updateSession(next)
+      setApplied({session:useStore.getState().session, count:pins.length})
+    } catch (e) { setError(e.message) }
   }
 
   const rec = state?.rec
   const picks = state?.picks
+  const pins = rec ? [...fixtureMap(rec.groups.filter(g=>picks.groupNos.includes(g.no))).values()].flat() : []
   const toggleGroup = (no) => setPicks({
     groupNos: picks.groupNos.includes(no) ? picks.groupNos.filter((n) => n !== no) : [...picks.groupNos, no],
   })
@@ -85,6 +120,9 @@ export default function ImportFromConsole() {
           {busy ? 'Reading the show…' : rec ? 'Import again' : 'Import from console'}
         </button>
       </div>
+      {applied?.session === session && applied.count > 0 && <p role="status" className={styles.hint}>
+        Applied · {applied.count} fixture placements. Open Rehearsal → Tools → Stage to review the map.
+      </p>}
       {state?.dump && (
         <p className={styles.hint}>
           {state.dump.show || 'Show'}: {rec.groups.length} groups, {state.dump.color.length} colour presets, {state.dump.pos.length} position presets
@@ -104,7 +142,7 @@ export default function ImportFromConsole() {
       {rec && (
         <div style={{ marginTop: 16, display: 'grid', gap: 14 }}>
           <div>
-            <div className={styles.label}>Lights — one group per fixture type is ticked</div>
+            <div className={styles.label}>Lights · {rec.previous.length ? 'review existing selections and changed groups' : 'one group per recognized fixture type is ticked'}</div>
             <div style={{ display: 'grid', gap: 4 }}>
               {suggested.map((g) => (
                 <GroupRow key={g.no} group={g} checked={picks.groupNos.includes(g.no)} onToggle={() => toggleGroup(g.no)} />
@@ -142,12 +180,15 @@ export default function ImportFromConsole() {
             </div>
           </div>
 
-          {rec.position && (
+          {!picks.usePosition && <div className={styles.hint}>Current aims kept · {rec.groups.filter(g=>picks.groupNos.includes(g.no) && g.attributes.pt).map(g=>
+            g.maGroupName+' · '+((session.show.groupPositions?.[g.maGroupName] ?? session.show.positionPreset)||'None')).join(' / ')}</div>}
+          {(rec.position || Object.keys(rec.groupPositions).length>0) && (
             <label className={styles.checkboxLabel}>
               <input type="checkbox" checked={picks.usePosition} onChange={(e) => setPicks({ usePosition: e.target.checked })} />
-              Point moving lights at position preset {rec.position.preset} “{rec.position.name}”
-              {rec.position.more?.length > 0 && ` and change position with the looks (${rec.position.more.map((p) => p.name).join(', ')})`}
-              {!rec.position.strong && <span className={styles.hint}> · a guess from the name</span>}
+              Use these proposed aims · first preset is Base, followed by the cycle
+              {rec.groups.filter(g=>picks.groupNos.includes(g.no) && g.attributes.pt).map(g=><span style={{display:'block'}} key={g.no}>
+                {g.maGroupName} · {(rec.groupPositions[g.no] || (g.evidence || !rec.position ? [] : [rec.position,...rec.position.more])).map(p=>p.preset+' '+p.name).join(', ') || 'None'}
+              </span>)}
             </label>
           )}
 
@@ -157,15 +198,18 @@ export default function ImportFromConsole() {
                 type="checkbox" checked={picks.useNumbers} disabled={numbers.seqStart == null}
                 onChange={(e) => setPicks({ useNumbers: e.target.checked })}
               />
-              Use sequences {numbers.seqStart ?? '?'}–{(numbers.seqStart ?? 0) + SEQUENCE_SLOTS.length - 1} and
+              {hasManualNumbers(session.show) ? 'Switch all pools to Auto and use sequences ' : 'Use sequences '}
+              {numbers.seqStart ? numbers.offsets.map(n => numbers.seqStart + n).join(', ') : 'unavailable'} and
               speed masters {numbers.beatSpeedMaster ?? '?'} and {numbers.moveSpeedMaster ?? '?'}
             </label>
-            {numbers.seqConflict && (
+            {hasManualNumbers(session.show) && !picks.useNumbers
+              ? <p className={styles.hint}>Your individual numbers stay in place. Check them in Build after importing.</p>
+              : numbers.seqConflict && (
               <p className={styles.hint} style={{ color: 'var(--red)' }}>
-                Sequences {session.show.seqStart}–{session.show.seqStart + SEQUENCE_SLOTS.length - 1}
+                Sequences {numbers.offsets.map(n => session.show.seqStart + n).join(', ')}
                 {numbers.seqConflict === 'not-checked'
                   ? ' were not checked, so Build will not write there. Use the suggested numbers or run the import again.'
-                  : ' already hold something in this show. Building there would overwrite it.'}
+                  : ' overlap existing objects. Check Console will find free destinations.'}
               </p>
             )}
             {(numbers.beatConflict || numbers.moveConflict) && (
@@ -181,7 +225,8 @@ export default function ImportFromConsole() {
               Apply to setup
             </button>
             <span className={styles.hint}>
-              {applied ? 'Applied. Check the groups below.' : `Replaces the groups below with the ${picks.groupNos.length} ticked.`}
+              Replaces the groups below with the {picks.groupNos.length} ticked.
+              {pins.length > 0 && <> Updates the stage map with {pins.length} fixture placements · {[...new Set(pins.map(p=>p.source))].join(' / ')}.</>}
             </span>
           </div>
         </div>

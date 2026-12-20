@@ -1,3 +1,4 @@
+import { recipeConsole } from './fixtures/recipeConsole.mjs'
 /**
  * Build in parts: each part is a Preview block the clobber check passes on the
  * console as the earlier parts left it, nothing of the plan is lost, and a build
@@ -48,6 +49,11 @@ function after(dump, commands) {
       if (!presets.some((p) => p.pool === pool && p.no === no)) presets.push({ pool, no, name: `Preset ${pool}.${no}`, d: 1, users: [] })
     }
     if ((m = c.match(/^Label Preset (\d+)\.(\d+) "([^"]*)"$/))) presets.find((p) => p.pool === Number(m[1]) && p.no === Number(m[2])).name = m[3]
+  }
+  for (const target of scriptTargets(commands).sequences) {
+    if (!target.recipe || !seq.has(target.no)) continue
+    const {recipe,priority,tracking,content,restart,overridden}=recipeConsole(target,dump.groups)
+    Object.assign(seq.get(target.no),{recipe,priority,tracking,content,restart,overridden})
   }
   const list = [...seq.values()].sort((a, b) => a.no - b.no)
   return { ...dump, seq: list, seqUsed: list.map((s) => s.no), mat: [...mat.values()], speed, presets }
@@ -330,7 +336,7 @@ test('the clobber check refuses the recipe shapes the console ignored', () => {
 
 test('a retry after a cut skips nothing this attempt did not see pass, however complete the console looks', async () => {
   // An older build, complete on the console; then the same show with one position preset changed:
-  // same labels, cue and recipe-line counts, so the read cannot tell the two apart.
+  // same labels and counts, but different recipe references.
   const before = commandsOf(session)
   const commands = commandsOf({ ...session, show: { ...session.show, positionPreset: '2.2, 2.1, 2.1001' } })
   const console_ = fakeConsole()
@@ -339,7 +345,7 @@ test('a retry after a cut skips nothing this attempt did not see pass, however c
   const changed = scriptSegments(commands).segments.filter((s) => !old.has(s.lines.join('\n')))
   assert.ok(changed.length && changed.every((s) => s.key.startsWith('seq:')))
   const { segmentComplete } = await import('../src/ma3/buildParts.js')
-  assert.ok(changed.every((s) => segmentComplete(s, console_.state.dump)), 'the old build reads as complete')
+  assert.ok(changed.every((s) => !segmentComplete(s, console_.state.dump)), 'the old build has different references')
   // The new build is cut before its first sequence is stored.
   const run = console_.io.run
   let cut = false

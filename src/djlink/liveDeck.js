@@ -44,6 +44,8 @@ export function selectLink(devices, choice, mixerPair, previous, now) {
   const mixers = devices.filter(d => d.role === 'mixer' && d.channels &&
     now >= d.flagsAt && now - d.flagsAt < MIXER_TIMEOUT)
   const mixer = mixerPair ? matchDevice(mixers, mixerPair) : mixers.length === 1 ? mixers[0] : null
+  const numbers = devices.filter(d=>d.role==='player').map(d=>d.number)
+  const conflicts = [...new Set(numbers.filter((n,i)=>numbers.indexOf(n)!==i))]
   const channels = mixer?.channels ?? null
   const networks = new Set(devices.filter(d => d.role === 'player' || d.role === 'mixer').map(d => d.network))
   const blocked = networks.size > 1 ? 'Devices found on multiple networks. Choose one network above.'
@@ -51,6 +53,9 @@ export function selectLink(devices, choice, mixerPair, previous, now) {
     : !mixerPair && mixers.length > 1 ? 'Pair one mixer to use its on-air channels' : ''
   const player = typeof choice === 'object' && matchDevice(devices, choice)
   const eligible = choice === 'auto' ? devices : player ? [player] : []
-  const live = blocked ? null : liveDeck(eligible, channels, previous, now)
-  return { mixer, channels, live, blocked }
+  const ambiguous = player && conflicts.includes(player.number)
+  const effective = ambiguous ? null : channels
+  const winner = blocked ? null : liveDeck(eligible,effective,previous,now)
+  const live = winner && {...winner,ambiguous:!!ambiguous}
+  return { mixer, channels:effective, live, blocked, conflicts }
 }

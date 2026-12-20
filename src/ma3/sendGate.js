@@ -17,7 +17,9 @@ export function planTargets(plan) {
     .map((slot) => ({ no: plan.sequences[slot.key], label: slot.label }))
   const speedMasters = Object.entries(SPEED_MASTER_LABELS)
     .filter(([key]) => plan?.speedMasters?.[key] != null)
-    .map(([key, label]) => ({ no: plan.speedMasters[key], label }))
+    .map(([key, label]) => plan.masterBindings?.[key]
+      ? { no: plan.speedMasters[key], label: null, binding: plan.masterBindings[key] }
+      : { no: plan.speedMasters[key], label })
     // Build labels a shared master DP Beat, the first entry.
     .filter(({ no }, i, all) => all.findIndex((master) => master.no === no) === i)
   return { sequences, speedMasters }
@@ -64,9 +66,9 @@ export function ownProblems(dump, targets) {
   for (const { no, label } of targets.sequences) {
     if (!isOwnName(names.get(no), label)) problems.push(`Sequence ${no} is not ${label}.`)
   }
-  for (const { no, label } of targets.speedMasters) {
+  for (const { no, label, binding } of targets.speedMasters) {
     const master = (dump.speed || []).find((m) => m.no === no)
-    if (!master || !isOwnName(master.name, label)) problems.push(`Speed master ${no} is not ${label}.`)
+    if (!master || (binding ? binding.no !== no || binding.name !== master.name : !isOwnName(master.name, label))) problems.push(`Speed master ${no} is not ${label}.`)
   }
   return problems
 }

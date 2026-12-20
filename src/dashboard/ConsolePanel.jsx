@@ -1,3 +1,4 @@
+import SafetyStrip from './SafetyStrip.jsx'
 /**
  * Console drawer: connection, every action's command (read-only, testable) and
  * the full command log.
@@ -51,10 +52,11 @@ export default function ConsolePanel({ control, plan, onClose, locked, rehearsal
             ))}
           </div>
           <div style={{ flex: 1 }} />
-          {control && <button className={styles.btnSmall} onClick={() => { control.takeOver(); onClose() }}>Take Over</button>}
+
           <button className={ui.btnPrimary} onClick={onClose}>Done</button>
         </div>
 
+        <SafetyStrip close={onClose}/>
         {tab === 'actions' && <div className={styles.search}>
           <input type="search" className={ui.input} value={query} aria-label="Search commands"
             placeholder="Search by name, group or command" onChange={event => setQuery(event.target.value)} />

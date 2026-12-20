@@ -25,7 +25,7 @@ export default function ConsoleConnection({ compact = false }) {
       const route = await window.electronAPI.networkRoute({ host: osc.host, port: osc.port })
       setResult(route.error
         ? { tone: 'bad', msg: `${route.error} ${networkHint}` }
-        : { tone: 'ok', msg: `Route to ${osc.host} via ${route.address}. No command sent. Console response untested.` })
+        : { tone: 'ok', msg: `Route to ${osc.host} via ${route.iface} ${route.address} · peer ${route.peer}. No command sent. Console response untested.` })
     } catch (error) {
       setResult({ tone: 'bad', msg: error.message })
     } finally {
@@ -132,7 +132,9 @@ export default function ConsoleConnection({ compact = false }) {
 
         {blocked && <p role="status">Disarm and resolve pending effects before changing connection.</p>}
         {status.ready && <p className={styles.hint}>
-          Active socket · {status.host}:{status.port} · {oscClient.cmdAddress()}
+          Route · {status.iface} {status.replyHost} → {status.peer || status.host}:{status.port} {oscClient.cmdAddress()}
+          {' · '}Reply to {status.replyHost}:9124 · {osc.reachable ? 'Answered' : 'Unconfirmed'}
+          {' · '}{output.verified ? 'Verified '+output.show : 'Unverified'} · {output.mode==='armed'?'ARMED':'Disarmed'}
           {!oscClient.matchesDestination(osc) && ' · Edited settings pending. Test Connection to apply.'}
           {status.lastReply && <> · Last reply {new Date(status.lastReply.at).toLocaleTimeString()} · {status.lastReply.elapsed} ms</>}
         </p>}

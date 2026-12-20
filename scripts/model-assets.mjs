@@ -1,3 +1,5 @@
+import { verifyModels } from './candidateProof.mjs'
+import { readFileSync } from 'node:fs'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -171,6 +173,7 @@ async function main() {
     await runSetup()
   }
 
+  if(mode==='check') console.log('Verified pinned weight shards',verifyModels(repoRoot,name=>readFileSync(path.join(modelsDir,name))))
   const status = await summarizeStatus()
   if (mode === 'check' && (!status.runtimeReady || !status.modelReady || !status.labelsReady)) {
     process.exitCode = 1

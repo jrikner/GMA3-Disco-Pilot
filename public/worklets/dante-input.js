@@ -10,6 +10,7 @@ class DanteInput extends AudioWorkletProcessor {
       if (data === null) return this.reset()
       if (!(data instanceof Float32Array) || data.length !== sampleRate / 100) return
       if (this.count + data.length > this.queue.length) {
+        this.port.postMessage?.('gap')
         this.read = (this.read + this.count - this.prime) % this.queue.length
         this.count = this.prime
       }
@@ -33,7 +34,7 @@ class DanteInput extends AudioWorkletProcessor {
       if (this.read === this.queue.length) this.read = 0
     }
     this.count -= frames
-    if (frames < out.length) this.playing = false
+    if (frames < out.length) { this.playing = false; this.port.postMessage?.('gap') }
     return true
   }
 }

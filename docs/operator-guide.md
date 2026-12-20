@@ -2,7 +2,7 @@
 
 ## First run
 
-Start in **Rehearsal**. A separate local Operator build has its own profile. Select **Save Setup…** or press **⌘S** in Overview or any setup step. Name the copy and choose **Save**. Selecting a saved setup opens a comparison before replacing the current one. Console and input settings stay on the computer. Manual tempo, locks from the live controls, DJ interface and recorder history reset when opening a different setup.
+Start in **Rehearsal**. The Compact build shares its identifier and setup location with Layout Sync. Keep your previous app and a separate copy of the setup folder. Staging a second bundle alone does not isolate your data. Select **Save Setup…** or press **⌘S** in Overview or any setup step. Name the copy and choose **Save**. Selecting a saved setup opens a comparison before replacing the current one. Console and input settings stay on the computer. Manual tempo, locks from the live controls, DJ interface and recorder history reset when opening a different setup.
 
 Rehearsal records what the engine would send. Console tests, Verify Console, import, Build and layout installation are separate operations that contact the desk. Use the dashboard without those actions for offline work.
 
@@ -36,15 +36,21 @@ Select Band or DJ, the intended input and a direction. The dashboard starts list
 
 The generated program defines presets in Preview and stores each cue as recipe lines. Every line names a group and a preset. Effect variants can also reference MAtricks. Change the preset on the desk to retune its dependent recipes. Protect the artist key with a separate group. Check movement around the actual position presets.
 
-Older direct-cue setups require a new Build. The app drops custom playback commands when loading a setup and retains the old inventory for cleanup. Review the generated commands and referenced objects. The app checks its saved program against current settings and compares live sequence, recipe-line and MAtricks counts and preset metadata. It cannot detect every manual edit, such as a same-count substitution on the console. Inspect the recipe grid after manual edits.
+Older direct-cue setups require a new Build. The app drops custom playback commands when loading a setup and retains the old inventory for cleanup. Review the generated commands and referenced objects. Before accepting a receipt, check the exact cue numbers, parts, ordered recipe lines, groups, sources, modifiers, values and commands. Changed, extra or unreadable content can block verification even when counts match. Inspect the affected cue and recipe grid. Resolve the discrepancy before verifying again.
 
 ## Prepare a show
 
 1. In Console, use **Check Network** to inspect the local route. **Test Connection** sends a diagnostic. Check the actual socket destination, command prefix, last reply and elapsed time. The Operator revision is the renderer asset identifier.
-2. Choose distinct speed masters. Review the Build range, commands, parts and time estimate. Large indivisible sequences can exceed the target part size. Allow extra time for reads and console processing.
-3. Check Console and review conflicts. A partial read, unknown counts, changed show or uncertain Preview state requires another check. Stop interrupts the script between commands. Check Preview and unfinished objects on the desk before continuing.
+2. Select the existing beat and movement speed masters by name and number. A shared master drives every linked object when the app sends BPM. Check all affected links before arming. Reconcile a missing choice explicitly. Removal leaves the shared masters and their values intact. Review the Build range, commands, parts and time estimate. Large indivisible sequences can exceed the target part size. Allow extra time for reads and console processing.
+3. Prefer another station with its own MA user, profile and programmer. Verify that editing on the operator station stays separate. Check Console and review conflicts. A partial read, unknown counts, changed show or uncertain Preview state requires another check. Stop interrupts the script between commands. Check Preview and unfinished objects on the desk before continuing.
 4. Save the setup again after building. Build ownership uses local records plus fresh show evidence. Another computer or a legacy setup may need a new verified build. Review replacements carefully. Uncertain and shared objects can be retained during removal. Review the layout number after changing the fixture groups.
 5. On the dashboard choose **Verify Console**. Verify the show and destination, then **ARM** sends the current look. A failed or timed-out read keeps playback disarmed. Resolve the cause and verify again.
+
+### Remove an installation
+
+Stop app playback. Verify the destination, show and data pool. In Build, open **Remove installation** and choose **Uninstall Disco Pilot**. With the app closed you can use the standalone **Uninstall Disco Pilot** macro on the desk. Inspect the proposed removals and retained objects before confirming either action.
+
+Both paths recheck ownership and references across tracked generations in the current pool. They cover sequences, presets, MAtricks, macros, appearances, layout, plugin and uninstaller. Active, edited, reused, referenced or unprovable objects may stay. Read the console history, resolve the reason and repeat review. The macro stays while work remains. Check other pools separately. Older builds without reliable receipts require manual review.
 
 ### Keep shared presets safe
 
@@ -139,7 +145,10 @@ Start in Rehearsal. Open **Tools → Design → Compare synthetic passage** for 
 - Pick a preset, edit the name and select **Keep named motif**. Duplicate, edit, then keep the copy. Recall changes the draft and Apply makes it current. Up to 32 motifs travel with a setup. Layered shows use existing colour and movement cue IDs and available symmetry variants. Cue shows retain the programmed looks.
 - Energy replaces the three-position gain when adjusted. Movement changes size. Contrast changes dimmer effect depth. Density can remove beam and dimmer layers. Variation uses the selected symmetry, available unison or a changing variant. Density and variation wait for a section or variant change. Held layers can retain their captured levels. The effect ceiling applies to automatic shaping of unlocked effects.
 - **Tools → Stage** starts as a rehearsal draft. Assign roles, place groups and adjust palette exclusions. Check the capability notes and confirm that a group does not share fixtures with held groups. A drawing position never authorizes audience use.
-- **Open 3D rehearsal** while disarmed. Map groups first. Compare the current decision against a captured A, scrub or pause the shared symbolic cycle, or choose 2D plan. Stage proposal previews the draft group and palette study. Unknown positions are omitted. Beam angles, height and optics are illustrative.
+- **Open 3D rehearsal** while disarmed. Map groups first. In Stage, compare A and B, review the draft, pause or scrub motion, adjust the camera or choose the 2D plan. Enter measured positions, aim, zoom and beam angle. Unknown calibration remains flagged. Compare floor intersections with an isolated grandMA3 3D view before trusting the prediction. Optical effects, motion and fixture-specific limits need a physical check.
+- **Place every fixture from grandMA3.** In **Console**, test the connection. In **Lights → Import from console**, review the selected groups and expand **Other groups** to include additional arrangements. **Apply to setup** refreshes the 2D stage map for all selected fixtures and cells. It keeps existing roles and stores the previous draft. Recheck routing if a changed selection grid causes a patch review.
+- In **Rehearsal → Tools → Stage**, select a marker to see its fixture ID, subfixture index and coordinates. **MA patch** uses X and Y from the fixture patch. When all the positions in a group are zero or unavailable, **MA grid** preserves that group’s selection pattern in its own row. **Selection order** is an illustrative fallback. A fixture in two groups appears in both. Use the stack selector for coincident markers. Drag a marker to move its group, or choose **Restore imported positions**. These edits stay in the app.
+- **Calibrate 3D** uses separate measured optics, position, mounting angles and approved preset aims. Selection grid coordinates never supply physical distances or aim. Building from the map still requires explicitly choosing the saved map and checking the console.
 
 ### Running the night
 
@@ -183,14 +192,14 @@ Use **Take Over** before speech. Speech and applause can register as music. Chec
 
 For a comparison, check **No automatic flash** and **No automatic strobe** in Tools and apply them. Check the automatic permissions in Effects. The strobe switch also applies to manual strobe starts. Manual Drop and All White require their own operator judgement.
 
-The Commands panel is read-only. Run only one app profile against a console. An isolated test build and a previous release have separate profiles and cannot coordinate control with each other.
+The Commands panel is read-only. Run only one app profile against a console. Check the setup folder and app identity before starting a trial. The local verification harness uses a disposable profile and blocks hardware output.
 
 
 ## Offline practice and returning to the desk
 
 **Try Band Example** opens a temporary Band example. Try Take Over, then Resume Preview and DJ. Exit example restores your saved setup. The example does not verify a console, send a look, or populate your operator timeline.
 
-With a configured show, Take Over stops automatic changes and releases momentary effects. Check the actual stage at the desk. **Preview blackout** cannot black out the desk in Listen Only. Audition leaves armed output running.
+With a configured show, **Take Over** and emergency stop cancel queued starts and request a one-second release of all app playback, including steady layers. Shorter effect deadlines still apply. If the connection fails, allow for the separate 6.5 s desk expiry interval before release. Preview, the wrong pool or an unsafe programmer state can delay it. Check pending feedback and actual output at the original desk. Resolve any remaining playback before returning to Live. Resume Preview stays offline. **Preview blackout** cannot black out the desk in Listen Only. Audition leaves armed output running.
 
 Name a fixture group and verify the actual patch. Rebuild older protected setups that use operator position or colour presets so their dependencies are recorded. Review their contents at the desk. A stored name cannot establish focus or colour. Missing ownership labels block a build before transport. Use separate sequences for persistent looks, hits and strobes.
 

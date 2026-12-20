@@ -22,3 +22,9 @@ test('Sustained low audio can raise auto gain in bounded steps and transients ca
   assert.equal(danteGainTarget(levels(0.1,0.001),8),8)
   assert.equal(danteGainTarget(levels(0.5,0.08),8),1.3)
 })
+
+test('R10-06 Auto caps 64 manual at 32 and freezes on any sparse interval',()=>{
+  assert.equal(danteGainTarget([],64),32)
+  assert.equal(danteGainTarget(levels(.003,.001),64),32)
+  assert.equal(danteGainTarget([...levels(.003,.001),{health:'incomplete',interval:1,rms:.003,peak:.5}],8),8)
+})

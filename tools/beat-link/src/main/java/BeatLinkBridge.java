@@ -100,6 +100,11 @@ public final class BeatLinkBridge {
     private static final class Load {
         final DataReference track;
         final String id;
+        private static long serial;
+        final long generation = ++serial;
+        String medium = "";
+        volatile boolean failed;
+        boolean missingDb;
         volatile boolean cancelled, busy;
         volatile JsonObject metadata, analysis;
         volatile JsonArray beats;
@@ -116,10 +121,12 @@ public final class BeatLinkBridge {
         }
 
         void request(ThreadPoolExecutor workers, long now) {
+            missingDb = ConnectionManager.getInstance().getPlayerDBServerPort(track.player) <= 0;
             if (busy || attempts >= 2 || (attempts > 0 && now < retryAt)
                     || (metadata != null && beats != null && analysis != null)
-                    || ConnectionManager.getInstance().getPlayerDBServerPort(track.player) <= 0) return;
+                    || missingDb) return;
             busy = true;
+            failed = false;
             try {
                 workers.execute(this::fetch);
                 attempts++;
@@ -148,6 +155,7 @@ public final class BeatLinkBridge {
                     analysis = structure(AnalysisTagFinder.getInstance().requestAnalysisTagFrom(track, ".EXT", "PSSI"));
                 }
             } catch (RuntimeException e) {
+                failed = true;
                 System.err.println("Track data unavailable for " + id + " (" + e.getMessage() + ")");
             } finally {
                 busy = false;
@@ -162,6 +170,11 @@ public final class BeatLinkBridge {
                     && info == sentMetadata && sections == sentAnalysis && times == sentBeats) return null;
             JsonObject msg = player.message();
             msg.addProperty("trackId", id);
+            msg.addProperty("generationId", generation);
+            msg.addProperty("mediaId", generation);
+            msg.addProperty("analysisStatus", missingDb ? "No database" : failed ? "Failed" :
+                info != null && sections != null && times != null ? "Ready" :
+                busy || attempts < 2 ? "Loading" : times != null || info != null || sections != null ? "Partial" : "Unavailable");
             if (pos.beat > 0) msg.addProperty("beat", pos.beat);
             msg.addProperty("playing", pos.playing && pos.beat > 0);
             msg.addProperty("looping", pos.looping);
@@ -184,7 +197,14 @@ public final class BeatLinkBridge {
     private final Map<Player, Load> loads = new HashMap<>();
     private final Map<Player, Long> announcements = new HashMap<>();
     private final ThreadPoolExecutor workers = new ThreadPoolExecutor(2, 2, 0, TimeUnit.SECONDS, new ArrayBlockingQueue<>(8));
-    private long lastResponse;
+    private long lastResponse, lastHeartbeat;
+    private final Map<SlotReference, Long> changes = new ConcurrentHashMap<>();
+    private final Map<Integer, Long> retries = new ConcurrentHashMap<>();
+    private String medium(DataReference ref) {
+        SlotReference slot = SlotReference.getSlotReference(ref);
+        MediaDetails details = MetadataFinder.getInstance().getMediaDetailsFor(slot);
+        return changes.getOrDefault(slot, 0L) + "/" + (details == null ? "" : details.hashKey());
+    }
 
     private void poll(VirtualCdj cdj, InterfaceAddress network) {
         long now = System.nanoTime();
@@ -202,10 +222,17 @@ public final class BeatLinkBridge {
             DataReference ref = new DataReference(status.getTrackSourcePlayer(), status.getTrackSourceSlot(),
                     status.getRekordboxId(), status.getTrackType());
             Load load = loads.get(player);
-            if (load == null || !ref.equals(load.track)) {
+            String media = medium(ref);
+            if (load == null || !ref.equals(load.track) || !media.equals(load.medium)) {
                 if (load != null) load.cancelled = true;
                 load = new Load(ref);
+                load.medium = media;
                 loads.put(player, load);
+            }
+            if (!load.busy && retries.remove(player.number, load.generation)) {
+                load.attempts = 0;
+                load.retryAt = 0;
+                load.lastPosition = null;
             }
             load.request(workers, now);
             JsonObject msg = load.update(player, new Position(status.getBeatNumber(), status.isPlaying(),
@@ -229,6 +256,8 @@ public final class BeatLinkBridge {
             JsonObject msg = player.message();
             msg.addProperty("type", "device");
             msg.addProperty("name", device.getDeviceName());
+            byte[] raw = device.getPacketBytes();
+            msg.addProperty("kind", raw.length > 0x34 ? Byte.toUnsignedInt(raw[0x34]) : 0);
             msg.addProperty("mac", HexFormat.ofDelimiter(":").formatHex(device.getHardwareAddress()));
             output.println(msg);
         }
@@ -257,10 +286,17 @@ public final class BeatLinkBridge {
         return selected;
     }
 
-    private void live(String wanted) throws Exception {
+    private void live(String wanted, int reserved) throws Exception {
         Thread owner = new Thread(() -> {
             try {
-                while (System.in.read() != -1) { /* stdin is a lifetime signal only */ }
+                BufferedReader input = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.US_ASCII));
+                String line;
+                while ((line = input.readLine()) != null) {
+                    if (line.matches("retry [1-6] [1-9][0-9]{0,15}")) {
+                        String[] parts = line.split(" ");
+                        retries.put(Integer.parseInt(parts[1]), Long.parseLong(parts[2]));
+                    }
+                }
             } catch (IOException ignored) { }
             System.exit(0);
         }, "Parent lifetime");
@@ -296,7 +332,9 @@ public final class BeatLinkBridge {
                 .distinct().count() == 4) throw new IOException("No free DJ Link player number from 1 to 4.");
         VirtualCdj cdj = VirtualCdj.getInstance();
         cdj.setUseStandardPlayerNumber(true);
-        if (!cdj.start() || !network.getAddress().equals(cdj.getLocalAddress())) {
+        if (reserved < 1 || reserved > 4 || devices.stream().anyMatch(d -> d.getDeviceNumber() == reserved))
+            throw new IOException("Reserved player number is unavailable.");
+        if (!cdj.start((byte)reserved) || cdj.getDeviceNumber() != reserved || !network.getAddress().equals(cdj.getLocalAddress())) {
             throw new IOException("Could not join the selected DJ Link network.");
         }
         // With a nonstandard number, Beat Link may borrow a real deck's number for metadata.
@@ -307,6 +345,10 @@ public final class BeatLinkBridge {
         ConnectionManager.getInstance().setSocketTimeout(2500);
         // Keep ordinary USB/SD lookups explicit. Beat Link can still query rekordbox collections.
         MetadataFinder.getInstance().setPassive(true);
+        MetadataFinder.getInstance().addMountListener(new MountListener() {
+            public void mediaMounted(SlotReference slot) { changes.merge(slot, 1L, Long::sum); }
+            public void mediaUnmounted(SlotReference slot) { changes.merge(slot, 1L, Long::sum); }
+        });
         AnalysisTagFinder.getInstance().start(); // Starts MetadataFinder and ConnectionManager.
         JsonObject ready = new Player(cdj.getDeviceNumber(), cdj.getLocalAddress().getHostAddress()).message();
         ready.addProperty("type", "ready");
@@ -315,7 +357,10 @@ public final class BeatLinkBridge {
         lastResponse = System.nanoTime();
         while (cdj.isRunning() && finder.isRunning() && !output.checkError()) {
             devices = finder.getCurrentDevices();
+            if (cdj.getDeviceNumber() != reserved) throw new IOException("Reserved player number changed.");
+            Set<Integer> numbers = new HashSet<>();
             for (DeviceAnnouncement device : devices) {
+                if (!numbers.add(device.getDeviceNumber())) throw new IOException("Duplicate device number. Returning to passive listening.");
                 if (device.getDeviceNumber() == cdj.getDeviceNumber()) {
                     throw new IOException("The virtual DJ Link player number is now occupied.");
                 }
@@ -325,6 +370,12 @@ public final class BeatLinkBridge {
             }
             announce(devices);
             poll(cdj, network);
+            if (System.nanoTime() - lastHeartbeat > SECOND) {
+                JsonObject heartbeat = new Player(reserved, wanted).message();
+                heartbeat.addProperty("type", "heartbeat");
+                output.println(heartbeat);
+                lastHeartbeat = System.nanoTime();
+            }
             if (System.nanoTime() - lastResponse > 15 * SECOND) {
                 throw new IOException("No DJ Link player status received for 15 seconds.");
             }
@@ -369,6 +420,12 @@ public final class BeatLinkBridge {
         if (replacement.id.equals(load.id) || replacement.update(player, pos, 0).has("grid")) {
             throw new AssertionError("Source slot identity");
         }
+        Load swapped = new Load(ref);
+        if (swapped.generation == load.generation || swapped.update(player, pos, 1).has("title"))
+            throw new AssertionError("Replaced same-ID medium");
+        swapped.missingDb=true;
+        if (!"No database".equals(swapped.update(player,pos,2*SECOND).get("analysisStatus").getAsString()))
+            throw new AssertionError("Database status");
         if (!player.clear().get("trackId").isJsonNull()) throw new AssertionError("Unload");
         output.println(complete);
         output.println(player.clear());
@@ -381,11 +438,11 @@ public final class BeatLinkBridge {
         try {
             if (args.length >= 1 && args.length <= 2 && args[0].equals("--self-test")) {
                 selfTest(args.length == 2 ? args[1] : null);
-            } else if ((args.length == 1 || (args.length == 3 && args[1].equals("--interface")
-                    && args[2].matches("[0-9]{1,3}(\\.[0-9]{1,3}){3}"))) && args[0].equals("--live")) {
-                new BeatLinkBridge().live(args.length == 3 ? args[2] : null);
+            } else if (args.length == 5 && args[1].equals("--interface")
+                    && args[2].matches("[0-9]{1,3}(\\.[0-9]{1,3}){3}") && args[0].equals("--live") && args[3].equals("--player") && args[4].matches("[1-4]")) {
+                new BeatLinkBridge().live(args[2], Integer.parseInt(args[4]));
             } else {
-                System.err.println("Usage: java -jar bridge.jar --live [--interface IPv4] | --self-test [PSSI-file]");
+                System.err.println("Usage: java -jar bridge.jar --live --interface IPv4 --player 1..4 | --self-test [PSSI-file]");
                 System.exit(2);
             }
             System.exit(0);

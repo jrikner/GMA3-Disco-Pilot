@@ -4,23 +4,40 @@ import { endpoint } from '../djlink/liveDeck.js'
 import { trackView, updateTrack } from '../djlink/trackData.js'
 import useStore from '../store/appState.js'
 
-const idle = { follow: true, looks: {}, status: 'off', tracks: {}, error: '', toggle: null }
+const idle = { follow: true, reserved:4, looks: {}, status: 'off', tracks: {}, error: '', toggle: null }
 export const useTracks = create(() => idle)
 
 export function subscribeTracks(api, generation) {
   if (!api.djTracks || !api.onDjTrack) return () => {}
   let active = true
   const change = patch => { if (active) useTracks.setState(patch) }
+  const retry=async track=>{
+    const current=()=>active && useTracks.getState().status==='ready' && Number.isSafeInteger(track.generation) &&
+      useTracks.getState().tracks[track.key]?.generation===track.generation &&
+      !useStore.getState().djState.conflicts?.includes(track.number)
+    if(!current())return
+    try {
+      const response=await api.djTracks('retry',generation,track.number,track.generation)
+      if(current())change({error:response?.error || ''})
+    } catch { if(current())change({error:'Analysis retry failed. Check the track reader.'}) }
+  }
   const toggle = async enabled => {
     change({ status: enabled ? 'starting' : 'stopping', tracks: {}, error: '' })
     try {
-      const result = await api.djTracks(enabled, generation)
+      const result = await api.djTracks(enabled, generation, useTracks.getState().reserved)
       if (result?.error || !enabled) change({ status: 'off', error: result?.error || '', tracks: {} })
     } catch { change({ status: 'off', error: 'Could not reach the track reader.', tracks: {} }) }
   }
   let looks = {}
   try { looks = readLooks(window.localStorage) } catch { /* storage disabled */ }
-  change({ ...idle, looks, toggle })
+  const {follow,reserved}=useTracks.getState()
+  change({ ...idle, follow, reserved, looks, toggle, retry })
+  const forgetAmbiguous=useStore.subscribe(({djState},previous)=>{
+    if(djState===previous.djState || !djState.conflicts?.length)return
+    const entries=Object.entries(useTracks.getState().tracks)
+    const kept=entries.filter(([,track])=>track && !djState.conflicts.includes(track.number))
+    if(kept.length!==entries.length)change({tracks:Object.fromEntries(kept)})
+  })
   const off = api.onDjTrack(packet => {
     if (!active || packet.generation !== generation) return
     if (packet.type === 'stopped') return change({ status: 'off', error: packet.error, tracks: {} })
@@ -29,7 +46,8 @@ export function subscribeTracks(api, generation) {
     if (packet.type === 'ready') return change({ status: 'ready', number: packet.number })
     const key = endpoint(packet)
     const device = useStore.getState().djState.devices.find(d => endpoint(d) === key)
-    const next = updateTrack(tracks[key], packet, device, Date.now())
+    const ambiguous=useStore.getState().djState.conflicts?.includes(packet.number)
+    const next=ambiguous ? null : updateTrack(tracks[key],packet,device,Date.now())
     if (next || tracks[key]) change({ tracks: { ...tracks, [key]: next } })
   })
   const timer = setInterval(() => {
@@ -46,9 +64,11 @@ export function subscribeTracks(api, generation) {
   }, 250)
   return () => {
     active = false
+    forgetAmbiguous()
     clearInterval(timer)
     off()
-    useTracks.setState(idle)
+    const {follow,reserved}=useTracks.getState()
+    useTracks.setState({...idle,follow,reserved,retry:null})
   }
 }
 

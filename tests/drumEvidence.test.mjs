@@ -83,3 +83,36 @@ for (const looks of ['layers']) test(looks + ' keeps manual Rock, but context an
   assert.equal(engine.getState().genre,'corporate')
   engine.stop()
 })
+
+test('bright repeating pitched attacks do not supply drum evidence', () => {
+  for (const rate of [44100,48000]) for (const notes of [[3200],[2200,4400,6600,8800]]) {
+    const samples = Float32Array.from({ length: 8 * rate }, (_, i) => {
+      const t = i / rate, phase = t % .5
+      const envelope = Math.min(1,phase * 500) * Math.exp(-phase * 16)
+      return .4 * notes.reduce((sum,hz) => sum + Math.sin(2 * Math.PI * hz * t),0) * envelope / notes.length
+    })
+    const frames = []
+    startOfflineBPMDetector(rate, frame => frames.push(frame))
+    feedBPMDetector(samples)
+    stopBPMDetector()
+    assert(frames.length > 70 && frames.every(f => !f.drums))
+  }
+})
+
+test('old noisy strikes cannot qualify a later passage of bass notes', async () => {
+  const {createDrumEvidence} = await import('../src/audio/drumEvidence.js')
+  const detector = createDrumEvidence()
+  const burst = new Float32Array(512)
+  burst[250] = 1
+  const at = ms => {
+    const strike = ms % 500 === 0
+    const noise = strike && ms < 3000
+    detector.push(ms, strike ? .2 : .01, strike && !noise ? .18 : .002, noise ? .12 : .001, noise ? .12 : 0, burst)
+  }
+  for (let t = 0; t < 3000; t += 10) at(t)
+  assert.equal(detector.present, true)
+  for (let t = 3000; t < 4800; t += 10) at(t)
+  assert.equal(detector.present, false)
+  for (let t = 4800; t < 14000; t += 10) at(t)
+  assert.equal(detector.present, false)
+})

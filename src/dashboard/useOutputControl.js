@@ -1,3 +1,4 @@
+import { expiry, prepareLease, playbackProof } from '../ma3/deskExpiry.js'
 import { recipeProblem } from '../ma3/recipePolicy.js'
 import { groupProblem, programProblem, verificationTargets } from '../ma3/programGuard.js'
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
@@ -54,6 +55,9 @@ export default function useOutputControl(plan, session, osc) {
         if (ping.success && (ping.show !== state.show || ping.preview)) {
           disarm('Show changed or Preview is active. Check the original console.', true)
           return false
+        }
+        if (ping.success && getOutputState().mode === 'armed') {
+          try { await expiry.renew() } catch { disarm('Desk release timer not confirmed. Check playback.',true); return false }
         }
         return ping.success && output.confirmReply(connection, ping.show)
       },
@@ -130,6 +134,11 @@ export default function useOutputControl(plan, session, osc) {
       const problems = inventoryProblems(session.buildInventory, consoleKey(connected), dump, fullTargets)
       if (problems.length) throw new Error(problems[0])
       requireFreshRead()
+      if (arm) {
+        await prepareLease(numbers, ping.show, valid, playbackProof(session.buildInventory,plan))
+        requireFreshRead()
+        if (!valid()) return
+      }
       recordVerified(consoleKey(connected), targets)
       requireFreshRead()
       if (!output.verify(key, ping.show)) throw new Error('Verification expired.')

@@ -1,14 +1,10 @@
+import {cellKey,fixtureMap,movePins,centre} from './fixtureMap.js'
+import { effectiveGroup, intersects, patchKey, targetKey, presetProblem } from '../fixtures/routes.js'
 import { groupRef } from '../ma3/commands.js'
 import { BEAM_POOL, COLOUR_POOL, DIMMER_POOL, MOVEMENT_POOL } from './looks.js'
-import { colourEntryColors, colourIndex, NAMED_COLORS, nearestNamedColor } from '../ma3/colourPlan.js'
+import { allowedColour, colourEntryColors, colourIndex, NAMED_COLORS, nearestNamedColor, PALETTES, wadaEnabled, wadaPlan } from '../ma3/colourPlan.js'
 
-export const PALETTES = {
-  Complementary: ['blue', 'orange', 'cyan'],
-  Analogous: ['purple', 'blue', 'magenta'],
-  Ember: ['orange', 'red', 'yellow'],
-  Glacier: ['cyan', 'blue', 'purple'],
-  'Warm to cool': ['orange', 'magenta', 'blue'],
-}
+export { PALETTES }
 export const PIGMENTS = NAMED_COLORS.filter(c => c.key !== 'white')
 const family = (value, fallback) => typeof value === 'string' && Object.hasOwn(PALETTES, value) ? value : fallback
 
@@ -33,6 +29,7 @@ export function normalizeStage(value) {
     hero: typeof value?.hero === 'string' ? value.hero : '',
     groups: Object.fromEntries(groups.map(([key, v]) => [key, {
       roles: tags(ROLES, v.roles),
+      ...(v.geometry && typeof v.geometry==='object' ? {geometry:v.geometry, geometryPatch:v.geometryPatch} : {}),
       position: Number.isFinite(v.position?.x) && Number.isFinite(v.position?.y)
         ? { x: clamp(v.position.x, 0, 100, 50), y: clamp(v.position.y, 0, 100, 50) } : null,
       weight: clamp(v.weight, 1, 100, 1),
@@ -72,12 +69,22 @@ function shape(picture, eligible, second) {
   }
 }
 
+function routedFixtures(session,stage) {
+  const groups = (session?.fixtureGroups || []).filter(Boolean).map(effectiveGroup)
+  const held = groups.filter(g=>g.hazard || stage?.groups?.[g.maGroupName]?.roles?.some(r=>['artist key','audience','special effects'].includes(r)))
+  return groups.map(g=>{
+    const conflict = held.find(h=>h!==g && intersects(h,g))
+    return !conflict ? g : {...g,hazard:true,hazardReason:'Shares fixture '+intersects(conflict,g)+' with '+conflict.maGroupName}
+  })
+}
+
 export function resolveComposition(session, value, { second = false, blackout = false } = {}) {
   const stage = normalizeStage(value)
   const seen = new Set()
   const groups = []
   const notes = []
-  for (const fixture of session?.fixtureGroups ?? []) {
+  const placements = fixtureMap(session?.fixtureGroups || [])
+  for (const fixture of routedFixtures(session,stage)) {
     const name = String(fixture?.maGroupName ?? '').trim()
     if (!name) continue
     if (seen.has(name)) {
@@ -86,10 +93,20 @@ export function resolveComposition(session, value, { second = false, blackout = 
     }
     seen.add(name)
     const data = Object.hasOwn(stage.groups, name) ? stage.groups[name] : { roles: [], position: null, weight: 1 }
-    const blocked = data.roles.some(role => ['audience', 'special effects'].includes(role))
+    const blocked = fixture.hazard || data.roles.some(role => ['audience', 'special effects'].includes(role))
     const protectedKey = data.roles.includes('artist key')
     if (blocked && protectedKey) notes.push(name + ' held — artist key conflicts with restricted role')
-    groups.push({ ...data, name, attributes: fixture.attributes ?? {}, blocked, protectedKey, part: blocked ? 'Held' : 'Space' })
+    const aims = String(session.show?.groupPositions?.[name] ?? session.show?.positionPreset ?? '').split(/[\s,;]+/).filter(Boolean)
+    const targets=Object.fromEntries(aims.map(ref=>[ref,targetKey(session,ref)]))
+    const invalidAim=aims.some(ref=>presetProblem(fixture,ref,session.show?.presetEvidence))
+    const geometry = data.geometryPatch === patchKey(fixture) ? data.geometry : null
+    const ids = fixture.evidence?.members.map(cellKey) || ['group']
+    const automatic = placements.get(name)
+    const home = automatic && centre(automatic)
+    const anchor = Object.hasOwn(stage.groups,name) ? data.position : home
+    const pins = movePins(automatic,anchor)
+    const position = pins.length ? centre(pins) : data.position
+    groups.push({ ...data, position, pins, home, geometry, ids, aims, targets, invalidAim, name, attributes: fixture.attributes ?? {}, blocked, protectedKey, part: blocked ? 'Held' : 'Space' })
   }
   const eligible = groups.filter(g => !g.blocked)
   let picture = stage.picture
@@ -146,12 +163,15 @@ function allocate(groups, colours) {
   return assignments
 }
 
-export function resolvePalette(session, value, composition, { second = false, previous, target } = {}) {
+export function resolvePalette(session, value, composition, { second = false, previous, target, combination } = {}) {
   const stage = normalizeStage(value)
-  const colours = swatches(stage, stage.palette, second, previous?.dominant)
+  const familyColours = swatches(stage, stage.palette, second, previous?.dominant)
+  // A chosen Wada combination supplies the family for this cue. Keep the
+  // same eligible groups, stage weights and legal wheel mappings.
+  const colours = combination || familyColours
   // Keep the cue's musical colour as close as the permitted palette allows.
   // Allocation still uses group weights, including on the smallest rigs.
-  if (target && colours.length) {
+  if (!combination && target && colours.length) {
     const dominant = nearestNamedColor(target, colours)
     colours.unshift(...colours.splice(colours.indexOf(dominant), 1))
   }
@@ -160,7 +180,8 @@ export function resolvePalette(session, value, composition, { second = false, pr
     (g.attributes.rgb || g.attributes.colorWheel))
   const planned = allocate(eligible, colours)
   const mapped = PIGMENTS.filter(c => !stage.excluded.includes(c.key) && c.s <= stage.saturation &&
-    (!stage.noRainbow || colours.some(other => other.key === c.key)) &&
+    (!wadaEnabled(session?.show) || allowedColour(c,session)) &&
+    (!stage.noRainbow || familyColours.some(other => other.key === c.key)) &&
     /^4\.[1-9]\d*$/.test(String(session?.show?.colorPresets?.[c.key] ?? '').trim()))
   const groups = composition.groups.map(g => {
     if (g.protectedKey || !['Hero', 'Support'].includes(g.part)) {
@@ -170,9 +191,11 @@ export function resolvePalette(session, value, composition, { second = false, pr
     if (!plan) return { ...g, reason: colours.length ? 'Hold · no colour' : 'Hold · palette excluded' }
     const preset = session?.show?.colorMode === 'presets' || !g.attributes.rgb
     if (preset && !mapped.length) return { ...g, reason: 'Hold · no legal mapped preset' }
-    const colour = preset ? nearestNamedColor(plan.colour, mapped) : { ...plan.colour, s: stage.saturation }
-    const substitution = colour.key === plan.colour.key ? '' : plan.colour.key + ' → '
-    return { ...g, colour, reason: plan.role + ' · ' + substitution + colour.key + (preset ? ' (preset)' : '') }
+    const colour = preset ? nearestNamedColor(plan.colour, mapped) : combination
+      ? plan.colour : { ...plan.colour, s: stage.saturation }
+    const swatch = c => c.key || c.hex || 'Wada'
+    const substitution = swatch(colour) === swatch(plan.colour) ? '' : swatch(plan.colour) + ' → '
+    return { ...g, colour, reason: plan.role + ' · ' + substitution + swatch(colour) + (preset ? ' (preset)' : '') }
   })
   return {
     groups, dominant: colours[0]?.key, audienceDominant: audience[0]?.key,
@@ -192,7 +215,7 @@ export function programGroups(session) {
   const snapshot = session.show?.stageProgram
   const stage = snapshot != null ? normalizeStage(snapshot) : null
   const warnings = []
-  const all = (session.fixtureGroups ?? []).filter(g => String(g?.maGroupName ?? '').trim())
+  const all = routedFixtures(session,stage).filter(g => String(g?.maGroupName ?? '').trim())
   // Imported labels like "Group 3" resolve as numeric console addresses.
   // Never send an old setup to a different group than the one imported.
   if (all.some(g => /^ma-\d+$/.test(g.id) && /^Group \d/.test(groupRef(g.maGroupName)) &&
@@ -226,7 +249,7 @@ export function programGroups(session) {
   const mapped = safe.filter(g => {
     const name = String(g.maGroupName).trim()
     const data = Object.hasOwn(stage.groups, name) && stage.groups[name]
-    if ((!data?.roles?.length && !data?.position) || g.attributes?.dimmer === false) return false
+    if ((!data?.roles?.length && !data?.position)) return false
     if (identities(g).some(k => seen.has(k))) return false
     identities(g).forEach(k => seen.add(k))
     return true
@@ -239,11 +262,14 @@ export function programGroups(session) {
   const groups = mapped.filter(g => names.has(g.maGroupName))
   const held = all.filter(g => !names.has(g.maGroupName)).map(g => g.maGroupName)
   warnings.push(...composition.notes)
-  warnings.push('Stage program · ' + composition.picture + ' · ' + stage.palette + '. Only the first picture is built. Keep key lights on the desk and check group membership for overlaps.')
+  const combinations = wadaPlan(session)?.slots
+  const familyName = combinations && Object.keys(combinations).length ? 'Wada' : stage.palette
+  warnings.push('Stage program · ' + composition.picture + ' · ' + familyName + '. Only the first picture is built. Keep key lights on the desk and check group membership for overlaps.')
   if (held.length) warnings.push('Outside the program (held, space, unassigned or no usable preset) · ' + held.join(', '))
   // Reallocate across groups that can take a colour. A wheel without an
   // allowed mapped preset must not consume the dominant share.
-  const coloursFor = target => new Map(resolvePalette(session, stage, { groups: selected }, { target })
+  const coloursFor = (target, cue) => new Map(resolvePalette(session, stage, { groups: selected },
+    { target, combination:combinations?.[cue]?.colors })
     .groups.filter(g => g.colour).map(g => [g.name, g.colour]))
   return { groups, warnings, restricted, coloursFor }
 }
@@ -258,23 +284,22 @@ function sample(entry, key, phase, fallback) {
 }
 
 // Pure snapshot of a read-only layer decision. Never fill gaps in the stage map.
-export function rehearsalScene(session, stage, layers, { proposal = false, blackout = false } = {}) {
-  const composition = resolveComposition(session, stage, { blackout })
-  const groups = proposal ? resolvePalette(session, stage, composition).groups : composition.groups
+export function rehearsalScene(session, stage, layers, { proposal = false, blackout = false, second = false } = {}) {
+  const composition = resolveComposition(session, stage, { blackout, second })
+  const groups = proposal ? resolvePalette(session, stage, composition,{second, previous:second?resolvePalette(session,stage,composition):null}).groups : composition.groups
   const entry = COLOUR_POOL.find(c => c.id === layers?.colour)
   const colours = entry ? colourEntryColors(entry, session) : []
   const program = !proposal && programGroups(session)
   const programmed = program?.restricted ? new Set(program.groups.map(g => g.maGroupName)) : null
-  const programmedColours = program?.coloursFor?.(colours[0])
+  const programmedColours = program?.coloursFor?.(colours[0],entry?.id)
   const colourGroups = groups.filter(g => (!programmed || programmed.has(g.name)) && (g.attributes.rgb || g.attributes.colorWheel))
   const movers = MOVEMENT_POOL.find(m => m.id === layers?.movement?.form)
   const dimmer = DIMMER_POOL.find(d => d.id === layers?.dimmer?.effect)
   const beam = BEAM_POOL.find(b => b.id === layers?.beam)
   const presetMode = session?.show?.colorMode === 'presets'
   const mapped = NAMED_COLORS.filter(c => String(session?.show?.colorPresets?.[c.key] ?? '').trim())
-  const points = []
+  const points = [], fixtures = []
   for (const g of groups) {
-    if (!g.position) continue
     const index = colourGroups.indexOf(g)
     let colour = g.colour
     if (programmedColours) colour = entry ? programmedColours.get(g.name) : null
@@ -284,10 +309,17 @@ export function rehearsalScene(session, stage, layers, { proposal = false, black
     }
     const active = !blackout && (proposal ? ['Hero', 'Support', 'Key'].includes(g.part) : Boolean(layers) && (!programmed || programmed.has(g.name)))
     const z = g.roles.includes('floor') ? 3 : g.roles.includes('high') ? 85 : 46
-    points.push({ name: g.name, ...g.position, z, colour, active, attributes: g.attributes })
+    const aim = g.attributes.pt && !g.invalidAim ? g.aims[(layers?.position ?? 0) % g.aims.length] : null
+    const held = g.blocked || g.protectedKey || Boolean(programmed && !programmed.has(g.name))
+    const point = {name:g.name,...g.position,z,colour,active:active&&!held,held,attributes:g.attributes,
+      aim,targetKey:g.targets[aim],geometry:g.geometry,ids:g.ids}
+    fixtures.push(point)
+    if (g.pins.length) {
+      for (const pin of g.pins) points.push({...point,x:pin.x,y:pin.y,cell:pin.id})
+    } else if (g.position) points.push(point)
   }
   return {
-    points: points.sort((a, b) => a.y - b.y), unknown: groups.length - points.length,
+    fixtures, points: points.sort((a, b) => a.y - b.y), unknown: groups.filter(g=>!g.position).length,
     label: proposal ? composition.picture + ' proposal' : entry?.label ?? 'Colour unknown',
     movers, dimmer, beam, size: clamp(layers?.movement?.size, 0, 100, 100),
     intensity: clamp(layers?.dimmer?.intensity, 0, 100, 100),
@@ -295,14 +327,14 @@ export function rehearsalScene(session, stage, layers, { proposal = false, black
 }
 
 export function sampleBeam(scene, point, phase) {
-  const movement = point.attributes.pt ? scene.movers : null
+  const movement = point.attributes.pt && point.attributes.motion!==false && point.aim ? scene.movers : null
   const pan = sample(movement, 'Pan', phase, 0) * scene.size / 100
   const tilt = sample(movement, 'Tilt', phase, 0) * scene.size / 100
   const zoom = point.attributes.zoom ? sample(scene.beam, 'Zoom', phase, 25) : 25
   const iris = point.attributes.iris ? sample(scene.beam, 'Iris', phase, 100) : 100
-  const dim = sample(scene.dimmer, 'Dimmer', phase, 100)
+  const dim = point.attributes.dimmer===false ? 100 : sample(scene.dimmer, 'Dimmer', phase, 100)
   return {
-    x: point.x + pan, y: 58 + tilt, z: point.z < 5 ? 66 : 0,
+    pan, tilt, zoom, iris, x: point.x + pan, y: 58 + tilt, z: point.z < 5 ? 66 : 0,
     radius: (5 + zoom / 3) * Math.sqrt(iris / 100),
     level: point.active ? 1 - (1 - dim / 100) * scene.intensity / 100 : 0,
   }

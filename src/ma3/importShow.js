@@ -60,13 +60,14 @@ export function pickReplyAddress(consoleHost, localAddresses = []) {
  * `send(host, token)` does the sending; `onMessage(args)` returns the result
  * once the answer is complete, or nothing to keep waiting.
  */
-async function ask({ address, timeoutMs, replyHost, send, onMessage, onTimeout }) {
+export async function ask({ address, timeoutMs, replyHost, send, onMessage, onTimeout }) {
   const api = typeof window !== 'undefined' ? window.electronAPI : null
   if (!api?.oscStartReceive || !oscClient.isReady()) {
     return { success: false, error: 'Connect to the console first (Console step).' }
   }
   const status = oscClient.getStatus()
-  const host = String(replyHost || '').trim() || pickReplyAddress(status.host, status.localAddresses)
+  const host = String(replyHost || '').trim() || status.replyHost || pickReplyAddress(status.host, status.localAddresses)
+  if(status.replyHost && host!==status.replyHost) return {success:false,error:'Reply address conflicts with the active route via '+status.replyHost}
   if (!host) return { success: false, error: "Could not work out this computer's network address." }
 
   const listening = await api.oscStartReceive({ port: IMPORT_PORT })
@@ -78,7 +79,8 @@ async function ask({ address, timeoutMs, replyHost, send, onMessage, onTimeout }
   const stopListening = api.onOscReceived((message) => {
     if (oscClient.getStatus().connectionId !== status.connectionId) return
     const sender = message.from?.replace(/^::ffff:/, '')
-    if (sender && /^\d+\.\d+\.\d+\.\d+$/.test(status.host) && sender !== status.host) return
+    if (status.peer && sender!==status.peer) return
+    if (!status.peer && sender && /^\d+\.\d+\.\d+\.\d+$/.test(status.host) && sender !== status.host) return
     if (message.address !== address || message.args?.[0] !== token) return
     received = true
     const result = onMessage(message.args)
@@ -125,7 +127,7 @@ export async function pingConsole({ timeoutMs = 2000, replyHost, action = 'test'
 }
 
 /** Read the show. `seqFrom`–`seqTo`: a block to check besides 901–1200 (the one Build will write). */
-export function importShow({ timeoutMs = 8000, replyHost, seqFrom, seqTo } = {}) {
+export function importShow({ timeoutMs = 8000, replyHost, seqFrom, seqTo, sequenceDetails, fixturesOnly = false } = {}) {
   let assembler
   const block = Number.isInteger(seqFrom) && seqFrom >= 1 && Number.isInteger(seqTo) && seqTo >= seqFrom ? { seqFrom, seqTo } : {}
   return ask({
@@ -134,15 +136,19 @@ export function importShow({ timeoutMs = 8000, replyHost, seqFrom, seqTo } = {})
     replyHost,
     send: (host, token) => {
       assembler = createAssembler(token)
-      return oscClient.runScript(buildReaderCommands({ host, token, ...block }), { intervalMs: 60 })
+      return oscClient.runScript(buildReaderCommands({ host, token, fixturesOnly, sequenceDetails, ...block }), { intervalMs: 60 })
     },
     onMessage: (args) => {
       const state = assembler.add(args)
       if (state.error) return { success: false, error: state.error }
       return state.done ? { success: true, dump: state.dump } : null
     },
-    onTimeout: (host) => `No complete answer from the console (${assembler?.progress() || 'nothing arrived'}). `
-      + `It was asked to answer to ${host}:${IMPORT_PORT}; check that address and any firewall, then run the import again.`
-      + (!assembler || assembler.progress() === 'nothing arrived' ? ` ${noAnswer()}` : ''),
+    onTimeout: (host) => {
+      const progress = assembler?.progress() || 'nothing arrived'
+      const hint = progress !== 'nothing arrived' ? 'The response was incomplete. Run the import again.'
+        : oscClient.getStatus().lastReply ? 'The connection test answered, but the show read did not finish. Retry the read.'
+        : noAnswer()
+      return `No complete answer from the console (${progress}). Reply to ${host}:${IMPORT_PORT}. ${hint}`
+    },
   })
 }

@@ -77,6 +77,7 @@ try {
   await pulse()
   timer=setInterval(()=>pulse().catch(e=>errors.push(e.message)),500)
   await click('Pair Player 1 at 10.0.0.1')
+  await page.getByText('DJ Link tempo',{exact:true}).waitFor()
   await page.waitForFunction(() => document.querySelector('[data-testid=bpm]')?.textContent === '120')
   assert.equal(await page.evaluate(() => window.trackCalls.some(c=>c.enabled)),false)
   await click('Start Track Data')
@@ -107,9 +108,10 @@ try {
   await page.waitForFunction(text => !document.body.innerText.includes(text) && /Possible drop/.test(document.body.innerText),firstWarning)
   // Track data keeps arriving even when the DJ closes the channel.
   onAir=false
-  await page.getByText('Source Audio',{exact:true}).waitFor()
+  await page.getByText('Audio input',{exact:true}).waitFor()
   await warning.waitFor({state:'hidden'})
   onAir=true
+  await page.getByText('DJ Link tempo',{exact:true}).waitFor()
   await warning.waitFor()
   loaded=false
   await page.evaluate(event => window.track(event),{generation,...deck,type:'unload',trackId:null,playing:false})

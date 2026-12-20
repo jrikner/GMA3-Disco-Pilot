@@ -4,7 +4,7 @@ import { chromium } from 'playwright'
 import { createServer } from 'vite'
 
 const server = await createServer({
-  server: { host: '127.0.0.1', port: 50249, strictPort: true, hmr: false, watch: null },
+  server: { host: '127.0.0.1', port: 0, hmr: false, watch: null },
   logLevel: 'error',
 })
 let browser
