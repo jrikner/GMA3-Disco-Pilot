@@ -17,7 +17,7 @@ Append the next task to that message if you already know it. For example, “Tra
 Open Claude Code **in the existing folder** using Jonathan's requested Opus 5.5 and Medium effort if available. No prior chat or external issue tracker is needed. The repo entry is [CLAUDE.md](../../CLAUDE.md). In a terminal run the following from the project root.
 
 ```bash
-cd "/Users/JonathanRikner/Documents/New project"
+cd "/Users/JonathanRikner/Desktop/Projects/GMA3-Disco-Pilot"
 pwd -P
 git rev-parse --show-toplevel
 git branch --show-current
@@ -26,9 +26,9 @@ git status --short --untracked-files=all
 bash docs/handoff/check-offline.sh quick
 ```
 
-- The handoff baseline is `feat/dj-link` at `1bd33d9f5aedf3170997c731d24f4027be96d7d4`. Before the handoff documents there were **107 modified tracked files and 160 untracked files**. The app includes uncommitted code. Neither Git HEAD nor the similarly named Desktop repository reproduces it. Do not reset, clean, stash indiscriminately, switch branches, build from a new worktree or re-install dependencies over this copy.
+- The handoff baseline is `feat/dj-link` at `1bd33d9f5aedf3170997c731d24f4027be96d7d4`. Before the handoff documents there were **107 modified tracked files and 160 untracked files**. That work, then uncommitted in `~/Documents/New project`, was committed and merged into this repository on 20 December 2026; Git now reproduces it. Ignored assets (`release/`, `public/models/`, `test-audio/`, `tools/beat-link/target/`) are not in Git and must be copied in separately.
 - The quick run passed **33 tests**. See [the runner](check-offline.sh) and [the network double](offline.cjs). They use the existing Node dependencies, reserve a fake 9124, reject unexpected network calls in these Node tests and write isolated evidence under a new temporary directory. They do not sandbox arbitrary programs or hardware.
-- For structural queries use the installed `codebase-memory` skill at `~/.claude/skills/codebase-memory/SKILL.md` or `~/.codex/skills/codebase-memory/SKILL.md`. Match the root above to project `Users-JonathanRikner-Documents-New-project`. Check index status, search and trace the relevant symbols, check index coverage, then verify changed paths in source. Read ignored release evidence directly.
+- For structural queries use the installed `codebase-memory` skill at `~/.claude/skills/codebase-memory/SKILL.md` or `~/.codex/skills/codebase-memory/SKILL.md`. Match the root above to this project's index (the old `Users-JonathanRikner-Documents-New-project` index is stale; re-index if missing). Check index status, search and trace the relevant symbols, check index coverage, then verify changed paths in source. Read ignored release evidence directly.
 - After verifying the checkout, follow Jonathan's next request. If he asks to continue engineering without naming an issue, the first reproducible offline defect is the end-to-end music benchmark below. No new feature or hardware operation is implied by this handoff.
 
 ## Which records to trust
