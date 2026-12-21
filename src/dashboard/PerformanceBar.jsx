@@ -38,7 +38,7 @@ export default function PerformanceBar({ armLine, stage, control, live, starting
     <PerformanceSelector value={type} change={change} disabled={busy && !listening}/>
     <div className={styles.performanceNote} data-output-status="" tabIndex={-1}>
       <strong>{title}</strong>
-      {manualBpm && !listening && <span> · Tapped tempo</span>}
+      {manualBpm && !listening && <span> · Manual tempo</span>}
       {armLine ? <small title={armLine}><b>ARM sends</b> · {armLine}</small> : detail && <small>{detail}</small>}
     </div>
     {showTrack && <div className={styles.nowPlaying}>

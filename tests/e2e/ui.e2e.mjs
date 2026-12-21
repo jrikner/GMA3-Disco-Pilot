@@ -191,7 +191,7 @@ try {
     if (i < 2) await button('Tap ' + (i + 1) + ' of 3').waitFor()
     await page.waitForTimeout(480)
   }
-  await page.getByText('BPM · tapped').waitFor()
+  await page.getByText('BPM · manual').waitFor()
   await assertPlaybackFits(page)
   await shot('operator')
   await click('Console')

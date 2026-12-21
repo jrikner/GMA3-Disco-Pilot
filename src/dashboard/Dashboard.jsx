@@ -284,6 +284,11 @@ export default function Dashboard() {
     }
   }
 
+  // The usual tempo mistake is exactly half or double.
+  const tempoNow = overrides.manualBpm ?? live.bpm
+  const scaled = factor => { const bpm = Math.round(tempoNow * factor); return bpm >= 40 && bpm <= 250 ? bpm : null }
+  const scaleTempo = factor => { setTapTimes([]); setManualBpm(scaled(factor)) }
+
   const lockGenre = (id) => {
     if (overrides.lockedGenre === id) clearLockedGenre()
     else setLockedGenre(id)
@@ -538,11 +543,15 @@ export default function Dashboard() {
           {overrides.manualBpm ?? live.bpm
             ? <div data-testid="bpm" className={styles.bpmDisplay}>{overrides.manualBpm ?? live.bpm}</div>
             : <div className={`${styles.bpmDisplay} ${styles.bpmEmpty}`} role="img" aria-label="no tempo yet">No tempo yet</div>}
-          {(overrides.manualBpm ?? live.bpm) ? <div className={styles.bpmLabel}>BPM{overrides.manualBpm ? ' · tapped' : ''}</div> : null}
+          {(overrides.manualBpm ?? live.bpm) ? <div className={styles.bpmLabel}>BPM{overrides.manualBpm ? ' · manual' : ''}</div> : null}
           <div className={styles.tempoActions}>
             <button className={styles.tap} aria-keyshortcuts={keyLabel(' ',bindings)} onClick={tap} title="Tap at least three times to set tempo">
               {tapTimes.length && tapTimes.length < 3 ? `Tap ${tapTimes.length} of 3` : 'Tap Tempo'} {hint(' ')}
             </button>
+            {tempoNow ? <div className={styles.scaleTempo}>
+              {[[0.5,'½','Half tempo'],[2,'2×','Double tempo']].map(([factor,text,label]) => <button key={text} className={styles.btnSmall}
+                aria-label={label} title={label} disabled={!scaled(factor)} onClick={() => scaleTempo(factor)}>{text}</button>)}
+            </div> : null}
             {overrides.manualBpm && <button className={styles.link} onClick={() => {
               setTapTimes([])
               clearManualBpm()

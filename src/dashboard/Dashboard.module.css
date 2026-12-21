@@ -220,6 +220,8 @@ button.oscStatus:hover:enabled { color: var(--label); }
 .genreName { font-size: 21px; margin-bottom: 3px; }
 .genreMode { color: var(--label-2); font-size: 12px; }
 .tempoActions { display: grid; justify-items: center; margin-left: auto; font-size: 12px; }
+.scaleTempo { display: flex; gap: 5px; margin-top: 4px; }
+.scaleTempo button { min-width: 38px; }
 .tap { display: flex; align-items: center; gap: 6px; white-space: nowrap; min-height: 42px; }
 .replay { display: flex; justify-content: center; gap: 9px; align-items: center; background: var(--surface-2); }
 .overrideBtn { gap: 8px; font-size: 14px; }

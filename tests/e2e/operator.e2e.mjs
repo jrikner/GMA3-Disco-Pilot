@@ -58,6 +58,23 @@ try {
   await page.locator('button', { hasText: 'Arm Next Drop' }).waitFor()
   console.log('Downbeat and Arm Next Drop passed')
 
+  // IMP-008: a tapped tempo doubles and halves, and Auto Tempo releases it.
+  for (let i = 0; i < 4; i++) { await page.getByTitle('Tap at least three times to set tempo').click(); await page.waitForTimeout(500) }
+  const bpm = async () => Number(await page.getByTestId('bpm').innerText())
+  const tapped = await bpm()
+  await button('Double tempo').click()
+  assert.equal(await bpm(), tapped * 2)
+  const { assertPlaybackFits } = await import('./playbackFit.mjs')
+  for (const [width, height] of [[1024, 700], [1280, 720], [1280, 800], [1170, 801], [1400, 900]]) {
+    await page.setViewportSize({ width, height })
+    if (process.env.E2E_SHOTS) await page.screenshot({ path: `${process.env.E2E_SHOTS}/fit-${width}.png` })
+    await assertPlaybackFits(page)
+  }
+  await button('Half tempo').click()
+  assert.equal(await bpm(), tapped)
+  await button('Use Auto Tempo').click()
+  console.log('Half and double tempo passed')
+
   // BUG-014: this run's choices survive Overview, and end when another setup opens.
   await button('Band').click()
   await button('Tools').click()
