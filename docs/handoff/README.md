@@ -18,7 +18,9 @@ To build another from a worktree:
 DISCO_ASSETS=/Users/JonathanRikner/Desktop/Projects/GMA3-Disco-Pilot DISCO_APP_NAME='Disco Pilot Audit Test' DISCO_APP_ID=com.jrikner.discopilot.audittest1221 bash scripts/stage-compact.sh dmg
 ```
 
-Check on a desk, in this order, once Jonathan allows it:
+**Step-by-step version for Jonathan: [DESK-TEST.md](DESK-TEST.md).** Known gap found while writing it: when the Mac's own send fails (`EHOSTUNREACH`, for example its cable is out), `liveOutput.js` disarms with `lost` false, so **Resume show** may not be offered (it depends on whether the failed send or the missed heartbeat comes first). Reproduced offline, not fixed.
+
+What needs a desk, once Jonathan allows it (follow DESK-TEST.md for the order):
 
 1. ARM, Take Over and DISARM. The lease proof now runs in slices, renewals are one packet, and commands carry serial numbers so a lost one is sent again.
 2. Pull the network cable while armed, with and without "keep Base, Colour and Position on". Then **Resume show**.
