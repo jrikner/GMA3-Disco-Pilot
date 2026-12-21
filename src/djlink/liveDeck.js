@@ -33,7 +33,8 @@ export function liveDeck(devices, channels, previous, now) {
     (!previous.mac || d.mac === previous.mac) && d.count >= previous.firstCount)
   const latest = candidates.reduce((a, b) => !a || b.at > a.at ||
     (b.at === a.at && b.serial > a.serial) ? b : a, null)
-  const chosen = held && held.count - previous.firstCount < 8 ? held : latest
+  // Two decks in a mix both stay eligible: change only when this one goes off air or stops.
+  const chosen = held || latest
   if (!chosen) return null
   return { ...chosen, firstCount: chosen === held ? previous.firstCount : chosen.count }
 }
