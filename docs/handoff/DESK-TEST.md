@@ -1,6 +1,6 @@
 # Desk test plan · Disco Pilot Audit Test
 
-For the build in `release/pilot-1218/stage-BffsyJ81`, made from `e32d5192`. Jonathan runs every step. This plan does not lift the console restriction for anyone else, and nothing in it has been run yet.
+For the build in `release/pilot-1218/stage-Sutf7sF6`, made from `c4b2e00d`. Jonathan runs every step. This plan does not lift the console restriction for anyone else, and nothing in it has been run yet.
 
 Do the parts in order. Parts 1 to 3 decide whether the rest is worth doing. Parts 8 and 9 are separate sessions.
 
@@ -26,7 +26,7 @@ Do the parts in order. Parts 1 to 3 decide whether the rest is worth doing. Part
 Open the test app from its folder; there is no need to install it:
 
 ```bash
-open "/Users/JonathanRikner/Desktop/Projects/GMA3-Disco-Pilot/release/pilot-1218/stage-BffsyJ81/mac-arm64/Disco Pilot Audit Test.app"
+open "/Users/JonathanRikner/Desktop/Projects/GMA3-Disco-Pilot/release/pilot-1218/stage-Sutf7sF6/mac-arm64/Disco Pilot Audit Test.app"
 ```
 
 macOS asks for Local Network and Microphone access again, because this is a new app. Allow both. It starts with no setups.
@@ -96,7 +96,7 @@ Switch Preview on **as the user from step 2.3**. Another user's Preview doesn't 
 
 ## 6. Lost connection, lost app
 
-**Known gap, found while writing this plan:** if the Mac itself reports that it can't send, which is likely when its own cable is out, **Resume show may not appear** and the app can say "Release unconfirmed". It depends on whether the failed send or the missed desk check is noticed first. Reproduced offline with a simulated send error. The desk still releases by itself. Continue with **I checked the console**, **Verify Console**, **ARM**.
+**Resume show** should appear after every dropout here, also when the Mac's own cable is out and the app says "Release unconfirmed". That case is fixed in this build and tested only with a simulated desk. If the button is missing, use **I checked the console**, **Verify Console**, **ARM**, and note it.
 
 **onPC on the same Mac:** there is no cable to pull. For 6.1 to 6.4, switch off the OSC input line on the desk instead, and switch it on again to reconnect. I haven't tried this stand-in. Skip 6.5.
 
@@ -104,10 +104,10 @@ Switch Preview on **as the user from step 2.3**. Another user's Preview doesn't 
 |---|---|---|
 | 6.1 | Armed, with the look running, pull the **desk's** cable at the switch. Start a stopwatch. | All Disco Pilot playback is off within about 8 seconds. The app says "Output interrupted". Write down the seconds. |
 | 6.2 | Plug it in and wait for the link. | **Nothing** comes on by itself. |
-| 6.3 | Press **Resume show** if it's there. | The show is checked and the look returns within seconds. If the button is missing, write down the message. |
+| 6.3 | Press **Resume show**. | The show is checked and the look returns within seconds. |
 | 6.4 | DISARM. In **Tools** → **System** tick "If this app or its connection is lost, keep Base, Colour and Position on", then **Close**. Verify, ARM, press `W`, repeat 6.1. | White, movement, dimmer effects and beams stop within about 8 seconds. Base, colour and position stay, without movers swinging. |
-| 6.5 | Reconnect and get the look back. Then repeat 6.1 with the **Mac's** cable. | The desk behaves as in 6.4. Note whether Resume show appears; the known gap says it may not. |
-| 6.6 | Plug the Mac in. Press **I checked the console** if it's there, or DISARM. Untick the option, Verify, ARM. In Activity Monitor force quit **Disco Pilot Audit Test**, by that exact name. | Everything is off within about 8 seconds. |
+| 6.5 | Reconnect and get the look back. Then repeat 6.1 with the **Mac's** cable, plug it in and press **Resume show**. | The desk behaves as in 6.4, and the look returns. |
+| 6.6 | DISARM, or press **I checked the console** if output is still interrupted. Untick the option, Verify, ARM. In Activity Monitor force quit **Disco Pilot Audit Test**, by that exact name. | Everything is off within about 8 seconds. |
 | 6.7 | Reopen the app. | It says output was interrupted and doesn't go live. **I checked the console**, Verify and ARM work. |
 | 6.8 | While armed with white on, save the show on the desk under a new name. | The app releases everything, white included, and says the show name changed. |
 

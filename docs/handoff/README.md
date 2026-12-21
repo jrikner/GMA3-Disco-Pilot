@@ -8,9 +8,9 @@ Disco Pilot is an Electron and React app that analyses music and drives a layere
 
 ## 21 December 2026: audit fixes
 
-74 findings from a second audit are fixed on branch `claude/gma3-disco-pilot-audit-20c22c`, one commit each with the ID in the subject (`git log --grep BUG-014`). 707 offline tests pass. No desk, onPC, Dante or DJ hardware was contacted. Stage `PEEwvb9J` does not contain these changes.
+74 findings from a second audit are fixed on branch `claude/gma3-disco-pilot-audit-20c22c`, one commit each with the ID in the subject (`git log --grep BUG-014`). 708 offline tests pass. No desk, onPC, Dante or DJ hardware was contacted. Stage `PEEwvb9J` does not contain these changes.
 
-**Test build:** `release/pilot-1218/stage-BffsyJ81` in the main checkout, built from `e32d5192` as **Disco Pilot Audit Test** (`com.jrikner.discopilot.audittest1221`), signed, not notarized, not installed. It has its own settings folder, so it starts without saved setups. Installer SHA-256 `1812f5e1b92be2d62c201906b1375e22269b83321b90b4bcd4c336017560dd2d`, app.asar `a16affac9d63797b3810955bac0831de0edf8e322a4a643024617bb6d574b2de`. Twelve browser tests pass against the packaged app (`evidence/packaged`), with the simulated Dante part of `backup` skipped. Do not run it next to the installed app: both use UDP 9124 and would control the same desk.
+**Test build:** `release/pilot-1218/stage-Sutf7sF6` in the main checkout, built from `c4b2e00d` as **Disco Pilot Audit Test** (`com.jrikner.discopilot.audittest1221`), signed, not notarized, not installed. It has its own settings folder, so it starts without saved setups. Installer SHA-256 `28bd8c0f769e55c588088d59a957265e349bf3c29ec8df7968ea8f442f5e6919`, app.asar `99a5ee223b484d4550c884c9d678223740de3fd03792fa699df59d85ce24abdd`. Twelve browser tests pass against the packaged app (`evidence/packaged`), with the simulated Dante part of `backup` skipped. `ui` and `operator` timed out when run beside others on a busy Mac and pass alone; `rig` must start from the main checkout. The earlier `stage-BffsyJ81` is superseded: it can miss **Resume show** when the Mac's own send fails. Do not run it next to the installed app: both use UDP 9124 and would control the same desk.
 
 To build another from a worktree:
 
@@ -18,7 +18,7 @@ To build another from a worktree:
 DISCO_ASSETS=/Users/JonathanRikner/Desktop/Projects/GMA3-Disco-Pilot DISCO_APP_NAME='Disco Pilot Audit Test' DISCO_APP_ID=com.jrikner.discopilot.audittest1221 bash scripts/stage-compact.sh dmg
 ```
 
-**Step-by-step version for Jonathan: [DESK-TEST.md](DESK-TEST.md).** Known gap found while writing it: when the Mac's own send fails (`EHOSTUNREACH`, for example its cable is out), `liveOutput.js` disarms with `lost` false, so **Resume show** may not be offered (it depends on whether the failed send or the missed heartbeat comes first). Reproduced offline, not fixed.
+**Step-by-step version for Jonathan: [DESK-TEST.md](DESK-TEST.md).**
 
 What needs a desk, once Jonathan allows it (follow DESK-TEST.md for the order):
 
@@ -30,7 +30,7 @@ What needs a desk, once Jonathan allows it (follow DESK-TEST.md for the order):
 6. Import and Verify: the show reader now arrives in numbered pieces, with a count check and a 30 s clean-up timer.
 7. On Dante hardware: start with a lost request (resend after 0.5 s; a flow opened twice is given back), and the backup input. **While the backup runs, the app opens and releases a short muted Dante subscription to the lost source about every 9 s** to see whether it is back. A setup without a backup input never does this.
 
-Browser tests that already failed before this work, at the same line: `app`, `output`, `djlink`, `example`, `calibration`. `genre` needs WebGL. `ui`, `rig` and `access` need a staged build and pass on `BffsyJ81`. The playback benchmark still misses its three synthetic drops.
+Browser tests that already failed before this work, at the same line: `app`, `output`, `djlink`, `example`, `calibration`. `genre` needs WebGL. `ui`, `rig` and `access` need a staged build and pass on `Sutf7sF6`. The playback benchmark still misses its three synthetic drops.
 
 ## First message for a fresh Claude Code session
 
