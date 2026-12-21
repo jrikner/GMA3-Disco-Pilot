@@ -97,7 +97,8 @@ test('Lua reader distinguishes nil, empty, own, shared, foreign-pool and unreada
     add(908,function() return {false} end)
     add(909,function() return 'unreadable' end)
     for i=910,940 do add(i,empty) end
-    package.loaded.socket={udp=function() return {
+    local ticks=0 function Timer(f) slices=(slices or 0)+1 f() end
+package.loaded.socket={gettime=function() ticks=ticks+0.03 return ticks end,udp=function() return {
       sendto=function(_,packet)
         local i,n,body=string.unpack('>i4i4z',packet,25)
         print(i,n,body)

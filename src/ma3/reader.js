@@ -19,7 +19,8 @@
  *
  * The answer comes back as OSC messages sent with LuaSocket straight to the
  * app (`/dp/import  token, index, total, jsonPiece`), so the console needs no
- * OSC output line. The reader never stores, deletes, assigns or selects.
+ * OSC output line. It works in slices of about 20 ms with a timer between them, so a
+ * large show does not hold up the console's Lua task. The reader never stores, deletes, assigns or selects.
  */
 
 export const IMPORT_ADDRESS = '/dp/import'
@@ -181,6 +182,7 @@ local function recipeEvidence(s)
   local pool=DataPool()
   local data,sources={},{}
   for _,c in ipairs(s:Children()) do
+    rest()
     if c:GetClass()=='Cue' then
       local no=c.No
       assert(type(no)=='number' or no==nil and c:Index()==1)
@@ -237,6 +239,8 @@ local host, port, token, seqFrom, seqTo = ...
 local seqLo, seqHi = math.min(901, seqFrom or 901), math.max(1200, seqTo or 1200)
 local socket = require('socket')
 local udp = socket.udp()
+local sliced = 0
+local function rest() if socket.gettime() - sliced > 0.02 then coroutine.yield() end end
 local NUL, BS, QT = string.char(0), string.char(92), string.char(34)
 local function pad(s) return s..string.rep(NUL, 4 - s:len() % 4) end
 local function send(i, n, payload)
@@ -276,9 +280,10 @@ local function enc(v)
 end
 ${fixturesOnly ? '' : SEQUENCE_LUA}
 local function read()
+  local pool0, show0 = DataPool(), Root().ManetSocket.Showfile
 ${fixturesOnly ? '' : String.raw`
   local function fingerprint(h)
-    local ok,result=pcall(content,h)
+    local ok,result=pcall(content,h,rest)
     if ok then return result end
   end
   DPProgramSnapshot=function()
@@ -381,6 +386,7 @@ ${fixturesOnly ? '' : String.raw`
       if n == 0 then return end
       local counts, list, members = {}, {}, {}
       for i = 1, n do
+        rest()
         local ti = typeOf(sd[i].sf_index)
         if ti then counts[ti] = (counts[ti] or 0) + 1 end
         local fid = fidOf(sd[i].sf_index)
@@ -443,6 +449,7 @@ ${fixturesOnly ? '' : String.raw`
   local color, pos, colorCut, posCut = {}, {}, false, false
   for i, p in ipairs(DataPool().PresetPools[4]:Children()) do
     if i > 400 then colorCut = true break end
+    rest()
     local vals, covered, mode = {}, {}, ''
     pcall(function() mode = p:Get('PresetMode', Enums.Roles.Display) end)
     pcall(function()
@@ -471,6 +478,7 @@ ${fixturesOnly ? '' : String.raw`
   end
   for i, p in ipairs(DataPool().PresetPools[2]:Children()) do
     if i > 400 then posCut = true break end
+    rest()
     local covered, reached, mode = {}, {}, ''
     pcall(function() mode = p:Get('PresetMode', Enums.Roles.Display) end)
     pcall(function()
@@ -502,6 +510,7 @@ ${fixturesOnly ? '' : String.raw`
   ${sequenceDetails ? 'local detailed={' + sequenceDetails.map(n=>'['+n+']=true').join(',') + '}' : ''}
   for i = seqLo, seqHi do
     local s = DataPool().Sequences[i]
+    rest()
     if s then
       push(seqUsed, i)
 ${fixturesOnly ? '' : String.raw`
@@ -555,6 +564,7 @@ ${fixturesOnly ? '' : String.raw`
       local pp = DataPool().PresetPools[k]
       for i = seqLo, seqHi do
         local p = pp[i]
+        rest()
         if p then
 ${fixturesOnly ? '          push(presets, { pool = k, no = i, name = p.Name })' : String.raw`
           local d,users
@@ -583,18 +593,28 @@ ${fixturesOnly ? '          push(presets, { pool = k, no = i, name = p.Name })' 
   pcall(function() preview = Programmer():Parent().Name == 'Preview' end)
   local user,profile
   pcall(function() user=CurrentUser().Name profile=CurrentProfile().Name end)
+  assert(DataPool() == pool0 and Root().ManetSocket.Showfile == show0, 'The show changed during the read')
   return { v = 1, poolNo=DataPool().No, user=user, profile=profile, show = show, preview = preview, version = Version(), types = types, groups = groups, color = color, pos = pos, colorCut = colorCut, posCut = posCut, seqUsed = seqUsed, seq = seq, seqRange = { seqLo, seqHi }, mat = mat, matSize = matSize, presets = presets, presetPools = presetPools, speed = speed }
 end
-local ok, result = pcall(read)
-if not ok then
-  send(0, 0, tostring(result))
-else
-  local json = enc(result)
-  local size = 1200
-  local n = math.ceil(json:len() / size)
-  for i = 1, n do send(i, n, json:sub((i - 1) * size + 1, i * size)) if i%24==0 then socket.sleep(0.002) end end
+local job = coroutine.create(function()
+  local ok, result = pcall(read)
+  if not ok then
+    send(0, 0, tostring(result))
+  else
+    local json = enc(result)
+    local size = 1200
+    local n = math.ceil(json:len() / size)
+    for i = 1, n do send(i, n, json:sub((i - 1) * size + 1, i * size)) if i%24==0 then coroutine.yield() end end
+  end
+  udp:close()
+end)
+local function step()
+  sliced = socket.gettime()
+  local ok, problem = coroutine.resume(job)
+  if not ok then send(0, 0, tostring(problem)) udp:close() return end
+  if coroutine.status(job) ~= 'dead' then Timer(step, 0.01, 1) end
 end
-udp:close()
+step()
 `
 
 /** The reader as one line, safe for the MA3 command line. */

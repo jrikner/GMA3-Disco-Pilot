@@ -22,15 +22,27 @@ function oneLine(source) {
   return new TextEncoder().encode(line).length<=1200?line:null
 }
 
+const answer=(host,token)=>`local u=require('socket').udp() local function p(s) return s..string.rep(string.char(0),4-#s%4) end
+        u:sendto(p('/dp/result')..p(',sss')..p('${token}')..p(tostring(ok))..p(tostring(msg or 'OK'):sub(1,1050)),'${host}',${IMPORT_PORT}) u:close()`
+
 // Correlate acknowledgments with this socket and request. A local send is never a receipt.
-export async function deskRequest(source,{current=()=>true,timeoutMs=3200,action='build'}={}) {
+export async function deskRequest(source,{current=()=>true,timeoutMs=3200,action='build',sliced=false}={}) {
   const result=await ask({address:'/dp/result',timeoutMs,
     send(host,token){
       if(!/^\d+(?:\.\d+){3}$/.test(host)) throw Error('Check reply route.')
       const body=typeof source==='function'?source(host):source
-      const script=`local ok,msg=pcall(function() ${body} end)
-        local u=require('socket').udp() local function p(s) return s..string.rep(string.char(0),4-#s%4) end
-        u:sendto(p('/dp/result')..p(',sss')..p('${token}')..p(tostring(ok))..p(tostring(msg or 'OK'):sub(1,1050)),'${host}',${IMPORT_PORT}) u:close()`
+      // Sliced: the source may call rest() in long loops. The desk continues it from a timer, then replies.
+      const script=sliced ? `local clock=require('socket').gettime local from
+        local function rest() if clock()-from>0.02 then coroutine.yield() end end
+        local job=coroutine.create(function() ${body} end)
+        local function step()
+          from=clock()
+          local ok,msg=coroutine.resume(job)
+          if ok and coroutine.status(job)~='dead' then Timer(step,0.01,1) return end
+          ${answer(host,token)}
+        end
+        step()`
+        : `local ok,msg=pcall(function() ${body} end) ${answer(host,token)}`
       // One packet when it fits: a request split over several is lost if any one of them is.
       const line=oneLine(script)
       if(line) return current()?client.sendCmd(line,{action}):{success:false,error:'Setup changed. Check the original console.'}

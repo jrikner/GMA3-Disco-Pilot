@@ -3,6 +3,7 @@ import { deskRequest,literal } from './deskRequest.js'
 import * as client from '../osc/client.js'
 
 export const LEASE_SECONDS=6.5
+const ARM_TIMEOUT_MS=7000 // the proof reads every object of the build in slices
 const RENEW_TRIES=3
 const RENEW_TIMEOUT_MS=600
 
@@ -30,6 +31,9 @@ export function leaseSource(id,numbers,show,proof='',{host,first}={}) {
     for _,n in ipairs({${numbers.join(',')}}) do targets[n]=assert(pool.Sequences[n]) names[n]=targets[n].Name end
     local movement,dimmer=nil,nil
     ${proof}
+    assert(valid(),'Show or programmer changed')
+    assert(not DPLease or DPLease.closed and DPLease.ready(),'Another controller has playback or is still releasing')
+    for n,obj in pairs(targets) do assert(pool.Sequences[n]==obj,'Sequence '..n..' was replaced') end
     local key='${id}'
     local deadline=clock()+${LEASE_SECONDS}
     local lease={}
@@ -200,7 +204,7 @@ export function playbackProof(inventory,plan) {
       local known=DPReceipts and DPReceipts.pool==HandleToStr(pool) and DPReceipts.known[k]
       assert(not known or known==HandleToStr(obj),kind..' '..no..' was replaced')
       assert(r:sub(1,#head)==head and r:sub(-#tail)==tail,kind..' '..no..' ownership changed')
-      assert(content(obj)==digest,kind..' '..no..' content changed')
+      assert(content(obj,rest)==digest,kind..' '..no..' content changed')
     end`,
     ...dependencies,
     plan.sequences.movement && 'movement='+slot(plan.sequences.movement),
@@ -215,7 +219,7 @@ export function playbackProof(inventory,plan) {
 }
 export async function prepareLease(numbers,show,current,proof,first) {
   const id=crypto.randomUUID().replaceAll('-','')
-  await deskRequest(host=>leaseSource(id,numbers,show,proof,{host,first}),{current})
+  await deskRequest(host=>leaseSource(id,numbers,show,proof,{host,first}),{current,sliced:true,timeoutMs:ARM_TIMEOUT_MS})
   // The desk clock started when the script ran, before its reply. The first renewal follows within one heartbeat.
   renewedAt=clock()
   currentLease=id

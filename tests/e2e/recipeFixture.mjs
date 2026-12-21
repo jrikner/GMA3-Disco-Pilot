@@ -101,6 +101,9 @@ export function simulateDesk({session,fixture}) {
         }
         if(key && source.includes('DPLease=lease')) {
           if(!closed || !fixture.dump.seq.every(s=>source.includes('digests['+s.no+']'))) return invalid('No recipe proof')
+          // A desk whose lease was never confirmed in time expires by itself, so it stays closed here.
+          if(window.stallArm){ window.stallArm=false; await new Promise(resolve=>setTimeout(resolve,12300)); reply('/dp/result',id,'true','OK'); return {success:true} }
+          if(window.delayArm){ window.lateReply=()=>reply('/dp/result',id,'true','OK'); return {success:true} }
           lease=key[1];closed=false
           window.events.push('armed')
         } else if(op && op[2]===lease && closed===(op[1]==='check')) window.events.push(op[1])

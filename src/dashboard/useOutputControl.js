@@ -3,7 +3,7 @@ import { recipeProblem } from '../ma3/recipePolicy.js'
 import { groupProblem, programProblem, verificationTargets } from '../ma3/programGuard.js'
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { currentGate, engine, forgetOutputTrust, getOutputState, onOutputChange, output } from '../engine/show.js'
-import { connectionIdentity, MAX_REPLY_AGE } from '../engine/liveOutput.js'
+import { connectionIdentity } from '../engine/liveOutput.js'
 import { consoleKey, gateStatus, planTargets, recordVerified } from '../ma3/sendGate.js'
 import { readProblems, readRange } from '../ma3/clobber.js'
 import { importShow, pingConsole } from '../ma3/importShow.js'
@@ -11,6 +11,12 @@ import { inventoryProblems } from '../ma3/buildInventory.js'
 import * as client from '../osc/client.js'
 import { createConsoleWatch, PING_TIMEOUT_MS } from '../osc/heartbeat.js'
 import useStore from '../store/appState.js'
+
+// A sliced read of a large show takes a while. Longer than this, or a clock that jumps, is a pause.
+const READ_LIMIT_MS = 25000
+const ARM_LIMIT_MS = 12000
+// ARM right after Verify reuses that read. The desk script still proves every object it will play.
+export const REUSE_READ_MS = 60000
 
 function disarm(reason, lost = false) {
   output.disarm(reason, lost)
@@ -22,6 +28,7 @@ export default function useOutputControl(plan, session, osc) {
   const state = useSyncExternalStore(onOutputChange, getOutputState)
   const [busy, setBusy] = useState(false)
   const generation = useRef(0)
+  const lastRead = useRef(null)
   const device = client.getStatus()
   const connection = connectionIdentity(device)
   const matched = client.matchesDestination(osc)
@@ -96,12 +103,13 @@ export default function useOutputControl(plan, session, osc) {
     if (arm && (!live.verified || live.mode !== 'disarmed' || !output.fresh())) return
     // A reply may be buffered while the renderer sleeps or the send IPC
     // stalls. Do not restart the permission clock on a delayed completion.
+    const limit = arm ? ARM_LIMIT_MS : READ_LIMIT_MS
     const started = Date.now()
     const ticking = performance.now()
     let last = started
     function requireFreshRead() {
       const now = Date.now()
-      if (now < last || now - started >= MAX_REPLY_AGE || performance.now() - ticking >= MAX_REPLY_AGE) {
+      if (now < last || now - started >= limit || performance.now() - ticking >= limit) {
         throw new Error('Verification expired during a pause. Verify again.')
       }
       last = now
@@ -131,7 +139,11 @@ export default function useOutputControl(plan, session, osc) {
       const targets = planTargets(plan)
       const fullTargets = verificationTargets(plan)
       const numbers = targets.sequences.map(t => t.no)
-      const result = await importShow(readRange(fullTargets))
+      const known = lastRead.current
+      const reuse = arm && known && known.key === key && known.plan === plan && known.session === session &&
+        known.dump.show === ping.show && performance.now() - known.at < REUSE_READ_MS
+      const readAt = performance.now()
+      const result = reuse ? { success: true, dump: known.dump } : await importShow(readRange(fullTargets))
       requireFreshRead()
       if (!valid()) throw new Error('Connection changed. Verify again.')
       if (!result.success) {
@@ -146,6 +158,14 @@ export default function useOutputControl(plan, session, osc) {
       if (numbers.some(n => n < dump.seqRange[0] || n > dump.seqRange[1])) throw new Error('Some sequences are outside the verified range.')
       const problems = inventoryProblems(session.buildInventory, consoleKey(connected), dump, fullTargets)
       if (problems.length) throw new Error(problems[0])
+      if (!reuse) {
+        lastRead.current = { key, plan, session, dump, at: readAt }
+        // The read may have taken a while: confirm the show and Preview state as they are now.
+        const after = await pingConsole()
+        requireFreshRead()
+        if (!valid()) throw new Error('Connection changed. Verify again.')
+        if (!after.success || after.show !== ping.show || after.preview) throw new Error('Show changed during the read. Verify again.')
+      }
       requireFreshRead()
       if (arm) {
         await prepareLease(numbers, ping.show, valid, playbackProof(session.buildInventory,plan), plan.sequences.base)

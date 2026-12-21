@@ -127,7 +127,7 @@ export async function pingConsole({ timeoutMs = 2000, replyHost, action = 'test'
 }
 
 /** Read the show. `seqFrom`–`seqTo`: a block to check besides 901–1200 (the one Build will write). */
-export function importShow({ timeoutMs = 8000, replyHost, seqFrom, seqTo, sequenceDetails, fixturesOnly = false } = {}) {
+export function importShow({ timeoutMs = 20000, replyHost, seqFrom, seqTo, sequenceDetails, fixturesOnly = false } = {}) {
   let assembler
   const block = Number.isInteger(seqFrom) && seqFrom >= 1 && Number.isInteger(seqTo) && seqTo >= seqFrom ? { seqFrom, seqTo } : {}
   return ask({
