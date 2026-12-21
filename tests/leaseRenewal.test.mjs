@@ -38,6 +38,7 @@ test('a renewal is one packet and survives a lost packet or a lost reply', async
   state.sent = []
   state.drop = n => n === 1
   assert.equal(await expiry.renew(), true, 'one lost request')
+  assert.deepEqual([expiry.health().ok, expiry.health().missed], [true, 1])
   assert.equal(state.sent.length, 2)
 
   state.sent = []
@@ -51,6 +52,7 @@ test('a renewal is one packet and survives a lost packet or a lost reply', async
   const at = performance.now()
   state.dropReply = () => true
   assert.equal(await expiry.renew(), false)
+  assert.equal(expiry.health().ok, false)
   let error
   while (!error) { try { await expiry.renew() } catch (e) { error = e } }
   assert.ok(performance.now() - at >= LEASE_SECONDS * 1000 - 700)

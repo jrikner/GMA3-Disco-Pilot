@@ -40,6 +40,8 @@ test('one lost Goto, Off or level is found at the next renewal and only that is 
   const { send, check } = await desk(t)
   send('Goto Sequence 1 Cue 3 Fade 1', 'colour:red')
   assert.deepEqual(await check(), [])
+  assert.equal(expiry.health().cue, 'Sequence 1 Cue 3')
+  assert.ok(expiry.health().ok && expiry.health().ms >= 0)
   send('Goto Sequence 1 Cue 4 Fade 1', 'colour:blue', { lost: true })
   assert.deepEqual(await check(), ['colour:blue Goto Sequence 1 Cue 4 Fade 1'])
   send('Goto Sequence 1 Cue 4 Fade 1', 'colour:blue')

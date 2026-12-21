@@ -50,6 +50,7 @@ export function simulateDesk({session,fixture}) {
   const chunks=JSON.stringify(fixture.dump).match(/.{1,1200}/g)
   window.calls=[]
   window.events=[]
+  window.ran={}
   window.frames=[]
   window.bad=[]
   const pending={}
@@ -110,12 +111,14 @@ export function simulateDesk({session,fixture}) {
           window.events.push('armed')
         } else if(op && op[2]===lease && closed===(op[1]==='check')) window.events.push(op[1])
         else return invalid('Unknown lease operation')
-        reply('/dp/result',id,'true','OK')
+        reply('/dp/result',id,'true',op?.[1]==='renew'?['seen',...Object.entries(window.ran).map(e=>e.join(':'))].join(' '):'OK')
       }
       const play=cmd.match(/^Lua "DPLease\.run\('(\w+)',(-?\d+),'([^']+)',([\d.]+),(\d+)\)"$/)
       if(play) {
         if(closed || play[1]!==lease) return invalid('Stale lease')
+        if(window.dropGoto && play[3].startsWith('Goto')) { window.dropGoto=0; window.dropped=play[3]; window.droppedAt=window.events.length-1; return {success:true} }
         window.events.push(play[3])
+        window.ran[({G:'g',O:'s',M:'m'}[play[3][0]]||(play[3].startsWith('FaderM')?'l':'t'))+Math.abs(play[2])]=play[5]
         if(window.delayAccent && play[3]==='Off Sequence '+fixture.hit) {
           await new Promise(resolve=>setTimeout(resolve,300))
           window.accentDone=true

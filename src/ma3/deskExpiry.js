@@ -265,9 +265,14 @@ function record(command,no,master,until,action) {
   sent.set(kind+(no||master),{serial:++serial,command,action,timed:Boolean(until),at:clock()})
   return serial
 }
+// What the desk itself has confirmed, for the header: a send that left this Mac proves nothing.
+let health=null
+const parseSeen=reply=>/^seen\b/.test(reply||'') ? new Map(reply.split(' ').slice(1).map(p=>p.split(':')).map(([k,s])=>[k,+s])) : null
 export function lostCommands(reply,renewSentAt) {
-  if(!/^seen\b/.test(reply||'')) return []
-  const seen=new Map(reply.split(' ').slice(1).map(p=>p.split(':')).map(([k,s])=>[k,+s]))
+  const seen=parseSeen(reply)
+  if(!seen) return []
+  const cue=[...sent].filter(([key,e])=>key[0]==='g' && (seen.get(key)||0)>=e.serial).sort((a,b)=>b[1].serial-a[1].serial)[0]
+  if(cue && health) health={...health,cue:cue[1].command.replace(/^Goto | Fade .*$/g,'')}
   const groups=new Map()
   for(const [key,entry] of sent) {
     const id=key[0]==='m'?key:key.slice(1)
@@ -300,6 +305,7 @@ export async function prepareLease(numbers,show,current,proof,first,keep) {
   currentLease=id
   sent.clear()
   resent.clear()
+  health={ms:null,ok:true,missed:0,cue:''}
 }
 
 // Lost packets are retried. This throws only when the desk refuses, or when no renewal has been
@@ -310,10 +316,12 @@ async function confirmed(call,done=()=>{}) {
     const at=clock()
     try {
       const reply=await deskRequest(`return DPLease.${call}('${id}')`,{timeoutMs:RENEW_TIMEOUT_MS,current:()=>id===currentLease})
+      health={...health,ms:Math.round(clock()-at),ok:true}
       done(at,reply)
       return true
     } catch(error) {
       if(!error.noReply) throw error
+      health={...health,ok:false,missed:(health?.missed||0)+1}
       if(clock()-renewedAt>=LEASE_SECONDS*1000) throw error
     }
   }
@@ -321,6 +329,8 @@ async function confirmed(call,done=()=>{}) {
 }
 
 export const expiry={
+  /** { ms, ok, missed, cue }: last confirmed round trip, whether the latest check was answered, misses since ARM. */
+  health:()=>health,
   /** The desk script reports entering and leaving Preview at once; the ping finds out within 3 s if that is lost. */
   onPreview(notify){
     return window.electronAPI?.onOscReceived?.(({address,args,from})=>{

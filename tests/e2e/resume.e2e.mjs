@@ -32,6 +32,12 @@ try {
   await button('ARM').click()
   await button('DISARM').waitFor()
   assert.ok(await page.evaluate(() => /local keep=\{\[\d+\]=true,\[\d+\]=true/.test(window.calls.map(c => c.cmd.match(/=\[==\[(.*)\]==\]/)?.[1] || '').join(''))), 'the desk knows what to keep')
+  await page.getByText(/Desk confirmed Sequence \d+ Cue \d+ · \d+ ms/).waitFor()
+  // One packet lost on the way: the next check finds it and sends it again.
+  await page.evaluate(() => { window.dropGoto = 1 })
+  await button('Next Look').click()
+  await page.waitForFunction(() => window.dropped && window.events.lastIndexOf(window.dropped) > window.droppedAt, null, { timeout: 9000 })
+  console.log('Lost command repeated')
   await lose()
   await page.getByText(/Position stay on until/).waitFor()
 

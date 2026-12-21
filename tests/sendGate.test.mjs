@@ -155,6 +155,12 @@ test('header: "Sending to" and the green dot only with the link up, the console 
 
 test('header: a shut gate says the show\'s commands are held, never that nothing is sent, and keeps the count', () => {
   const up = { ready: true, reachable: true, lastError: '', host: '10.0.0.50', port: 8000, sentCount: 13 }
+  // Green says what the desk confirmed, not what left this Mac.
+  const desk = { ms: 6, ok: true, missed: 0, cue: 'Sequence 901 Cue 3' }
+  assert.deepEqual(consoleHeader({ ...up, gateOk: true, desk }), { dot: 'connected', text: 'Desk confirmed Sequence 901 Cue 3 · 6 ms · 10.0.0.50:8000' })
+  assert.match(consoleHeader({ ...up, gateOk: true, desk: { ...desk, missed: 2 } }).text, / · 2 missed · /)
+  assert.deepEqual(consoleHeader({ ...up, gateOk: true, desk: { ...desk, ok: false, missed: 3 } }), { dot: 'ready', text: 'Desk not confirming · 3 missed · 10.0.0.50:8000' })
+  assert.equal(consoleHeader({ ...up, gateOk: true, desk, preview: true }).dot, 'ready')
   assert.deepEqual(consoleHeader({ ...up, gateOk: false }), { dot: 'ready', text: 'Holding the show\'s commands · 10.0.0.50:8000 · 13 sent' })
   assert.deepEqual(consoleHeader({ ...up, gateOk: true, reachable: null }), { dot: 'ready', text: 'Sending to 10.0.0.50:8000, no answer yet · 13 sent' })
   assert.deepEqual(consoleHeader({ ...up, gateOk: true, lastError: 'send failed' }), { dot: 'ready', text: 'Console 10.0.0.50:8000: send failed · 13 sent' })

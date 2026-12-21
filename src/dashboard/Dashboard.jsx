@@ -36,6 +36,7 @@ import { buildRecipePlan, colourEntryColors } from '../ma3/showPlan.js'
 import { COLOUR_POOL, MOVEMENT_POOL } from '../engine/looks.js'
 import { configureShow, engine, forgetOutputTrust, onShowEvent, output } from '../engine/show.js'
 import { acceptsShortcut } from '../engine/liveOutput.js'
+import { expiry } from '../ma3/deskExpiry.js'
 import { consoleHeader, recentLines } from '../ma3/sendGate.js'
 import useOutputControl from './useOutputControl.js'
 import * as oscClient from '../osc/client.js'
@@ -435,7 +436,7 @@ export default function Dashboard() {
   const movement = stage.active.movement && stage.layers?.movement
   const dimmer = stage.active.dimmer && stage.layers?.dimmer
   const sectionName = stage.inDrop ? 'drop' : stage.program?.name ? stage.program.name : stage.section === 'drop' && !stage.dropConfirmed ? 'possible drop' : stage.section
-  const header = listening ? { text:'Manual · Output disarmed', dot:'offline' } : rehearsal ? { text: 'Rehearsal · Offline', dot: 'offline' } : consoleHeader({ ...consoleStatus, reachable: osc.reachable, lastError: consoleStatus.lastError || osc.lastError, gateOk: armed })
+  const header = listening ? { text:'Manual · Output disarmed', dot:'offline' } : rehearsal ? { text: 'Rehearsal · Offline', dot: 'offline' } : consoleHeader({ ...consoleStatus, reachable: osc.reachable, lastError: consoleStatus.lastError || osc.lastError, gateOk: armed, desk: armed ? expiry.health() : null, preview: outputState.deskPreview })
 
   return (
     <div className={styles.dashboard} data-compact={compact} onKeyDownCapture={event => { preventRepeatedActivation(event) }}
