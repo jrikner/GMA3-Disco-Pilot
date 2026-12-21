@@ -836,11 +836,14 @@ export default function Dashboard() {
       </section>
 
       <section className={`${styles.panel} ${styles.optionsPanel}`}>
-        <div className={styles.panelHead}><h2 className={styles.panelTitle}>Show controls</h2></div>
-        <label className={styles.phase}>Night phase <select value={stage.phase ?? ''} onChange={e => {
-          engine.setPhase(e.target.value === '' ? null : Number(e.target.value))
-          forceRender(n => n+1)
-        }}><option value="">Off</option>{stage.performance.night.map((p,i) => <option key={p.name} value={i}>{p.name}</option>)}</select></label>
+        <div className={styles.panelHead}><h2 className={styles.panelTitle}>Show controls</h2>
+          <span className={styles.footnote}>{stage.phase == null ? 'Night phase off'
+            : [stage.performance.night[stage.phase].name, stage.performance.night[stage.phase+1] && 'next ' + stage.performance.night[stage.phase+1].name].filter(Boolean).join(' · ')}</span></div>
+        <div className={styles.phases} role="group" aria-label="Night phase">
+          {stage.performance.night.map((p,i) => <button key={p.name} className={styles.overrideBtn} aria-pressed={stage.phase === i}
+            title={stage.phase === i ? 'Press again to turn the phase off' : `Effects up to ${p.level}%, density up to ${p.density}%${p.effects ? '' : ', no automatic flash or strobe'}`}
+            onClick={() => { engine.setPhase(stage.phase === i ? null : i); forceRender(n => n+1) }}>{p.name}</button>)}
+        </div>
         {plan.wada && <WadaPlayback slots={plan.wada} choice={stage.colourChoice}
           disabled={!readyForCue || stage.hold || stage.white || stage.frozen || stage.listening || stage.performance.locks.colour}
           choose={id=>{ engine.setColourChoice(id); forceRender(n=>n+1) }}/>}

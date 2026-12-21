@@ -111,7 +111,7 @@ button.oscStatus:hover:enabled { color: var(--label); }
 .genreName, .stageLook { font-size: clamp(25px, 2.45vw, 44px); font-weight: 630; line-height: 1.15; letter-spacing: -.025em; }
 .genreConfidence { color: var(--label-2); margin: 4px 0 15px; }
 .readout { margin: 0 0 12px; }
-.readout > div, .source, .meterLabel, .phaserRow, .phase, .connection {
+.readout > div, .source, .meterLabel, .phaserRow, .connection {
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -137,7 +137,7 @@ button.oscStatus:hover:enabled { color: var(--label); }
 .gainControls { display: flex; align-items: center; gap: 12px; margin-bottom: 3px; }
 .gainSlider { min-width:0; flex: 1; cursor: pointer; }
 .inlineCheck { display: flex; align-items: center; gap: 6px; font-size: 12px; }
-.select, .phase select, .controlsPanel select {
+.select, .controlsPanel select {
   min-height: 31px;
   padding: 3px 8px;
   border: 1px solid var(--key-edge);
@@ -185,8 +185,8 @@ button.oscStatus:hover:enabled { color: var(--label); }
   background: var(--accent-soft);
 }
 .genreChip[aria-pressed=true] kbd { color: var(--accent); }
-.phase { font-size: 13px; margin-block: 6px; }
-.phase select { min-width: 50%; }
+.phases { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; margin-block: 2px 6px; flex: 2.4 1 0; min-height: 62px; }
+.phases button { min-height: 0; padding: 2px 4px; font-size: 13px; }
 .historyRow { display: flex; gap: 10px; font-size: 12px; margin-bottom: 4px; }
 .genreChips { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 6px; }
 .genreMatrix { flex: 1; min-height: 152px; grid-template-rows: repeat(3, minmax(0, 1fr)); margin-top: 12px; }
@@ -296,7 +296,6 @@ button.oscStatus:hover:enabled { color: var(--label); }
   .select { min-height: 28px; margin-bottom: 5px; }
   .autoNote { margin-top: 6px; }
   .phaserRow, .detailButton { min-height: 30px; font-size: 13px; }
-  .phase { margin-block: 2px 6px; }
 }
 @media (max-width: 899px), (max-height: 540px) {
   .dashboard { display: flex; flex-direction: column; overflow: auto; }
@@ -329,7 +328,6 @@ button.oscStatus:hover:enabled { color: var(--label); }
 .monitorMix:has([role=alert]) { flex-wrap:wrap; gap:4px; }
 .monitorMix [role=alert] { width:100%; font-size:12px; }
 .optionsPanel > .detailButton { flex:1 1 0; min-height:26px; }
-.optionsPanel .phase select { max-width:65%; }
 .phasersPanel > .phaserRow { flex:1 1 0; min-height:26px; }
 .audioPanel > .inputRow { margin-bottom:6px; }
 .audioPanel .meterLabel { font-variant-numeric:tabular-nums; }
