@@ -43,7 +43,7 @@ export function silentDefaultAlternative(devices = [], chosenId = null) {
   return others.find((d) => /built-?in|internal|macbook/i.test(d.label || '')) || others[0] || null
 }
 
-export async function startCapture(deviceId = null, { route, onStatus, onLevel, gain } = {}) {
+export async function startCapture(deviceId = null, { route, onStatus, onLevel, onGap, gain } = {}) {
   if (audioContext && sourceNode && currentDeviceId !== deviceId) {
     await stopCapture()
   }
@@ -76,7 +76,7 @@ export async function startCapture(deviceId = null, { route, onStatus, onLevel, 
     ? { sampleRate:route.sampleRate } : {})
   if (context.state === 'suspended') await context.resume()
   signal.throwIfAborted()
-  const input = network ? await connectDante(context, route, onStatus, signal, false, onLevel) : context.createMediaStreamSource(stream)
+  const input = network ? await connectDante(context, route, onStatus, signal, false, onLevel, onGap) : context.createMediaStreamSource(stream)
   signal.throwIfAborted()
   sourceNode = input
   inputGainNode = audioContext.createGain()

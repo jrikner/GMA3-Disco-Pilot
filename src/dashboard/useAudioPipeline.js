@@ -1,3 +1,4 @@
+import { createGapFilter } from '../audio/gapFilter.js'
 import {MIN_INPUT_GAIN,clampInputGain,danteGainTarget,loudGainTarget} from '../audio/inputGain.js'
 import { DANTE_INPUT } from '../audio/dante.js'
 import { phraseEvidence } from '../engine/night.js'
@@ -22,7 +23,7 @@ import { createGenrePipeline } from '../audio/genreHeuristics.js'
 import { currentGuidance } from './useTracks.js'
 import useDjLink from './useDjLink.js'
 import { mergeFrame } from '../djlink/mergeFrame.js'
-import { recordFrame } from './recorder.js'
+import { recordEvent, recordFrame } from './recorder.js'
 import { frameStep } from './frameStep.js'
 import { engine } from '../engine/show.js'
 
@@ -83,6 +84,8 @@ export default function useAudioPipeline() {
   const frameMemoRef = useRef({ locked: null }) // frameStep's memory between frames
   const lastSignalAtRef = useRef(0)
   const gainImmediateRef = useRef(true)
+  const gapsRef = useRef(null)
+  gapsRef.current ??= createGapFilter()
   const autoGainTargetRef = useRef(1.6)
   const autoGainCollectingRef = useRef(false)
   const autoGainSamplesRef = useRef([])
@@ -143,6 +146,7 @@ export default function useAudioPipeline() {
 
   const handleBpmFrame = useCallback((audio) => {
     lastFrameAtRef.current = performance.now()
+    if (gapsRef.current.skip()) return
     const frame = mergeFrame(audio, link.current)
     recordFrame(frame)
     const state = useStore.getState()
@@ -255,6 +259,7 @@ export default function useAudioPipeline() {
       const { audioContext, sourceNode, stream } = await startCapture(deviceId, {
         route:useStore.getState().danteRoute,
         gain:Math.min(deviceId===DANTE_INPUT && useStore.getState().autoInputGain ? 32 : Infinity,useStore.getState().inputGain),
+        onGap:()=>{ if (!stale() && gapsRef.current.gap()) recordEvent({type:'decision',reason:`Gap in the Dante audio (${gapsRef.current.count} so far). Detection skipped it.`}) },
         onLevel:level=>{
           if(stale())return
           setDanteLevel(level)

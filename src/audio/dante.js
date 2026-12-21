@@ -23,7 +23,7 @@ async function release(api,id) {
   return result?.routeError
 }
 
-export async function connectDante(context, route, onStatus, signal, preview = false, onLevel) {
+export async function connectDante(context, route, onStatus, signal, preview = false, onLevel, onGap) {
   const api = window.electronAPI
   if (!api?.danteStart || !route || (route.kind !== 'unicast' && !validGroup(route.group))) {
     throw Object.assign(Error('Select a Dante input in the Mac app.'), {retry:false})
@@ -35,7 +35,7 @@ export async function connectDante(context, route, onStatus, signal, preview = f
   })
   const id = (preview ? 'preview-' : '') + crypto.randomUUID()
   let incomplete = false
-  node.port.onmessage = ({data})=>{if(data==='gap') incomplete=true}
+  node.port.onmessage = ({data})=>{if(data==='gap'){incomplete=true;onGap?.()}}
   const detach = api.onDanteInput(id, ({samples,at,status,level}) => {
     if (signal.aborted) return
     if (level) {
@@ -48,7 +48,7 @@ export async function connectDante(context, route, onStatus, signal, preview = f
       onStatus(status)
     } else if (samples instanceof Float32Array && Date.now() - at < 100) {
       node.port.postMessage(samples, [samples.buffer])
-    } else incomplete=true
+    } else { incomplete=true; onGap?.() }
   })
   signal.addEventListener('abort', () => {
     detach()
