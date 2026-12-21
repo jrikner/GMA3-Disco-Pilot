@@ -271,6 +271,20 @@ function stayAwake(on) {
   if (on) awake = powerSaveBlocker.start('prevent-app-suspension')
   else { powerSaveBlocker.stop(awake); awake = null }
 }
+let quitting = false
+const quitGuard = require('./quitGuard.cjs').createQuitGuard({
+  armed: () => awake !== null,
+  ask: live => require('electron').dialog.showMessageBoxSync(mainWindow, {
+    type: 'warning', buttons: ['Cancel', live ? 'Take Over and Quit' : 'Quit Anyway'], defaultId: 0, cancelId: 0,
+    message: live ? 'Disco Pilot is still armed.' : 'A release is not confirmed by the console.',
+    detail: live ? 'Quitting releases all Disco Pilot playback over one second. The desk keeps everything else.'
+      : 'Effects may still be running. Check the original console first.',
+  }) === 1,
+  release: () => mainWindow.webContents.send('output:release'),
+  close: quit => { if (quit) app.quit(); else mainWindow?.close() },
+})
+app.on('before-quit', () => { quitting = true })
+ipcMain.on('output:released', event => { if (currentFrame(event)) quitGuard.released() })
 ipcMain.on('output:armed', (event, on) => { if (currentFrame(event)) stayAwake(on === true) })
 
 function createWindow() {
@@ -297,6 +311,12 @@ function createWindow() {
   mainWindow.on('closed', disableSave)
   mainWindow.webContents.on('did-start-loading', disableSave)
   mainWindow.webContents.on('render-process-gone', disableSave)
+  mainWindow.webContents.on('will-prevent-unload', event => {
+    const quit = quitting
+    quitting = false
+    if (quitGuard.blocked(quit)) event.preventDefault()
+  })
+  mainWindow.on('closed', quitGuard.reset)
   const sleepAgain = () => stayAwake(false)
   mainWindow.on('closed', sleepAgain)
   mainWindow.webContents.on('did-start-loading', sleepAgain)

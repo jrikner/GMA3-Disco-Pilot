@@ -209,10 +209,22 @@ export default function Dashboard() {
       }
     }
     window.addEventListener('beforeunload', beforeUnload)
+    // Quit chosen while live: release like Take Over, and say when the desk has confirmed it.
+    let leaving = false
+    const settled = () => { if (leaving && !output.getState().pending.length) window.electronAPI?.released?.() }
+    const stopWatching = output.subscribe(settled)
+    const stopRelease = window.electronAPI?.onRelease?.(() => {
+      leaving = true
+      output.takeOver()
+      engine.setListening(true)
+      settled()
+    })
     return () => {
       if (crash.failed) return // CrashScreen.jsx keeps the output and offers the way out
       crash.live = null
       window.removeEventListener('beforeunload', beforeUnload)
+      stopWatching()
+      stopRelease?.()
       off()
       clearTimeout(dropTimer)
       clearTimeout(genreTimer)

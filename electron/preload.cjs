@@ -61,6 +61,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
 
   // Profile persistence
   setArmed: on => ipcRenderer.send('output:armed', on),
+  onRelease: callback => {
+    const listener = () => callback()
+    ipcRenderer.on('output:release', listener)
+    return () => ipcRenderer.removeListener('output:release', listener)
+  },
+  released: () => ipcRenderer.send('output:released'),
   setSaveEnabled: enabled => ipcRenderer.send('setup:can-save', enabled),
   onSaveSetup: callback => {
     const listener = () => callback()
