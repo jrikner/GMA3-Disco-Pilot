@@ -218,7 +218,7 @@ export default function OperatorTools({ tab, select, djTrigger, showLocked, lock
       {!control.example && <div hidden={tab !== 'Design' && tab !== 'Stage'}><Performance plan={plan} stageTab={tab === 'Stage'} showLocked={showLocked} session={session} armed={control.armed} compact={compact} toggle={toggle}/></div>}
       <Calibration visible={tab === 'Calibrate'} session={session} plan={plan} saved={calibration} control={control} showLocked={showLocked}/>
       {tab === 'System' && <Shortcuts/>}
-      {tab === 'System' && <Preflight session={session} control={control}/> }
+      {tab === 'System' && <Preflight showLocked={showLocked} session={session} control={control}/> }
       {tab === 'System' && <button aria-pressed={showLocked} onClick={() => lockShow(!showLocked)}>{showLocked ? 'Unlock setup' : 'Lock setup'}</button>}
       {tab === 'Timeline' && <Timeline/>}
       {tab === 'DJ Link' && <DjLink/>}

@@ -479,6 +479,7 @@ export default function Dashboard() {
             </div>}
             {outputState.problem && <div>{outputState.problem}</div>}
             Output interrupted. Check the original console and turn off any remaining effects manually.
+            {outputState.resumable && session.show?.holdOnLoss && ' Base, Colour and Position stay on until you resume or turn them off on the desk.'}
             {outputState.pending.length > 0 && <strong> Check {outputState.pending.join(', ')}.</strong>}
             {control.canResume && <button className={`${styles.btnSmall} ${styles.btnAccent}`} disabled={busy} onClick={control.resume}
               title="Check the show and its objects again, then send the current look">{busy ? 'Checking console…' : 'Resume show'}</button>}

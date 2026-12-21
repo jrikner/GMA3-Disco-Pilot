@@ -171,9 +171,11 @@ export default function useOutputControl(plan, session, osc) {
       }
       requireFreshRead()
       if (arm) {
+        const { base, colour, position } = plan.sequences
+        const keep = session.show?.holdOnLoss ? [base, colour, position].filter(n => numbers.includes(n)) : []
         for (;;) {
           try {
-            await prepareLease(numbers, ping.show, valid, playbackProof(session.buildInventory,plan), plan.sequences.base)
+            await prepareLease(numbers, ping.show, valid, playbackProof(session.buildInventory,plan), plan.sequences.base, keep)
             break
           } catch (error) {
             // The desk ran out of time by itself and is fading out: that takes about a second.

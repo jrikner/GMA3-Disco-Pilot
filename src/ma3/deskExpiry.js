@@ -17,9 +17,11 @@ const RENEW_TIMEOUT_MS=600
 // While the desk is in Preview the command line may act on the preview playback, so nothing is
 // started and an Off waits. The captured sequence itself is taken to 0 through its object at once.
 // `previous` is this app's own last lease. After a dropout the new one takes its running layers over
-// without a gap: anything timed goes off, and so does a sequence that is no longer the same object.
-export function leaseSource(id,numbers,show,proof='',{host,first,previous=''}={}) {
-  if(!/^\w+$/.test(id)||!/^\w*$/.test(previous)||!numbers.length||numbers.some(n=>!Number.isSafeInteger(n)||n<=0)) throw Error('Invalid playback lease')
+// without a gap (or a held look, see `keep`): anything timed goes off, and so does a sequence that is no longer the same object.
+// `keep`: sequences that stay on when this app goes quiet. Everything else is released as usual, and
+// DISARM and Take Over still release all of it.
+export function leaseSource(id,numbers,show,proof='',{host,first,previous='',keep=[]}={}) {
+  if(!/^\w+$/.test(id)||!/^\w*$/.test(previous)||!numbers.length||keep.some(n=>!numbers.includes(n))||numbers.some(n=>!Number.isSafeInteger(n)||n<=0)) throw Error('Invalid playback lease')
   if(host!=null && !/^\d+(?:\.\d+){3}$/.test(host)) throw Error('Check reply route.')
   return `
     local clock=require('socket').gettime
@@ -78,13 +80,22 @@ export function leaseSource(id,numbers,show,proof='',{host,first,previous=''}={}
       end
     end
     function lease.stop(k)
-      if k~=key or lease.closed then return end
+      if k~=key or lease.closed and not lease.held then return end
       lease.closed=true
+      lease.held=nil
       for n,t in pairs(active) do pending[n]=true release(n,t,false) end
     end
-    function lease.may(k) return k==key and not lease.closed end
+    local keep={${keep.map(n=>`[${n}]=true`).join(',')}}
+    function lease.lost()
+      lease.closed=true
+      for n,t in pairs(active) do
+        if keep[n] and t==0 then lease.held=true else pending[n]=true release(n,t,false) end
+      end
+    end
+    function lease.may(k) return k==key and not lease.closed or lease.held and not next(pending) end
     function lease.hand(same)
       lease.closed=true
+      lease.held=nil
       local out={}
       for n,t in pairs(active) do
         if t==0 and kept(n) and same[n]==targets[n] then out[n]=0 else halt(n) end
@@ -142,7 +153,7 @@ export function leaseSource(id,numbers,show,proof='',{host,first,previous=''}={}
     local function tick()
       if lease.closed then return end
       report()
-      if clock()>=deadline then lease.stop(key) return end
+      if clock()>=deadline then lease.lost() return end
       for n,t in pairs(active) do
         if t>0 and clock()>=t then
           halt(n)
@@ -232,9 +243,9 @@ export function playbackProof(inventory,plan) {
     "for n in pairs(targets) do assert(digests[n],'Missing sequence proof') end"
   ].filter(Boolean).join(' ')
 }
-export async function prepareLease(numbers,show,current,proof,first) {
+export async function prepareLease(numbers,show,current,proof,first,keep) {
   const id=crypto.randomUUID().replaceAll('-','')
-  await deskRequest(host=>leaseSource(id,numbers,show,proof,{host,first,previous:currentLease||''}),{current,sliced:true,timeoutMs:ARM_TIMEOUT_MS})
+  await deskRequest(host=>leaseSource(id,numbers,show,proof,{host,first,previous:currentLease||'',keep}),{current,sliced:true,timeoutMs:ARM_TIMEOUT_MS})
   // The desk clock started when the script ran, before its reply. The first renewal follows within one heartbeat.
   renewedAt=clock()
   currentLease=id

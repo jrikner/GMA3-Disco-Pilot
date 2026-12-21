@@ -92,6 +92,8 @@ Shortcuts ignore repeated keys and text entry. Space activates a keyboard-focuse
 - **DISARM** stops new live output and releases tracked hit and strobe effects. Other looks may stay on stage. For darkness, use Blackout first. A successful UDP send cannot confirm the fixtures went dark.
 - ARM saves the original show name, destination and arm time locally. If the record cannot be saved, rehearsal remains available and ARM is blocked. Older records can trigger recovery without those details.
 - A pause of nine seconds or more since the last verification or matching heartbeat, or a clock reading earlier than that check, expires live permission when the app next checks it. Pending playback is discarded. A late reply cannot restore permission. Check the original desk for effects that may still be running.
+- After a dropout, **Resume show** checks the show name and every Disco Pilot object on the desk, then sends the current look again. It takes a few seconds, never happens by itself, and refuses when the show or its objects changed. **I checked the console** clears the warning without sending anything.
+- **Tools → System** has a choice for a lost app or connection. By default everything is released within about 8 seconds. The other choice keeps Base, Colour and Position on while flash, strobe, movement, dimmer effects and beams stop. A held look stays until you ARM again or turn it off on the desk.
 - After an interrupted show or failed shutdown, check the original console and clear remaining effects there before acknowledging. Recheck the show before arming again. A matching show name alone cannot identify a copied show or detect every edit.
 - The compact dashboard keeps warnings and critical controls visible. Panels scroll when space is limited.
 

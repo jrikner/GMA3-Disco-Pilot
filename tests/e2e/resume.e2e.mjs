@@ -21,11 +21,17 @@ try {
   }
   await start()
   await button('Rehearse Resume').click()
+  await button('Tools').click()
+  await button('System').click()
+  await page.getByLabel(/keep Base, Colour and Position on/).check()
+  await button('Close').click()
   await button('Verify Console').click()
   await page.waitForSelector('button:enabled:text-is("ARM")')
   await button('ARM').click()
   await button('DISARM').waitFor()
+  assert.ok(await page.evaluate(() => /local keep=\{\[\d+\]=true,\[\d+\]=true/.test(window.calls.map(c => c.cmd.match(/=\[==\[(.*)\]==\]/)?.[1] || '').join(''))), 'the desk knows what to keep')
   await lose()
+  await page.getByText(/Position stay on until/).waitFor()
 
   // Nothing comes back by itself, and a press while the desk is still away changes nothing.
   await page.evaluate(() => { window.unplugged = false; window.events.length = 0 })

@@ -3,8 +3,9 @@ import { output } from '../engine/show.js'
 import { getStatus, cmdAddress } from '../osc/client.js'
 import useStore from '../store/appState.js'
 
-export default function Preflight({session, control}) {
+export default function Preflight({session, control, showLocked}) {
   const live = useStore(s => s.live)
+  const updateShow = useStore(s => s.updateShow)
   const [lag, setLag] = useState(0)
   useEffect(() => {
     let last = performance.now()
@@ -39,6 +40,11 @@ export default function Preflight({session, control}) {
       <th scope="row">{name}</th><td data-status={status}>{status}</td><td>{detail}</td>
     </tr>)}</tbody></table>
     {problem && <p role="alert">{problem}</p>}
+    <label><input type="checkbox" checked={Boolean(session.show?.holdOnLoss)} disabled={showLocked || control.armed || control.busy || control.held || control.example}
+      onChange={e => updateShow({holdOnLoss:e.target.checked})}/> If this app or its connection is lost, keep Base, Colour and Position on</label>
+    <p>{session.show?.holdOnLoss
+      ? 'Flash, strobe, movement, dimmer effects and beams still stop within about 8 seconds. The rest stays until you ARM again or turn it off on the desk.'
+      : 'All Disco Pilot playback is released within about 8 seconds.'} Applies from the next ARM.</p>
     <p>Take Over stops automation immediately and requests a one-second release of all Disco Pilot playback.
       Shorter effect limits still apply. Other desk playback and shared speed masters stay in place.
       Check the desk if release is unconfirmed.</p>
