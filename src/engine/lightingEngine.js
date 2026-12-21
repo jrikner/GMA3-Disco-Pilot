@@ -18,7 +18,7 @@ import {
   GENRES, gotoCue, sequenceLevel, sequenceOff, sequenceOn, sequenceTemp, speedMasterBpm,
 } from '../ma3/commands.js'
 import {
-  BEAM_POOL, COLOUR_POOL, DIMMER_POOL, MATRICKS_POOL, MOVEMENT_POOL,
+  BEAM_POOL, COLOUR_POOL, DIMMER_POOL, MATRICKS_POOL, MOVEMENT_POOL, STROBE,
   chooseSongIdentity, effectCue, nextMatricks, poolCue, sectionRow, sectionState,
 } from './looks.js'
 import { RESTRAINT, initialRestraint, decideRestraint } from './restraint.js'
@@ -240,11 +240,16 @@ export function createLightingEngine({
     if (number == null) return
     if (!force && Boolean(state.active[key]) === on) return
     state.active[key] = on
+    const slowed = state.strobeSlowed
+    const beat = () => plan.speedMasters && emit('bpm', speedMasterBpm(plan.speedMasters.beat, beatMaster(state.lastBpmSent ?? effectiveBpm() ?? 120)))
+    // Slow the master before the strobe starts, and give it back after the strobe is off.
+    if (key === 'strobe' && on && state.performance.strobeHz) beat()
     emit(`${on ? 'on' : 'off'}:${key}`, on ? sequenceOn(number) : sequenceOff(number), on && key === 'strobe' ? state.strobeUntil : until)
     if (key === 'strobe') {
       exposure('strobe', on)
       if (!on && state.layers) state.layers.strobe = false
       watchStrobe()
+      if (!on && slowed && !blackout) beat()
     }
     if (key === 'hit' && !on) exposure('hit', false)
   }
@@ -264,6 +269,18 @@ export function createLightingEngine({
   function markLook() {
     state.lastLookAt = now()
     state.linkBeats = 0
+  }
+
+  /**
+   * The beat master's BPM. The strobe runs on it too, so with a flash limit it is halved while the strobe runs until
+   * the strobe fits. The strobe stays on the beat, and lies above the dimmer effects that slow down with it.
+   */
+  function beatMaster(bpm) {
+    let beat = Math.round(fitRate(bpm, state.rates.beat))
+    const { strobeHz } = state.performance
+    state.strobeSlowed = false
+    while (strobeHz && state.active.strobe && beat / 60 / STROBE.measure > strobeHz && beat > 1) { beat /= 2; state.strobeSlowed = true }
+    return Math.max(1, Math.round(beat * 10) / 10)
   }
 
   function sendBpm({ force = false } = {}) {
@@ -296,7 +313,7 @@ export function createLightingEngine({
       if (since < BPM_MIN_INTERVAL_MS) return
     }
     const rates = state.rates
-    const beat = Math.round(fitRate(bpm, rates.beat))
+    const beat = beatMaster(bpm)
     // layers: one movement master beat per bar, so the section table's rates mean the same bars in every genre
     const move = Math.round(fitRate(bpm / 4, rates.move) * 10) / 10
     if (profile.bpmTracking !== false || source === 'link' || force) {
@@ -585,10 +602,13 @@ export function createLightingEngine({
       master('dimmer', s.dimmer.intensity, dimmerFade)
     }
     if (beam) layer('beam', true, `beam:${s.beam}`, goto('beam', poolCue(BEAM_POOL, s.beam), dimmerFade))
-    if (strobe) {
+    const startStrobeNow = () => {
+      if (!strobe) return
       setSequence('strobe', true)
       s.strobe = Boolean(state.active.strobe)
     }
+    const { strobeHz } = state.performance
+    if (!strobeHz) startStrobeNow()
 
     const rates = { beat: s.dimmer?.rate ?? 1, move: s.movement?.rate ?? 1 }
     // No tempo while the input is silent (a quiet breakdown): the new rate goes out with the first sound.
@@ -596,6 +616,8 @@ export function createLightingEngine({
       state.rates = rates
       if (!force) sendBpm({ force: true })
     }
+    // With a flash limit it starts last: the final tempo is known and slowed by then.
+    if (strobeHz) startStrobeNow()
   }
 
   // ── Genre / look ────────────────────────────────────────────────────────────
@@ -858,8 +880,10 @@ export function createLightingEngine({
         state.octaveSince = null
       }
       const changed = JSON.stringify(updated)!==JSON.stringify(state.performance)
+      const limit = updated.strobeHz !== state.performance.strobeHz
       state.performance = updated
       applyLayers()
+      if (limit && state.active.strobe) sendBpm({ force: true })
       if (changed) onEvent({type:"performance"})
       return updated
     },

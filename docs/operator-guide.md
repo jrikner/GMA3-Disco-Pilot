@@ -105,6 +105,8 @@ Shortcuts ignore repeated keys and text entry. Space activates a keyboard-focuse
 
 **Audition** compares two combinations at the same phase without sending commands. Position and beam drawings are illustrative. Console presets and actual fixture optics determine the result on stage.
 
+**Strobe limit** in Design caps the flashes per second. Above it the shared beat master runs at half or a quarter speed while the strobe is on, so dimmer effects and zoom pulses slow down with it. It covers Disco Pilot's strobe only. Check the rate at the desk against the venue's rule.
+
 **Timeline** snapshots up to 1,200 recent events and 1,200 meter samples. Refresh for new events. Filter by Decisions to hide commands, Output to review mode changes and failures, or Feedback to see marked moments. Export includes the full snapshot regardless of the filter. Select an event before marking an incorrect drop or unwanted look. Replay advances a visual cursor through the snapshot. It never issues commands or pauses a running show. Feedback stays local and does not train a model. Export JSON before leaving if you need the record. The export can include operator command text. It contains no audio.
 
 ### Pro DJ Link

@@ -42,7 +42,7 @@ const show = value => fields(value,{
   library:v=>['full','compact'].includes(v), colorMode:v=>['presets','rgb'].includes(v),
 })
 const performance = value => fields(value, {
-  type:v=>['classic','band','dj'].includes(v), noFlash:flag, noStrobe:flag,
+  type:v=>['classic','band','dj'].includes(v), noFlash:flag, noStrobe:flag, strobeHz:Number.isFinite,
   locks:v=>map(v,flag), fades:v=>map(v,Number.isFinite), trims:v=>map(v,Number.isFinite),
   night:v=>list(v,p=>fields(p,{name:text,level:Number.isFinite,density:Number.isFinite,effects:flag})),
   direction:nullable(record), motifs:v=>list(v,record), stage:nullable(stage),

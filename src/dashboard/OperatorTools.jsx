@@ -73,6 +73,9 @@ function Performance({ stageTab, plan, session, showLocked, armed, compact, togg
       onClick={() => edit({ restraint })}>{restraint}</button>)}
     <label><input type="checkbox" checked={draft.noFlash} onChange={e => edit({ noFlash: e.target.checked })}/>No automatic flash</label>
     <label><input type="checkbox" checked={draft.noStrobe} onChange={e => edit({ noStrobe: e.target.checked })}/>No automatic strobe</label>
+    <label>Strobe limit <select value={draft.strobeHz} onChange={e => edit({ strobeHz: +e.target.value })}>
+      <option value="0">None</option>{[3,4,5,6,8,10,12].map(hz => <option key={hz} value={hz}>{hz} flashes per second</option>)}
+    </select></label>
     <p>Logical exposure · White {Math.round(exposure.white)} ms · hits {Math.round(exposure.hit)} ms · strobe {Math.round(exposure.strobe)} ms · recovery {Math.ceil(stage.restraintStats.recoveryMs/1000)} s</p>
     <p>Creative limits only. Manual actions can still trigger effects.</p>
     <button disabled={armed} onClick={async () => {

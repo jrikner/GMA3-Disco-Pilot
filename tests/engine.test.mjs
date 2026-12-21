@@ -1475,3 +1475,24 @@ test('changes made during Freeze go out at once, and Resume brings the look up t
   engine.setFrozen(false)
   assert.deepEqual(take(), [], 'nothing changed, nothing sent')
 })
+
+test('a strobe limit holds at every tempo: the master is slow before the strobe starts and fast again after it', () => {
+  for (const bpm of [70, 128, 180, 225]) for (const strobeHz of [0, 3, 4, 8]) {
+    const { engine, sent, advance } = rig()
+    engine.start(); engine.onGenre('edm'); engine.setPerformance({ strobeHz }); engine.setManualBpm(bpm)
+    engine.triggerDrop(); engine.setManualBpm(bpm - 1)
+    engine.setPerformance({ strobeHz: strobeHz ? strobeHz + 1 : 0 })
+    advance(20000); engine.setManualBpm(bpm)
+    let beat = 0, on = false, worst = 0, ran = false
+    for (const { command } of sent) {
+      if (command.startsWith('Master 3.1 ')) beat = Number(command.split(' ').at(-1))
+      if (command === `On Sequence ${plan.sequences.strobe}`) on = ran = true
+      if (command === `Off Sequence ${plan.sequences.strobe}`) on = false
+      if (on) worst = Math.max(worst, beat * 4 / 60)
+    }
+    assert.ok(ran && !on, 'the strobe ran and ended')
+    if (strobeHz) assert.ok(worst <= strobeHz + 1, `${bpm} BPM, limit ${strobeHz}: ${worst}`)
+    else assert.ok(worst > 4)
+    assert.equal(beat, bpm, 'tempo restored')
+  }
+})
