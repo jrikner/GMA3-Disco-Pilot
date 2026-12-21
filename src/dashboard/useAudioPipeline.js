@@ -347,9 +347,18 @@ export default function useAudioPipeline() {
       if (stale() || !audioContext || audioContext.state === 'closed') return
       updateLive({ genreDetectorStatus: getGenreDetectorStatus() })
 
-      const genreProcessor = await startGenreDetector(audioContext, (result) => {
-        if (!stale()) handleGenreResult(result)
-      })
+      // Tempo already runs: a genre failure must not take it down.
+      let genreProcessor = null, genreStatus = null
+      try {
+        genreProcessor = await startGenreDetector(audioContext, (result) => {
+          if (!stale()) handleGenreResult(result)
+        })
+      } catch (error) {
+        if (stale()) return
+        console.warn('Genre analysis did not start:', error)
+        genreStatus = { mode: 'bpm', reason: 'start_failed', detail: error.message }
+        recordEvent({ type: 'decision', reason: 'Genre analysis did not start. Tempo continues; choose a genre by hand or restart listening.' })
+      }
       if (genreProcessor) sourceNode.connect(genreProcessor)
       if (stale()) return
 
@@ -358,7 +367,7 @@ export default function useAudioPipeline() {
         if (!stale() && audioContext.state === 'suspended') audioContext.resume().catch(() => {})
       })
 
-      updateLive({ isCapturing: true, audioError: null, genreDetectorStatus: getGenreDetectorStatus() })
+      updateLive({ isCapturing: true, audioError: null, genreDetectorStatus: genreStatus ?? getGenreDetectorStatus() })
     } catch (err) {
       if (stale()) return
       const failure = captureFailure(err, { reconnecting: reconnectingRef.current })
