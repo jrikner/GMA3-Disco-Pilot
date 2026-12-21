@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, MenuItem, ipcMain, session, systemPreferences } = require('electron')
+const { app, BrowserWindow, Menu, MenuItem, ipcMain, powerSaveBlocker, session, systemPreferences } = require('electron')
 const path = require('path')
 const { Client, Server } = require('node-osc')
 const { openReceive } = require('./oscReceive.cjs')
@@ -264,6 +264,15 @@ ipcMain.on('setup:can-save', (event, enabled) => {
   if (saveSetupItem && currentFrame(event)) saveSetupItem.enabled = enabled === true
 })
 
+// While armed, keep macOS from suspending the app (App Nap) or sleeping the machine.
+let awake = null
+function stayAwake(on) {
+  if (on === (awake !== null)) return
+  if (on) awake = powerSaveBlocker.start('prevent-app-suspension')
+  else { powerSaveBlocker.stop(awake); awake = null }
+}
+ipcMain.on('output:armed', (event, on) => { if (currentFrame(event)) stayAwake(on === true) })
+
 function createWindow() {
   mainWindow = new BrowserWindow({
     show: !isolated,
@@ -275,7 +284,9 @@ function createWindow() {
     backgroundColor: '#1c1c1e',
     webPreferences: {
       additionalArguments: isolated ? ['--disco-isolated'] : [],
-      backgroundThrottling: !isolated,
+      // Command pacing, effect releases and the desk timer renewal run on timers in this window.
+      // A covered or minimised window must keep them at full speed.
+      backgroundThrottling: false,
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
       nodeIntegration: false,
@@ -286,6 +297,10 @@ function createWindow() {
   mainWindow.on('closed', disableSave)
   mainWindow.webContents.on('did-start-loading', disableSave)
   mainWindow.webContents.on('render-process-gone', disableSave)
+  const sleepAgain = () => stayAwake(false)
+  mainWindow.on('closed', sleepAgain)
+  mainWindow.webContents.on('did-start-loading', sleepAgain)
+  mainWindow.webContents.on('render-process-gone', sleepAgain)
   mainWindow.on('closed', stopDante)
   mainWindow.webContents.on('did-start-loading', stopDante)
   mainWindow.webContents.on('render-process-gone', stopDante)

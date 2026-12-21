@@ -40,6 +40,11 @@ export default function useOutputControl(plan, session, osc) {
   }, [plan, blocked, osc.host, osc.port, osc.prefix])
 
   useEffect(() => {
+    window.electronAPI?.setArmed?.(armed)
+    return () => window.electronAPI?.setArmed?.(false)
+  }, [armed])
+
+  useEffect(() => {
     if (!state.verified) return
     if (blocked) return void disarm(blocked)
     if (!matched || state.connection !== connection || device.building) {

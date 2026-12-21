@@ -60,6 +60,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   fileSave: (opts) => ipcRenderer.invoke('file:save', opts),
 
   // Profile persistence
+  setArmed: on => ipcRenderer.send('output:armed', on),
   setSaveEnabled: enabled => ipcRenderer.send('setup:can-save', enabled),
   onSaveSetup: callback => {
     const listener = () => callback()
