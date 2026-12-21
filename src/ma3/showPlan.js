@@ -216,6 +216,7 @@ export function buildShowPlan(session = {}, protectAll = false) {
   if (!positionCount) sequences.position = null
   if (!storesMovement || !moving.length) sequences.movement = null
   if (!dimmers.length) sequences.dimmer = null
+  if (groups.length && !dimmers.length) warnings.unshift('No light: no group lets Disco Pilot use its dimmer. The desk must hold the intensity. Check Dimmer in Lights and its permission.')
   if (!dimmers.length && !positionCount) sequences.base = null
   if (!flash.length) { sequences.hit = null; sequences.strobe = null }
   if (!config.buildPhasers) { sequences.dimmer = null; sequences.strobe = null }
