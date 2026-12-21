@@ -631,6 +631,7 @@ export function readerSource({ fixturesOnly = false, sequenceDetails } = {}) {
  * removed there ten minutes after its last use, and a desk that no longer has it answers READER_MISSING.
  */
 export const READER_MISSING = 'Reader missing'
+export const READER_INCOMPLETE = 'The read request reached the desk incomplete. Read again.'
 export function buildReaderCommands({ host, port = IMPORT_PORT, token, seqFrom = 901, seqTo = 1200, fixturesOnly = false, sequenceDetails, keepAs, installed = false }) {
   if (keepAs !== undefined && !/^\w+$/.test(keepAs)) throw new Error('Reader name must be plain text.')
   if (!/^[\w.:-]+$/.test(String(host)) || !/^\w+$/.test(String(token))) {
@@ -640,17 +641,20 @@ export function buildReaderCommands({ host, port = IMPORT_PORT, token, seqFrom =
   if (![seqFrom, seqTo].every((n) => Number.isInteger(n) && n >= 1)) throw new Error('Sequence numbers must be whole numbers.')
   const call = `f('${host}',${Number(port)},'${token}',${seqFrom},${seqTo})`
   const tidy = `Timer(function() local r=DPReader if r and os.time()-r.at>=600 then DPReader=nil end end,601,1)`
-  if (keepAs && installed) return [`Lua "local r=DPReader if r and r.id=='${keepAs}' then r.at=os.time() ${tidy} local f=r.run ${call} else `
-    + `local u=require('socket').udp() local function p(s) return s..string.rep(string.char(0),4-s:len()%4) end local z=string.pack('>i4',0) `
-    + `u:sendto(p('${IMPORT_ADDRESS}')..p(',siis')..p('${token}')..z..z..p('${READER_MISSING}'),'${host}',${Number(port)}) u:close() end"`]
+  const refuse = reason => `local u=require('socket').udp() local function p(s) return s..string.rep(string.char(0),4-s:len()%4) end local z=string.pack('>i4',0) `
+    + `u:sendto(p('${IMPORT_ADDRESS}')..p(',siis')..p('${token}')..z..z..p('${reason}'),'${host}',${Number(port)}) u:close()`
+  if (keepAs && installed) return [`Lua "local r=DPReader if r and r.id=='${keepAs}' then r.at=os.time() ${tidy} local f=r.run ${call} else ${refuse(READER_MISSING)} end"`]
   const source = readerSource({ fixturesOnly, sequenceDetails })
   const buffer = 'DP_SRC_' + token
-  const commands = [`Lua "${buffer}={}"`]
+  // Numbered, so swapped packets do no harm. A lost last line would leave the pieces behind: the desk drops them itself.
+  const commands = [`Lua "${buffer}={} Timer(function() ${buffer}=nil end,30,1)"`]
+  let pieces = 0
   for (let i = 0; i < source.length; i += SOURCE_PIECE) {
-    commands.push(`Lua "${buffer}[rawlen(${buffer})+1]=[==[${source.slice(i, i + SOURCE_PIECE)}]==]"`)
+    commands.push(`Lua "${buffer}[${++pieces}]=[==[${source.slice(i, i + SOURCE_PIECE)}]==]"`)
   }
   commands.push(
-    `Lua "local s=table.concat(${buffer}) ${buffer}=nil local f=assert(load(s)) ${keepAs ? `DPReader={id='${keepAs}',run=f,at=os.time()} ${tidy} ` : ''}${call}"`,
+    `Lua "local t=${buffer} or {} ${buffer}=nil local n=0 for _ in pairs(t) do n=n+1 end local f=n==${pieces} and load(table.concat(t)) `
+      + `if f then ${keepAs ? `DPReader={id='${keepAs}',run=f,at=os.time()} ${tidy} ` : ''}${call} else ${refuse(READER_INCOMPLETE)} end"`,
   )
   return commands
 }

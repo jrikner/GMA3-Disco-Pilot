@@ -4,7 +4,7 @@
  */
 
 import * as oscClient from '../osc/client.js'
-import { buildPingCommand, buildReaderCommands, IMPORT_ADDRESS, IMPORT_PORT, PING_ADDRESS, READER_MISSING } from './reader.js'
+import { buildPingCommand, buildReaderCommands, IMPORT_ADDRESS, IMPORT_PORT, PING_ADDRESS, READER_INCOMPLETE, READER_MISSING } from './reader.js'
 
 /**
  * Collects the numbered pieces of one answer. UDP can drop or reorder
@@ -143,7 +143,8 @@ export async function importShow(options = {}) {
   // The desk keeps one reader: the newest replaces it.
   uploaded.clear()
   const name = 'r' + crypto.randomUUID().replaceAll('-', '')
-  const result = await readShow(options, name, false)
+  let result = await readShow(options, name, false)
+  if (result.error === READER_INCOMPLETE) result = await readShow(options, name, false) // a packet was lost on the way
   if (result.success) uploaded.set(kind, name)
   return result
 }

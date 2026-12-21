@@ -116,7 +116,7 @@ export function consoleHeader({ ready, reachable, lastError, gateOk, host, port,
 
 /** What a run of `Lua "…"` lines did, as one short line. */
 function luaLine(lines) {
-  if (lines.some((e) => /assert\(load\(s\)\) f\('/.test(e.command))) return 'Lua: read show'
+  if (lines.some((e) => /^Lua "local (t|r)=DP.* f\('/.test(e.command))) return 'Lua: read show'
   if (lines.some((e) => /DP_SRC/.test(e.command))) return 'Lua: plugin upload'
   return 'Lua: console check'
 }

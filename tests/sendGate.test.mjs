@@ -174,7 +174,7 @@ test('header: a shut gate says the show\'s commands are held, never that nothing
 test('last commands: a run of Lua lines is one short line, everything else as sent, newest first', () => {
   const e = (command, ok = true) => ({ ts: 1, command, ok })
   const log = [
-    e('Lua "DP_SRC={}"'), e('Lua "DP_SRC[rawlen(DP_SRC)+1]=[==[x]==]"'), e('Lua "local s=table.concat(DP_SRC) DP_SRC=nil local f=assert(load(s)) f(\'h\',1,\'t\',1,2)"'),
+    e('Lua "DP_SRC={}"'), e('Lua "DP_SRC[rawlen(DP_SRC)+1]=[==[x]==]"'), e('Lua "local t=DP_SRC or {} DP_SRC=nil local f=load(table.concat(t)) if f then f(\'h\',1,\'t\',1,2) end"'),
     e('Go+ Sequence 12'),
     e('Lua "DP_SRC={}"'), e('Lua "local x=1"', false), e('Plugin DiscoPilot "build 1 1 1"'),
     e('Lua "local u=require(\'socket\').udp()"'),
