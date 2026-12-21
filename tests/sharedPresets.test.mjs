@@ -161,3 +161,28 @@ test('exported Lua blocks a shared or unknown overwrite and accepts an ordinary 
   `)
   assert.deepEqual(output.trim().split('\n').map(Number), [0, 0, 0, 0, 0, 0, 0, script.length])
 })
+
+test('the reader stays on the desk for the next read, is one packet then, and says so when it is gone', { skip: !hasLua }, async () => {
+  const { buildReaderCommands, READER_MISSING } = await import('../src/ma3/reader.js')
+  const first = buildReaderCommands({ host: '127.0.0.1', token: 'one', keepAs: 'r1' })
+  const next = buildReaderCommands({ host: '127.0.0.1', token: 'two', keepAs: 'r1', installed: true })
+  assert.equal(next.length, 1)
+  assert.ok(next[0].length <= 1200, String(next[0].length))
+  assert.ok(!/["\\]|--/.test(next[0].slice(5, -1)))
+  const run = commands => commands.map(c => c.slice(5, -1)).join('\n')
+  const out = lua(desk + `
+    add(901,empty)
+    local ticks=0 local late={} function Timer(f,dt) if dt>1 then late[rawlen(late)+1]=f else f() end end
+    package.loaded.socket={gettime=function() ticks=ticks+0.001 return ticks end,udp=function() return {
+      sendto=function(_,packet) local token,i,n,body=string.unpack('>zxxi4i4z',packet,21) print(packet:match('one') or packet:match('two'),packet:find('${READER_MISSING}',1,true) and 'missing' or 'data') end,
+      close=function() end } end}
+    ${run(first)}
+    print('---')
+    ${run(next)}
+    print('---')
+    local real=os.time os.time=function() return real()+700 end
+    for _,f in ipairs(late) do f() end assert(DPReader==nil)
+    ${run(next)}
+  `).trim().split('---').map(part => [...new Set(part.trim().split('\n'))])
+  assert.deepEqual(out, [['one\tdata'], ['two\tdata'], ['two\tmissing']])
+})

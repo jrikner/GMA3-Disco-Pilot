@@ -627,13 +627,22 @@ export function readerSource({ fixturesOnly = false, sequenceDetails } = {}) {
 /**
  * Command-line commands that carry the reader to the console and run it.
  * `host`/`port` are where the console should send the answer (this computer).
+ * `keepAs`: leave the reader on the desk under that name, so the next read is one command (`installed`). It is
+ * removed there ten minutes after its last use, and a desk that no longer has it answers READER_MISSING.
  */
-export function buildReaderCommands({ host, port = IMPORT_PORT, token, seqFrom = 901, seqTo = 1200, fixturesOnly = false, sequenceDetails }) {
+export const READER_MISSING = 'Reader missing'
+export function buildReaderCommands({ host, port = IMPORT_PORT, token, seqFrom = 901, seqTo = 1200, fixturesOnly = false, sequenceDetails, keepAs, installed = false }) {
+  if (keepAs !== undefined && !/^\w+$/.test(keepAs)) throw new Error('Reader name must be plain text.')
   if (!/^[\w.:-]+$/.test(String(host)) || !/^\w+$/.test(String(token))) {
     throw new Error('Reply address and token must be plain text.')
   }
   // The reader always covers 901–1200, plus the exact block Build will write.
   if (![seqFrom, seqTo].every((n) => Number.isInteger(n) && n >= 1)) throw new Error('Sequence numbers must be whole numbers.')
+  const call = `f('${host}',${Number(port)},'${token}',${seqFrom},${seqTo})`
+  const tidy = `Timer(function() local r=DPReader if r and os.time()-r.at>=600 then DPReader=nil end end,601,1)`
+  if (keepAs && installed) return [`Lua "local r=DPReader if r and r.id=='${keepAs}' then r.at=os.time() ${tidy} local f=r.run ${call} else `
+    + `local u=require('socket').udp() local function p(s) return s..string.rep(string.char(0),4-s:len()%4) end local z=string.pack('>i4',0) `
+    + `u:sendto(p('${IMPORT_ADDRESS}')..p(',siis')..p('${token}')..z..z..p('${READER_MISSING}'),'${host}',${Number(port)}) u:close() end"`]
   const source = readerSource({ fixturesOnly, sequenceDetails })
   const buffer = 'DP_SRC_' + token
   const commands = [`Lua "${buffer}={}"`]
@@ -641,7 +650,7 @@ export function buildReaderCommands({ host, port = IMPORT_PORT, token, seqFrom =
     commands.push(`Lua "${buffer}[rawlen(${buffer})+1]=[==[${source.slice(i, i + SOURCE_PIECE)}]==]"`)
   }
   commands.push(
-    `Lua "local s=table.concat(${buffer}) ${buffer}=nil local f=assert(load(s)) f('${host}',${Number(port)},'${token}',${seqFrom},${seqTo})"`,
+    `Lua "local s=table.concat(${buffer}) ${buffer}=nil local f=assert(load(s)) ${keepAs ? `DPReader={id='${keepAs}',run=f,at=os.time()} ${tidy} ` : ''}${call}"`,
   )
   return commands
 }

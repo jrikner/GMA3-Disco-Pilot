@@ -4,7 +4,7 @@
  */
 
 import * as oscClient from '../osc/client.js'
-import { buildPingCommand, buildReaderCommands, IMPORT_ADDRESS, IMPORT_PORT, PING_ADDRESS } from './reader.js'
+import { buildPingCommand, buildReaderCommands, IMPORT_ADDRESS, IMPORT_PORT, PING_ADDRESS, READER_MISSING } from './reader.js'
 
 /**
  * Collects the numbered pieces of one answer. UDP can drop or reorder
@@ -126,8 +126,29 @@ export async function pingConsole({ timeoutMs = 2000, replyHost, action = 'test'
   return result
 }
 
+// Readers this app has uploaded over the current connection: what they read → their name on the desk.
+const uploaded = new Map()
+let uploadedOver = null
+
 /** Read the show. `seqFrom`–`seqTo`: a block to check besides 901–1200 (the one Build will write). */
-export function importShow({ timeoutMs = 20000, replyHost, seqFrom, seqTo, sequenceDetails, fixturesOnly = false } = {}) {
+export async function importShow(options = {}) {
+  const id = oscClient.getStatus().connectionId
+  if (id !== uploadedOver) { uploaded.clear(); uploadedOver = id }
+  const kind = JSON.stringify([Boolean(options.fixturesOnly), options.sequenceDetails])
+  const known = uploaded.get(kind)
+  if (known) {
+    const result = await readShow(options, known, true)
+    if (result.error !== READER_MISSING) return result
+  }
+  // The desk keeps one reader: the newest replaces it.
+  uploaded.clear()
+  const name = 'r' + crypto.randomUUID().replaceAll('-', '')
+  const result = await readShow(options, name, false)
+  if (result.success) uploaded.set(kind, name)
+  return result
+}
+
+function readShow({ timeoutMs = 20000, replyHost, seqFrom, seqTo, sequenceDetails, fixturesOnly = false }, keepAs, installed) {
   let assembler
   const block = Number.isInteger(seqFrom) && seqFrom >= 1 && Number.isInteger(seqTo) && seqTo >= seqFrom ? { seqFrom, seqTo } : {}
   return ask({
@@ -136,7 +157,7 @@ export function importShow({ timeoutMs = 20000, replyHost, seqFrom, seqTo, seque
     replyHost,
     send: (host, token) => {
       assembler = createAssembler(token)
-      return oscClient.runScript(buildReaderCommands({ host, token, fixturesOnly, sequenceDetails, ...block }), { intervalMs: 60 })
+      return oscClient.runScript(buildReaderCommands({ host, token, fixturesOnly, sequenceDetails, keepAs, installed, ...block }), { intervalMs: 60 })
     },
     onMessage: (args) => {
       const state = assembler.add(args)
