@@ -195,7 +195,11 @@ export function playbackProof(inventory,plan) {
   return [contentLua,
     `local function check(kind,no,obj,digest)
       local k='DP3P'..pool.No..'X'..kind..tostring(no):gsub('%.','P')
-      assert(GetVar(GlobalVars(),k)==${literal(inventory.id)}..'|'..HandleToStr(obj)..'|'..digest,kind..' '..no..' ownership changed')
+      local r=GetVar(GlobalVars(),k) or ''
+      local head,tail=${literal(inventory.id)}..'|','|'..digest
+      local known=DPReceipts and DPReceipts.pool==HandleToStr(pool) and DPReceipts.known[k]
+      assert(not known or known==HandleToStr(obj),kind..' '..no..' was replaced')
+      assert(r:sub(1,#head)==head and r:sub(-#tail)==tail,kind..' '..no..' ownership changed')
       assert(content(obj)==digest,kind..' '..no..' content changed')
     end`,
     ...dependencies,

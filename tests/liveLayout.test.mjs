@@ -73,7 +73,9 @@ test('the plugin survives the MA3 command line', () => {
   const token='a'.repeat(32)
   const commands = installCommands({ host: '10.0.0.5', id:token,record:parsePreview('plan 1 2 12 300 400',{token}),config:{token},show:'practice' })
   for (const command of commands) assert.ok(command.length <= 1500, `${command.length} characters`)
-  assert.match(commands.join(''), /9124 300 400 12/)
+  // joined as the desk joins it: a phrase may fall across two packets
+  const received = commands.map(c => c.match(/=\[===\[(.*)\]===\]"$/s)?.[1] ?? '').join('')
+  assert.match(received, /9124 300 400 12/)
   assert.ok(!commands.join('').includes('Delete Plugin'))
   assert.ok(commands.join('').includes('File already exists'))
   assert.equal(buildCommand(), 'Plugin DiscoPilotDinner "build 901 901 0"')
