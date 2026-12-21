@@ -1,4 +1,4 @@
-import {MIN_INPUT_GAIN,clampInputGain,danteGainTarget} from '../audio/inputGain.js'
+import {MIN_INPUT_GAIN,clampInputGain,danteGainTarget,loudGainTarget} from '../audio/inputGain.js'
 import { DANTE_INPUT } from '../audio/dante.js'
 import { phraseEvidence } from '../engine/night.js'
 /**
@@ -403,9 +403,10 @@ export default function useAudioPipeline() {
         const p95Rms = percentile(rms, 0.95)
         if (avgClip >= AUTO_GAIN_LOUD_CLIP_RATIO_AVG
           || (p95Peak >= AUTO_GAIN_LOUD_PEAK_P95 && p95Rms >= AUTO_GAIN_LOUD_RMS_P95)) {
-          const reset = clamp(autoGainTargetRef.current, MIN_INPUT_GAIN, AUTO_GAIN_MAX_BOOST)
-          setGain(reset, { immediate: false })
-          setAutoGainStatus(`${clock()} Auto gain: loud input, reset to ${reset.toFixed(2)}×`)
+          const current = getInputGain()
+          const lower = loudGainTarget(p95Peak, current)
+          if (lower < current) setGain(lower, { immediate: false })
+          setAutoGainStatus(`${clock()} Auto gain: loud input, ${lower < current ? `lowered to ${lower.toFixed(2)}×` : 'already at the lowest gain. Turn the source down.'}`)
           return
         }
         if (meanRms < AUTO_GAIN_QUIET_RMS_MAX) {
