@@ -57,10 +57,7 @@ const EFFECTS = [
   { key: 'dimmer', label: 'Dimmer effect' },
   { key: 'strobe', label: 'Strobe' },
   { key: 'beam', label: 'Beam' },
-  { key: 'pulse', label: 'Dimmer pulse' },
-  { key: 'circle', label: 'Movers: circle' },
-  { key: 'pan', label: 'Movers: pan' },
-  { key: 'tilt', label: 'Movers: tilt' },
+  { key: 'hit', label: 'Flash and White' }, // one sequence does both
 ]
 
 const genreColors = {
@@ -762,8 +759,8 @@ export default function Dashboard() {
           <button className={styles.overrideBtn} disabled={!readyForCue}
             title="Trigger the drop now. Manual drops can include flash and strobe."
             onClick={() => engine.triggerDrop()}>Drop{hint('d')}</button>
-          <button className={styles.overrideBtn} disabled={!readyForCue || whiteOn || stage.active.hit}
-            title="Flash white for one beat" onClick={() => engine.triggerAccent()}>Flash Accent{hint('e')}</button>
+          <button className={styles.overrideBtn} disabled={!readyForCue || whiteOn || stage.active.hit || overrides.disabledPhasers.hit}
+            title={overrides.disabledPhasers.hit ? 'Flash and White is muted under Effects' : 'Flash white for one beat'} onClick={() => engine.triggerAccent()}>Flash Accent{hint('e')}</button>
           <button className={styles.overrideBtn} onClick={() => {
             engine.setPerformance({trims:{energy:75}, energy:'balanced'})
             forceRender(n => n+1)

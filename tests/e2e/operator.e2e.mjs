@@ -84,6 +84,13 @@ try {
   await page.locator('button:enabled', { hasText: 'Flash Accent' }).waitFor()
   console.log('IMP-009 keys passed')
 
+  // BUG-051: the flash has a mute, and it says what it takes with it.
+  await toggle('Flash and White').locator('xpath=..').click()
+  assert.ok(await button('Flash Accent').isDisabled() && await button('All White').isDisabled())
+  await page.getByText('Auto flash off').first().waitFor()
+  await toggle('Flash and White').locator('xpath=..').click()
+  assert.ok(await button('All White').isEnabled())
+
   // BUG-050: eighth notes at 128 BPM read as 128, not as a speed the desk cannot reach.
   await page.evaluate(() => {
     const now = Date.now

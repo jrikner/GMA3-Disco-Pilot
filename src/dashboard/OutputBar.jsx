@@ -37,9 +37,9 @@ export default function OutputBar({ bindings,control, osc, session, layout, hasS
         {overrides.holdFreeze ? 'Resume Input' : 'Freeze Input'}{keyLabel('f',bindings) && <kbd aria-hidden="true">{keyLabel('f',bindings)}</kbd>}
       </button>
       <button className={`${styles.panicBtn} ${whiteOn ? styles.panicWhiteOn : ''}`}
-        disabled={!hasWhite || overrides.blackout || (!armed && !rehearsal) || held} aria-pressed={whiteOn}
+        disabled={!hasWhite || overrides.disabledPhasers.hit || overrides.blackout || (!armed && !rehearsal) || held} aria-pressed={whiteOn}
         aria-keyshortcuts={keyLabel('w',bindings)}
-        onClick={toggleWhite} title={hasWhite?'Latch the white look until released. Hold the key to flash.':'Map a verified white source for all groups in Setup.'}>
+        onClick={toggleWhite} title={overrides.disabledPhasers.hit?'Flash and White is muted under Effects':hasWhite?'Latch the white look until released. Hold the key to flash.':'Map a verified white source for all groups in Setup.'}>
         {whiteOn ? 'End All White' : 'All White'}{keyLabel('w',bindings) && <kbd aria-hidden="true">{keyLabel('w',bindings)}</kbd>}
       </button>
       <button className={`${styles.panicBtn} ${styles.panicBlackout}`}

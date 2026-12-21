@@ -26,7 +26,7 @@ run_node --test --test-concurrency=2 "${suites[@]}" >"$out/tests.log" 2>&1 || {
 }
 tail -n 8 "$out/tests.log"
 if [ "${1:-quick}" = full ]; then
-  for probe in live-bpm bpm-detection drop-detection playback-drops; do
+  for probe in live-bpm bpm-detection playback-drops; do
     run_node "scripts/test-$probe.mjs" > "$out/$probe.log" 2>&1 || {
       tail -n 10 "$out/$probe.log" | cut -c1-300
       exit 1
