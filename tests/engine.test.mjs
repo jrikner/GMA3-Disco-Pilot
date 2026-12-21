@@ -1370,3 +1370,21 @@ test('releasing, disabling or handing over White in blackout prevents relighting
     assert.ok(!take().includes('On Sequence ' + plan.sequences.hit))
   }
 })
+
+test('deck tempo drives the speed masters when audio has stopped, and nothing else', () => {
+  const { engine, advance, take } = rig()
+  engine.start()
+  for (let i = 0; i < 30; i++) { engine.onFrame(frame({ bpm: 120 })); advance(93) }
+  take()
+  const section = engine.getState().section
+  for (let i = 0; i < 100; i++) { engine.onLinkTempo({ bpm: 131, beatInBar: 1 + i % 4, linkBeatId: String(i) }); advance(100) }
+  const sent = take()
+  assert.ok(sent.includes('Master 3.1 At BPM 131'), sent.join())
+  assert.ok(sent.every(c => /^Master 3/.test(c)))
+  assert.ok(sent.length <= 4, 'no flood: ' + sent.length)
+  assert.equal(engine.getState().section, section)
+  engine.setManualBpm(100)
+  take()
+  engine.onLinkTempo({ bpm: 140 })
+  assert.deepEqual(take().filter(c => c.includes('140')), [])
+})

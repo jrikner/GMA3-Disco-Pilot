@@ -75,6 +75,8 @@ export default function useAudioPipeline() {
   const startInFlightRef = useRef(false)
   const shouldRunRef = useRef(true)
   const retryTimerRef = useRef(null)
+  const reconnectingRef = useRef(false) // a running unicast input dropped out: reconnect it without a click
+  const lastFrameAtRef = useRef(0)
   const genrePipelineRef = useRef(createGenrePipeline())
   const frameMemoRef = useRef({ locked: null }) // frameStep's memory between frames
   const lastSignalAtRef = useRef(0)
@@ -114,7 +116,20 @@ export default function useAudioPipeline() {
     engine.onGenre(genre)
   }, [updateLive])
 
+  // Deck tempo normally rides on audio frames. Without them it still drives the speed masters.
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      if (Date.now() - lastFrameAtRef.current < 500) return
+      const beat = mergeFrame({}, link.current)
+      if (beat.source !== 'link') return
+      engine.onLinkTempo(beat)
+      if (!useStore.getState().overrides.holdFreeze) updateLive({ bpm: Number(beat.bpm.toFixed(2)), source: 'link' })
+    }, 100)
+    return () => window.clearInterval(timer)
+  }, [link, updateLive])
+
   const handleBpmFrame = useCallback((audio) => {
+    lastFrameAtRef.current = Date.now()
     const frame = mergeFrame(audio, link.current)
     recordFrame(frame)
     const state = useStore.getState()
@@ -183,7 +198,8 @@ export default function useAudioPipeline() {
 
   const startAudio = useCallback(async (deviceId = useStore.getState().audioDeviceId, { userInitiated = false } = {}) => {
     const unicast = deviceId === DANTE_INPUT && useStore.getState().danteRoute?.kind === 'unicast'
-    if (unicast && !userInitiated) {
+    if (userInitiated) reconnectingRef.current = false
+    if (unicast && !userInitiated && !reconnectingRef.current) {
       shouldRunRef.current = false
       setDanteStatus({state:'waiting',message:'Press Start Listening to connect to the selected Dante channel.'})
       return
@@ -198,7 +214,7 @@ export default function useAudioPipeline() {
     const token = ++startTokenRef.current
     const stale = () => token !== startTokenRef.current
     function scheduleRetry() {
-      if (unicast || !shouldRunRef.current || useStore.getState().live.isCapturing || retryTimerRef.current) return
+      if ((unicast && !reconnectingRef.current) || !shouldRunRef.current || useStore.getState().live.isCapturing || retryTimerRef.current) return
       setRetrying(true)
       retryTimerRef.current = window.setTimeout(() => {
         retryTimerRef.current = null
@@ -213,6 +229,7 @@ export default function useAudioPipeline() {
       const ended = async (reason) => {
         if (stale() || !shouldRunRef.current) return
         const loss = ++startTokenRef.current
+        reconnectingRef.current = unicast
         startInFlightRef.current=false
         setIsStarting(false)
         updateLive({ isCapturing: false, noSignal: false, source: 'audio', bpm: null,
@@ -268,8 +285,8 @@ export default function useAudioPipeline() {
       updateLive({ isCapturing: true, audioError: null, genreDetectorStatus: getGenreDetectorStatus() })
     } catch (err) {
       if (stale()) return
-      const failure = captureFailure(err)
-      if (!failure.retry) shouldRunRef.current = false
+      const failure = captureFailure(err, { reconnecting: reconnectingRef.current })
+      if (!failure.retry) shouldRunRef.current = reconnectingRef.current = false
       else console.warn('Audio input interrupted, retrying:', err)
       await teardown()
       if (!stale()) updateLive({ isCapturing: false, bpm: null, source: 'audio', audioError: failure.message })
@@ -284,6 +301,7 @@ export default function useAudioPipeline() {
 
   const stopAudio = useCallback(async ({ userInitiated = false } = {}) => {
     if (userInitiated) shouldRunRef.current = false
+    reconnectingRef.current = false
     startTokenRef.current += 1
     startInFlightRef.current=false
     setIsStarting(false)

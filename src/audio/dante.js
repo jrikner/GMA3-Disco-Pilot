@@ -58,7 +58,7 @@ export async function connectDante(context, route, onStatus, signal, preview = f
   }, {once:true})
   const result = await api.danteStart(id,route)
   signal.throwIfAborted()
-  if (!result?.success) throw Object.assign(Error(result?.error || 'Dante input unavailable.'), {retry:!result?.invalid})
+  if (!result?.success) throw Object.assign(Error(result?.error || 'Dante input unavailable.'), {retry:!result?.invalid, missing:Boolean(result?.missing)})
   return node
 }
 

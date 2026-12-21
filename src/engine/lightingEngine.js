@@ -1004,6 +1004,16 @@ export function createLightingEngine({
       sendBpm()
     },
 
+    /** Deck tempo while no audio arrives. Sections, drops and look changes still need audio. */
+    onLinkTempo({ bpm, beatInBar = null, linkBeatId = null }) {
+      if (!state.running || state.frozen || !(bpm > 0)) return
+      if (state.linkBpm == null && state.manualBpm == null) onEvent({ type: 'decision', reason: 'DJ link acquired' })
+      state.linkBpm = bpm
+      state.linkBeatId = linkBeatId
+      state.beatInBar = beatInBar
+      if (!state.blackout) sendBpm()
+    },
+
     nextLook,
     setColourChoice(id) {
       if (!plan?.wada || (id !== null && !Object.hasOwn(plan.wada, id))) return false

@@ -144,7 +144,9 @@ export function getInputGain() {
   return currentInputGain
 }
 
-export function captureFailure(error) {
+/** `reconnecting`: this input was running and dropped out, so an absent device may still come back. */
+export function captureFailure(error, { reconnecting = false } = {}) {
+  if (reconnecting && error?.missing) return {retry:true, message:error.message+' Retrying…'}
   if (error?.retry === false) return {retry:false, message:error.message}
   if (error?.name === 'NotSupportedError') {
     return { retry:false, message:'Audio capture unavailable. Check your input or open the Mac app, then press Start Listening.' }

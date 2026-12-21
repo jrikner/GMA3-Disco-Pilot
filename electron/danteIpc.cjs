@@ -170,6 +170,11 @@ function registerDante(ipc, currentFrame) {
       if (!verify(route.channel,input.name) || route.secondChannel && !verify(route.secondChannel,input.secondName) ||
           receiver && !fresh.some(r=>r.kind==='receiver' && r.device===receiver.device && r.source===receiver.source && r.address===receiver.address)) {
         stopAudio(slot)
+        // Absent is not changed: during a reconnect the renderer may ask again until it is back.
+        const absent=(list,kind,want)=>want && !list.some(r=>r.kind===kind && r.device===want.device)
+        if (absent(fresh,'unicast',route) || absent(fresh,'receiver',receiver)) {
+          return {invalid:true,missing:true,error:route.device+' is not on the Dante network. Check its power and cable.'}
+        }
         return {invalid:true,error:'Transmitter or receiver changed. Scan again and reselect the source.'}
       }
       job.channels=fresh.filter(r=>r.kind==='unicast' && !r.disabled)
