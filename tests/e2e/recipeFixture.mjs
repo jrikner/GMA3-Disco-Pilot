@@ -63,6 +63,7 @@ export function simulateDesk({session,fixture}) {
     async oscSend({address,args}) {
       const cmd=args[0]
       window.calls.push({address,cmd})
+      if(window.unplugged) return {success:true}
       function invalid(reason) {
         window.bad.push(reason)
         return {success:false,error:reason}
@@ -70,7 +71,7 @@ export function simulateDesk({session,fixture}) {
       if(address!=='/cmd'||!cmd.startsWith('Lua "')) return invalid('Unexpected message '+cmd.slice(0,90))
       const ping=cmd.match(/p\('\/dp\/ping'\)\.\.p\(',ssss'\)\.\.p\('(\w+)'\)/)
       const read=cmd.match(/f\('[^']+',\d+,'(\w+)'/)
-      if(ping) reply('/dp/ping',ping[1],'2.5.1.1','false',fixture.dump.show)
+      if(ping) reply('/dp/ping',ping[1],'2.5.1.1','false',window.otherShow||fixture.dump.show)
       if(read) {
         const response=window.changedSequence && fixture.reviewCount
           ? JSON.stringify({...fixture.dump, seq:fixture.dump.seq.map(s=>s.no===window.changedSequence ? {...s,name:'Edited elsewhere'} : s)}).match(/.{1,1200}/g)
@@ -100,10 +101,11 @@ export function simulateDesk({session,fixture}) {
           return {success:true}
         }
         if(key && source.includes('DPLease=lease')) {
-          if(!closed || !fixture.dump.seq.every(s=>source.includes('digests['+s.no+']'))) return invalid('No recipe proof')
+          if((!closed && !source.includes("DPLease.may('"+lease+"')")) || !fixture.dump.seq.every(s=>source.includes('digests['+s.no+']'))) return invalid('No recipe proof')
           // A desk whose lease was never confirmed in time expires by itself, so it stays closed here.
           if(window.stallArm){ window.stallArm=false; await new Promise(resolve=>setTimeout(resolve,12300)); reply('/dp/result',id,'true','OK'); return {success:true} }
           if(window.delayArm){ window.lateReply=()=>reply('/dp/result',id,'true','OK'); return {success:true} }
+          if(window.releasing-->0) { reply('/dp/result',id,'false','Another controller has playback or is still releasing'); return {success:true} }
           lease=key[1];closed=false
           window.events.push('armed')
         } else if(op && op[2]===lease && closed===(op[1]==='check')) window.events.push(op[1])

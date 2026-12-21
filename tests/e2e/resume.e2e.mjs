@@ -1,0 +1,64 @@
+/** Muted local-only check of losing the console while live. Build first with npx vite build. */
+import assert from 'node:assert/strict'
+import { recipeFixture, simulateDesk, testRenderer } from './recipeFixture.mjs'
+
+const session = {
+  name: 'Resume', show: { positionPreset: '2.1' },
+  fixtureGroups: [{ id: 'one', fixtureType: 'Moving head', maGroupName: 'Heads', attributes: { rgb: true, pt: true } }],
+  tonightContexts: ['edm'], actions: {},
+}
+const fixture = recipeFixture(session, 'rehearsal')
+const { page, start, close } = await testRenderer(process.argv[2])
+try {
+  page.setDefaultTimeout(7500)
+  await page.addInitScript(simulateDesk, { session, fixture })
+  const button = name => page.getByRole('button', { name, exact: true })
+  const reads = () => page.evaluate(() => window.calls.filter(c => /f\('[^']+',\d+,'\w+'/.test(c.cmd)).length)
+  const lose = async () => {
+    await page.evaluate(() => { window.unplugged = true })
+    await button('Resume show').waitFor({ timeout: 20000 })
+    await page.waitForTimeout(400)
+  }
+  await start()
+  await button('Rehearse Resume').click()
+  await button('Verify Console').click()
+  await page.waitForSelector('button:enabled:text-is("ARM")')
+  await button('ARM').click()
+  await button('DISARM').waitFor()
+  await lose()
+
+  // Nothing comes back by itself, and a press while the desk is still away changes nothing.
+  await page.evaluate(() => { window.unplugged = false; window.events.length = 0 })
+  await page.waitForTimeout(3500)
+  assert.deepEqual(await page.evaluate(() => window.events), [])
+  await page.evaluate(() => { window.unplugged = true })
+  await button('Resume show').click()
+  await page.getByText(/no answer to/).first().waitFor()
+  await button('I checked the console').waitFor()
+
+  // One press: no second read of the show, waits for the desk to finish its own release, whole look sent.
+  const before = await reads()
+  await page.evaluate(() => { window.unplugged = false; window.releasing = 2 })
+  const at = Date.now()
+  await button('Resume show').click()
+  await button('DISARM').waitFor()
+  console.log('Resume took', Date.now() - at, 'ms')
+  assert.equal(await reads(), before)
+  await page.waitForFunction(() => window.events.some(e => e.startsWith('Goto Sequence')))
+  assert.equal(await button('Resume show').count(), 0)
+
+  // Another show on the desk: refused.
+  await lose()
+  await page.evaluate(() => { window.unplugged = false; window.otherShow = 'Other' ; window.events.length = 0 })
+  await button('Resume show').click()
+  await page.getByText(/Console show changed/).first().waitFor()
+  assert.deepEqual(await page.evaluate(() => window.events), [])
+  assert.equal(await button('DISARM').count(), 0)
+  await button('I checked the console').click()
+  await button('Resume show').waitFor({ state: 'detached' })
+  assert.deepEqual(await page.evaluate(() => window.bad), [])
+  console.log('Resume after a dropout passed')
+} catch (error) {
+  console.error((await page.locator('body').innerText()).slice(0, 1500), await page.evaluate(() => [window.bad, window.events.slice(-10)]))
+  throw error
+} finally { await close() }

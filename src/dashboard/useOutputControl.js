@@ -17,6 +17,7 @@ const READ_LIMIT_MS = 25000
 const ARM_LIMIT_MS = 12000
 // ARM right after Verify reuses that read. The desk script still proves every object it will play.
 export const REUSE_READ_MS = 60000
+const RELEASING = /still releasing/
 
 function disarm(reason, lost = false) {
   output.disarm(reason, lost)
@@ -41,6 +42,7 @@ export default function useOutputControl(plan, session, osc) {
     return recipeProblem(plan) || programProblem(plan, session)
   }, [plan, session, example])
   const held = state.pending.length > 0 || state.interrupted
+  const canResume = state.resumable && state.interrupted && !state.draining && !state.listening && !blocked
 
   useEffect(() => {
     return () => { generation.current++ }
@@ -95,12 +97,13 @@ export default function useOutputControl(plan, session, osc) {
     return () => watch.stop()
   }, [blocked, state.verified, state.connection, state.show, matched, connection, device.building])
 
-  const verify = async (arm = false) => {
+  // After a dropout one press checks the show, proves every object on the desk and brings the look back.
+  const verify = async (arm = false, resume = false) => {
     const live = getOutputState()
     if (useStore.getState().beforeExample) return
     if (blocked) return disarm(blocked)
-    if (busy || held || armed || device.building || device.connecting || live.listening || live.mode === 'armed') return
-    if (arm && (!live.verified || live.mode !== 'disarmed' || !output.fresh())) return
+    if (busy || (resume ? !canResume : held) || armed || device.building || device.connecting || live.listening || live.mode === 'armed') return
+    if (arm && !resume && (!live.verified || live.mode !== 'disarmed' || !output.fresh())) return
     // A reply may be buffered while the renderer sleeps or the send IPC
     // stalls. Do not restart the permission clock on a delayed completion.
     const limit = arm ? ARM_LIMIT_MS : READ_LIMIT_MS
@@ -135,13 +138,13 @@ export default function useOutputControl(plan, session, osc) {
       useStore.getState().updateOsc({ ready: true, reachable: ping.success, lastError: ping.error || null })
       if (!ping.success) throw new Error(ping.error || 'No reply from the console.')
       if (!ping.show || ping.preview) throw new Error('Leave Preview and check the console show name.')
-      if (arm && (key !== state.connection || state.show !== ping.show)) throw new Error('Console show changed. Verify again.')
+      if (arm && (state.show !== ping.show || (resume ? !state.connection.startsWith(consoleKey(connected) + '#') : key !== state.connection))) throw new Error('Console show changed. Verify again.')
       const targets = planTargets(plan)
       const fullTargets = verificationTargets(plan)
       const numbers = targets.sequences.map(t => t.no)
       const known = lastRead.current
-      const reuse = arm && known && known.key === key && known.plan === plan && known.session === session &&
-        known.dump.show === ping.show && performance.now() - known.at < REUSE_READ_MS
+      const reuse = arm && known && known.plan === plan && known.session === session && known.dump.show === ping.show &&
+        (resume ? known.console === consoleKey(connected) : known.key === key && performance.now() - known.at < REUSE_READ_MS)
       const readAt = performance.now()
       const result = reuse ? { success: true, dump: known.dump } : await importShow(readRange(fullTargets))
       requireFreshRead()
@@ -159,7 +162,7 @@ export default function useOutputControl(plan, session, osc) {
       const problems = inventoryProblems(session.buildInventory, consoleKey(connected), dump, fullTargets)
       if (problems.length) throw new Error(problems[0])
       if (!reuse) {
-        lastRead.current = { key, plan, session, dump, at: readAt }
+        lastRead.current = { key, console: consoleKey(connected), plan, session, dump, at: readAt }
         // The read may have taken a while: confirm the show and Preview state as they are now.
         const after = await pingConsole()
         requireFreshRead()
@@ -168,9 +171,20 @@ export default function useOutputControl(plan, session, osc) {
       }
       requireFreshRead()
       if (arm) {
-        await prepareLease(numbers, ping.show, valid, playbackProof(session.buildInventory,plan), plan.sequences.base)
+        for (;;) {
+          try {
+            await prepareLease(numbers, ping.show, valid, playbackProof(session.buildInventory,plan), plan.sequences.base)
+            break
+          } catch (error) {
+            // The desk ran out of time by itself and is fading out: that takes about a second.
+            requireFreshRead()
+            if (!resume || !valid() || !RELEASING.test(error.message)) throw error
+            await new Promise(done => setTimeout(done, 300))
+          }
+        }
         requireFreshRead()
         if (!valid()) return
+        if (resume) output.acknowledge()
       }
       recordVerified(consoleKey(connected), targets)
       requireFreshRead()
@@ -190,6 +204,7 @@ export default function useOutputControl(plan, session, osc) {
   }
 
   return {
+    canResume, resume: () => verify(true, true),
     state, armed, rehearsal, held, busy, example, listening: state.listening,
     blocked, canArm: !blocked && !state.listening && state.verified && matched && state.connection === connection && gateStatus(currentGate()).ok,
     verify, disarm,

@@ -480,7 +480,9 @@ export default function Dashboard() {
             {outputState.problem && <div>{outputState.problem}</div>}
             Output interrupted. Check the original console and turn off any remaining effects manually.
             {outputState.pending.length > 0 && <strong> Check {outputState.pending.join(', ')}.</strong>}
-            <button className={styles.btnSmall} onClick={() => output.acknowledge()}>I checked the console</button>
+            {control.canResume && <button className={`${styles.btnSmall} ${styles.btnAccent}`} disabled={busy} onClick={control.resume}
+              title="Check the show and its objects again, then send the current look">{busy ? 'Checking console…' : 'Resume show'}</button>}
+            <button className={styles.btnSmall} disabled={busy} onClick={() => output.acknowledge()}>I checked the console</button>
           </>}
         </div>
       )}

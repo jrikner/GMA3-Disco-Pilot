@@ -16,8 +16,10 @@ const RENEW_TIMEOUT_MS=600
 // the captured pool, sequence handles and names still identify what is playing.
 // While the desk is in Preview the command line may act on the preview playback, so nothing is
 // started and an Off waits. The captured sequence itself is taken to 0 through its object at once.
-export function leaseSource(id,numbers,show,proof='',{host,first}={}) {
-  if(!/^\w+$/.test(id)||!numbers.length||numbers.some(n=>!Number.isSafeInteger(n)||n<=0)) throw Error('Invalid playback lease')
+// `previous` is this app's own last lease. After a dropout the new one takes its running layers over
+// without a gap: anything timed goes off, and so does a sequence that is no longer the same object.
+export function leaseSource(id,numbers,show,proof='',{host,first,previous=''}={}) {
+  if(!/^\w+$/.test(id)||!/^\w*$/.test(previous)||!numbers.length||numbers.some(n=>!Number.isSafeInteger(n)||n<=0)) throw Error('Invalid playback lease')
   if(host!=null && !/^\d+(?:\.\d+){3}$/.test(host)) throw Error('Check reply route.')
   return `
     local clock=require('socket').gettime
@@ -26,19 +28,21 @@ export function leaseSource(id,numbers,show,proof='',{host,first}={}) {
     local function live() return DataPool()==pool and Programmer():Parent().Name=='Normal' end
     local function valid() return live() and named() end
     assert(valid(),'Show or programmer changed')
-    assert(not DPLease or DPLease.closed and DPLease.ready(),'Another controller has playback or is still releasing')
+    local function free() return not DPLease or DPLease.closed and DPLease.ready() or DPLease.may and DPLease.may('${previous}') end
+    assert(free(),'Another controller has playback or is still releasing')
     local targets,active,masters,digests,names={},{},{},{},{}
     for _,n in ipairs({${numbers.join(',')}}) do targets[n]=assert(pool.Sequences[n]) names[n]=targets[n].Name end
     local movement,dimmer=nil,nil
     ${proof}
     assert(valid(),'Show or programmer changed')
-    assert(not DPLease or DPLease.closed and DPLease.ready(),'Another controller has playback or is still releasing')
+    assert(free(),'Another controller has playback or is still releasing')
     for n,obj in pairs(targets) do assert(pool.Sequences[n]==obj,'Sequence '..n..' was replaced') end
     local key='${id}'
     local deadline=clock()+${LEASE_SECONDS}
     local lease={}
     local function own(n) return valid() and targets[n] and pool.Sequences[n]==targets[n] end
     local pending={}
+    local halt
     local function kept(n)
       if not named() and DataPool()~=pool then return false end
       local ok,same=pcall(function() return pool.Sequences[n]==targets[n] and targets[n].Name==names[n] end)
@@ -78,6 +82,16 @@ export function leaseSource(id,numbers,show,proof='',{host,first}={}) {
       lease.closed=true
       for n,t in pairs(active) do pending[n]=true release(n,t,false) end
     end
+    function lease.may(k) return k==key and not lease.closed end
+    function lease.hand(same)
+      lease.closed=true
+      local out={}
+      for n,t in pairs(active) do
+        if t==0 and kept(n) and same[n]==targets[n] then out[n]=0 else halt(n) end
+      end
+      active={}
+      return out
+    end
     function lease.ready()
       if next(pending) then return false end
       if not next(active) then return true end
@@ -92,7 +106,7 @@ export function leaseSource(id,numbers,show,proof='',{host,first}={}) {
       assert(lease.ready(),'Playback release unresolved. Check the original console.')
       for n in pairs(active) do assert(kept(n),'Replaced Sequence '..n) end
     end
-    local function halt(n)
+    function halt(n)
       if off(n) then active[n]=nil return end
       if active[n] then active[n]=clock() end
       shade(n)
@@ -177,6 +191,7 @@ export function leaseSource(id,numbers,show,proof='',{host,first}={}) {
         end
       end
     end
+    if DPLease and DPLease.may and DPLease.may('${previous}') then active=DPLease.hand(targets) end
     tick() DPLease=lease
   `
 }
@@ -219,7 +234,7 @@ export function playbackProof(inventory,plan) {
 }
 export async function prepareLease(numbers,show,current,proof,first) {
   const id=crypto.randomUUID().replaceAll('-','')
-  await deskRequest(host=>leaseSource(id,numbers,show,proof,{host,first}),{current,sliced:true,timeoutMs:ARM_TIMEOUT_MS})
+  await deskRequest(host=>leaseSource(id,numbers,show,proof,{host,first,previous:currentLease||''}),{current,sliced:true,timeoutMs:ARM_TIMEOUT_MS})
   // The desk clock started when the script ran, before its reply. The first renewal follows within one heartbeat.
   renewedAt=clock()
   currentLease=id

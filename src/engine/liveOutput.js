@@ -69,6 +69,7 @@ export function createLiveOutput({
   let state = {
     mode: 'rehearsal', listening: false, commands: [], pending: [], problem: '', interrupted: Boolean(marker),
     show: '', connection: '', draining: false, verified: false, recovery, deskPreview: false,
+    resumable: false, // armed output was lost, and nobody has acknowledged it yet
   }
   const publish = patch => {
     state = { ...state, ...patch }
@@ -167,6 +168,7 @@ export function createLiveOutput({
     publish({
       mode: 'disarmed', listening: state.listening || takingOver, verified: false, deskPreview: false,
       problem, interrupted: state.interrupted || (lost && (wasArmed || pending.size > 0)),
+      resumable: state.resumable || (lost && wasArmed),
     })
     if (release) {
       updatePending()
@@ -389,7 +391,7 @@ export function createLiveOutput({
       if (state.mode === 'armed' || state.draining || !forgetMarker(true)) return
       queue.clear()
       pending.clear()
-      publish({ interrupted: false, problem: '', verified: false })
+      publish({ interrupted: false, problem: '', verified: false, resumable: false })
       updatePending()
     },
     clearQueue() {
