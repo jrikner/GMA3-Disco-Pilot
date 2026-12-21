@@ -91,6 +91,12 @@ try {
   await toggle('Flash and White').locator('xpath=..').click()
   assert.ok(await button('All White').isEnabled())
 
+  await page.keyboard.press('w')
+  await lit('End All White').waitFor()
+  await toggle('Flash and White').locator('xpath=..').click()
+  await lit('End All White').waitFor({ state: 'detached' })
+  await toggle('Flash and White').locator('xpath=..').click()
+
   // BUG-050: eighth notes at 128 BPM read as 128, not as a speed the desk cannot reach.
   await page.evaluate(() => {
     const now = Date.now
