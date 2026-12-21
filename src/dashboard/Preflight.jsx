@@ -1,6 +1,8 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { output } from '../engine/show.js'
 import { getStatus, cmdAddress } from '../osc/client.js'
+import { measureLink, noGoReasons } from '../ma3/selfTest.js'
+import { recordEvent } from './recorder.js'
 import useStore from '../store/appState.js'
 
 export default function Preflight({session, control, showLocked}) {
@@ -33,12 +35,39 @@ export default function Preflight({session, control, showLocked}) {
     ['Effects',interrupted ? 'blocked':pending.length ? 'warning':'pass',pending.join(', ') || 'No pending releases'],
     ['Recovery storage',interrupted || /storage/i.test(problem) ? 'blocked':control.armed ? 'pass':'unknown',control.armed ? 'Marker saved at ARM':'Checked on ARM'],
   ]
+  const [test, setTest] = useState(null)
+  const run = useRef(0)
+  const latest = useRef(rows)
+  latest.current = rows
+  useEffect(() => () => { run.current++ }, [])
+  async function selfTest() {
+    const id = ++run.current
+    const mine = () => id === run.current
+    setTest({ running: true, sent: 0, total: 120, lost: 0, worstMs: 0 })
+    const link = await measureLink({ stopped: () => !mine(), onProgress: progress => { if (mine()) setTest({ running: true, ...progress }) } })
+    if (!mine()) return
+    const reasons = noGoReasons(link, latest.current)
+    setTest({ ...link, reasons, at: Date.now() })
+    recordEvent({ type: 'selfTest', reason: (reasons.length ? 'No go · ' + reasons.join(' · ') : 'Go') + ` · ${link.answered} of ${link.sent} replies · worst ${link.worstMs} ms` })
+  }
   return <>
     <h3>Show preflight</h3>
     <p> {control.armed ? 'Output is armed. Use DISARM to stop sending.' : control.listening ? 'Desk control is active. Resume Preview to return to rehearsal.' : control.blocked || (control.canArm ? 'Console verified. ARM sends the current look.' : 'Use Verify Console on the playback screen to check the show and its targets.')}</p>
     <table><tbody>{rows.map(([name,status,detail]) => <tr key={name}>
       <th scope="row">{name}</th><td data-status={status}>{status}</td><td>{detail}</td>
     </tr>)}</tbody></table>
+    <div>
+      {test?.running
+        ? <button onClick={() => { run.current++; setTest(null) }}>Stop self-test</button>
+        : <button disabled={control.example || !socket.ready} onClick={selfTest}>Run 60 s self-test</button>}
+      {!test && <p>Measures lost and late replies from the desk for a minute, then combines them with the checks above. It changes nothing on the desk. Verify the console and start audio first.</p>}
+      {test?.running && <p role="status">{test.sent} of {test.total} pings sent · {test.lost} lost · slowest reply {test.worstMs} ms</p>}
+      {test?.reasons && <div role="status" data-self-test="">
+        <strong data-status={test.reasons.length ? 'blocked' : 'pass'}>{test.reasons.length ? 'NO GO' : 'GO'}</strong>
+        {' · '}{test.answered} of {test.sent} replies · slowest {test.worstMs} ms · {new Date(test.at).toLocaleTimeString()}
+        {test.reasons.length > 0 && <ul>{test.reasons.map(reason => <li key={reason}>{reason}</li>)}</ul>}
+      </div>}
+    </div>
     {problem && <p role="alert">{problem}</p>}
     <label><input type="checkbox" checked={Boolean(session.show?.holdOnLoss)} disabled={showLocked || control.armed || control.busy || control.held || control.example}
       onChange={e => updateShow({holdOnLoss:e.target.checked})}/> If this app or its connection is lost, keep Base, Colour and Position on</label>

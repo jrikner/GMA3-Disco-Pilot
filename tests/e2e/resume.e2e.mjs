@@ -27,6 +27,17 @@ try {
   await button('Close').click()
   await button('Verify Console').click()
   await page.waitForSelector('button:enabled:text-is("ARM")')
+  await button('Tools').click()
+  await button('System').click()
+  // FEAT-003: the self-test counts replies. SELF_TEST=1 waits out the full minute and reads the verdict.
+  await button('Run 60 s self-test').click()
+  await page.getByText(/^[3-9] of 120 pings sent · 0 lost/).waitFor()
+  if (process.env.SELF_TEST) {
+    await page.locator('[data-self-test]').waitFor({ timeout: 70000 })
+    console.log(await page.locator('[data-self-test]').innerText())
+    if (process.env.E2E_SHOTS) await page.screenshot({ path: process.env.E2E_SHOTS + '/selftest.png' })
+  } else await button('Stop self-test').click()
+  await button('Close').click()
   await page.getByText(/ARM sends · .+ · (phase|no night phase).* · auto flash (on|off) · auto strobe (on|off) · trims/).waitFor()
   if (process.env.E2E_SHOTS) await page.screenshot({ path: process.env.E2E_SHOTS + '/arm-line.png' })
   await button('ARM').click()

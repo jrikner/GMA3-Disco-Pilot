@@ -165,7 +165,7 @@ Start in Rehearsal. Open **Tools → Design → Compare synthetic passage** for 
 
 **Director cues** run for 16 seconds and offer Undo. A named signature uses the selected cue, requires Peak and has a two-minute cooldown. A later performance edit takes precedence over automatic restoration. Like and Dislike record explicit feedback. Enable local learning to count votes per cue. Review the highest positive score before selecting a suggestion. Export ratings separately. Reset ratings clears local scores and disables learning.
 
-**Tools → System** shows preflight and queue activity, including simulated dispatches in rehearsal. Lock setup disables the dashboard setup and console entry points and saving to setup. It permits performance changes. Take over at console disarms output. Ordinary looks can remain. Verify the original console separately. A healthy local queue or a saved recovery marker does not establish physical output.
+**Tools → System** shows preflight and queue activity, including simulated dispatches in rehearsal. **Run 60 s self-test** sends 120 harmless pings, then says GO or NO GO with every reason: lost or slow replies, Preview, audio, build and ownership checks. Verify the console and start audio first. Lock setup disables the dashboard setup and console entry points and saving to setup. It permits performance changes. Take over at console disarms output. Ordinary looks can remain. Verify the original console separately. A healthy local queue or a saved recovery marker does not establish physical output.
 
 ## Perform candidate · dinner, speeches and music
 
