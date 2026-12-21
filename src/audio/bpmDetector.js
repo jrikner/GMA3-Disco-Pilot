@@ -30,6 +30,7 @@ const BEAT_HISTORY_MAX = 90         // Increased from 60 for more stable estimat
 const SILENCE_THRESHOLD = 0.005     // RMS below this = silence
 const BPM_RESYNC_WINDOW_MS = 12000  // Increased from 10s for more history
 const MIN_ONSET_INTERVAL_MS = 220
+const MAX_ANALYSIS_RATE = 48000     // windows below are counted in samples and frames, tuned at 44.1 and 48 kHz
 
 // Spectral flux onset detection thresholds
 const FLUX_STDDEV_MULTIPLIER = 1.45  // Adaptive threshold on spectral-flux-like onset strength
@@ -62,6 +63,7 @@ let previousFrame = null
 let pendingSamples = []
 let connectedSourceNode = null
 let currentSampleRate = DEFAULT_SAMPLE_RATE
+let decimate = null
 const loadedWorkletContexts = new WeakSet()
 
 // Hop-rate tempo tracker state (sample clock)
@@ -163,7 +165,38 @@ function finishHop() {
   }
 }
 
+/** Bring 88.2 to 192 kHz audio down to 44.1 or 48 kHz: a windowed-sinc low-pass, then every nth sample. */
+export function createDecimator(factor) {
+  const half = 8 * factor
+  const taps = Float32Array.from({ length: 2 * half + 1 }, (_, i) => {
+    const x = i - half, cut = 0.9 / factor
+    const sinc = x ? Math.sin(Math.PI * cut * x) / (Math.PI * x) : cut
+    return sinc * (0.54 + 0.46 * Math.cos(Math.PI * x / half))
+  })
+  const gain = taps.reduce((a, b) => a + b, 0)
+  taps.forEach((_, i) => { taps[i] /= gain })
+  const line = new Float32Array(taps.length)
+  let at = 0, phase = 0
+  return samples => {
+    const out = new Float32Array(Math.floor((phase + samples.length) / factor))
+    let n = 0
+    for (const sample of samples) {
+      line[at] = sample
+      at = (at + 1) % line.length
+      if (++phase < factor) continue
+      phase = 0
+      let sum = 0
+      for (let i = 0, j = at; i < taps.length; i++) { sum += taps[i] * line[j]; if (++j === line.length) j = 0 }
+      out[n++] = sum
+    }
+    return out
+  }
+}
+
 function resetDetectorState(sampleRate, cb) {
+  const factor = sampleRate > MAX_ANALYSIS_RATE ? Math.ceil(sampleRate / MAX_ANALYSIS_RATE) : 1
+  decimate = factor > 1 ? createDecimator(factor) : null
+  sampleRate /= factor
   callback = cb
   onsetHistory = []
   silenceFrames = 0
@@ -270,11 +303,13 @@ export function stopBPMDetector() {
   pendingSamples = []
   connectedSourceNode = null
   currentSampleRate = DEFAULT_SAMPLE_RATE
+  decimate = null
   callback = null
 }
 
 function processChunk(chunk) {
   if (!chunk?.length) return
+  if (decimate) chunk = decimate(chunk)
 
   for (let i = 0; i < chunk.length; i++) {
     const sample = chunk[i]
