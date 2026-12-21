@@ -14,7 +14,7 @@ function portError(port, err) {
 }
 
 /** Resolves `{ success: true, server }` once listening, or `{ success: false, error }`. */
-function openReceive(port, { createServer, createSocket = dgram.createSocket, timeoutMs = 3000 }) {
+function openReceive(port, { createServer, createSocket = dgram.createSocket, timeoutMs = 3000, onBad = () => {} }) {
   return new Promise((resolve) => {
     const probe = createSocket({ type: 'udp4', reuseAddr: false })
     probe.once('error', (err) => {
@@ -24,6 +24,10 @@ function openReceive(port, { createServer, createSocket = dgram.createSocket, ti
     probe.once('listening', () => probe.close(() => {
       let server
       try { server = createServer(port) } catch (err) { resolve({ success: false, error: portError(port, err) }); return }
+      // Anything on the network can send junk to this port. node-osc reports a packet it cannot decode
+      // as an "error" event, which would end the main process if nobody listened.
+      let bad = 0
+      server.on('error', (err) => { onBad(++bad, err) })
       const timer = setTimeout(() => resolve({ success: false, error: `Reply port ${port} did not open.` }), timeoutMs)
       // ponytail: node-osc keeps its socket private; this is the only way to hear a bind that fails in
       // the moment between the probe and the server. Replace with a public error event if node-osc adds one.

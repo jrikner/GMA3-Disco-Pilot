@@ -408,7 +408,10 @@ async function startReceive(port) {
   if (oscServer && oscServerPort === port) return { success: true }
   closeOscServer()
   oscServerPort = null
-  const opened = await openReceive(port, { createServer: (p) => new Server(p, '0.0.0.0') })
+  const opened = await openReceive(port, {
+    createServer: (p) => new Server(p, '0.0.0.0'),
+    onBad: (n, err) => { if (n === 1 || n % 1000 === 0) console.warn(`Ignored ${n} unreadable packet(s) on reply port ${port}: ${err?.message}`) },
+  })
   if (!opened.success) return opened
   oscServer = opened.server
   oscServerPort = port

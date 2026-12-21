@@ -56,3 +56,18 @@ test('a second app on the same reply port is told the port is in use', async () 
   assert.equal(second.success, false)
   assert.match(second.error, /in use/)
 })
+
+test('unreadable packets on the reply port are counted and ignored, and real replies still arrive', async () => {
+  const { Server } = await import('node-osc')
+  const counts = [], got = []
+  const { success, server } = await openReceive(47913, { createServer: (p) => new Server(p, '127.0.0.1'), onBad: (n) => counts.push(n) })
+  assert.equal(success, true)
+  server.on('message', (m) => got.push(m))
+  const from = { address: '127.0.0.1', port: 1 }
+  for (const junk of ['hello', '', '/dp', '\0\0\0\0', '#bundle']) server._sock.emit('message', Buffer.from(junk), from)
+  const pad = (s) => s + '\0'.repeat(4 - s.length % 4)
+  server._sock.emit('message', Buffer.from(pad('/dp/ping') + pad(',s') + pad('t1')), from)
+  assert.ok(counts.length >= 1)
+  assert.deepEqual(got.at(-1), ['/dp/ping', 't1'])
+  await new Promise((resolve) => server.close(resolve))
+})
