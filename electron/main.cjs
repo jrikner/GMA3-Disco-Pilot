@@ -328,7 +328,10 @@ function createWindow() {
   mainWindow.webContents.on('did-start-loading', stopListening)
   mainWindow.webContents.on('render-process-gone', stopListening)
   mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
-  mainWindow.webContents.on('will-navigate', event => event.preventDefault())
+  // The crash screen reloads this page. Nothing may leave it.
+  mainWindow.webContents.on('will-navigate', event => {
+    if (event.url !== mainWindow.webContents.getURL()) event.preventDefault()
+  })
   mainWindow.webContents.on('did-finish-load', () => {
     sendMicrophonePermissionState()
   })
