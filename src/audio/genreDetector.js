@@ -828,7 +828,10 @@ export async function startGenreDetector(audioContext, cb) {
     }
   }
 
-  if (detectorStatus.reason !== 'ready') {
+  // Every start has its own callback. If audio was stopped or restarted during a wait, this one is over:
+  // going on would add a second analysis timer that nothing stops.
+  const over = () => callback !== cb
+  if (over() || detectorStatus.reason !== 'ready') {
     return null
   }
 
@@ -840,6 +843,7 @@ export async function startGenreDetector(audioContext, cb) {
     await audioContext.audioWorklet.addModule(GENRE_BUFFER_WORKLET_URL)
     loadedWorkletContexts.add(audioContext)
   }
+  if (over()) return null
 
   const processor = new AudioWorkletNode(audioContext, 'genre-buffer-processor', {
     numberOfInputs: 1,

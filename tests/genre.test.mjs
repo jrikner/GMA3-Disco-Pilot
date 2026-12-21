@@ -177,3 +177,25 @@ test('silence is never given a genre, and a long one empties the window', async 
   assert.equal(calls, before + 2)
   g.stopGenreDetector()
 })
+test('BUG-056: stopping while the genre module loads leaves no second analysis timer', async () => {
+  const g = await import('../src/audio/genreDetector.js')
+  g.useGenreModelForTest({ labels: ['Electronic---Techno'], predict: async () => [0.9] })
+  const running = new Set()
+  const { setInterval: set, clearInterval: clear } = globalThis.window
+  globalThis.window.setInterval = () => { const id = {}; running.add(id); return id }
+  globalThis.window.clearInterval = id => running.delete(id)
+  try {
+    let loaded
+    const context = { sampleRate: 48000, audioWorklet: { addModule: () => new Promise(resolve => { loaded = resolve }) } }
+    const first = g.startGenreDetector(context, () => {})
+    await new Promise(setImmediate)
+    g.stopGenreDetector()
+    const second = g.startGenreDetector({ ...context, audioWorklet: { addModule: async () => {} } }, () => {})
+    assert.ok(await second)
+    loaded()
+    assert.equal(await first, null)
+    assert.equal(running.size, 1)
+    g.stopGenreDetector()
+    assert.equal(running.size, 0)
+  } finally { Object.assign(globalThis.window, { setInterval: set, clearInterval: clear }) }
+})
