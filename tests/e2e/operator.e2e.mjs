@@ -47,6 +47,24 @@ try {
   await page.keyboard.press('Space')
   console.log('BUG-011 shortcuts passed')
 
+  // BUG-014: this run's choices survive Overview, and end when another setup opens.
+  await button('Band').click()
+  await button('Tools').click()
+  for (const name of ['No automatic flash', 'No automatic strobe']) await page.getByLabel(name, { exact: true }).check()
+  const apply = button('Apply')
+  if (await apply.count()) await apply.click()
+  await button('Close').click()
+  await phase().selectOption({ index: 2 })
+  await toggle('Automatic drops').locator('xpath=..').click()
+  const before14 = [await phase().inputValue(), await page.getByText(/Auto flash .* Auto strobe/).innerText()]
+  assert.match(before14[1], /flash off.*strobe off/)
+  await button('Overview').click()
+  await button('Rehearse Operator').click()
+  assert.deepEqual([await phase().inputValue(), await page.getByText(/Auto flash .* Auto strobe/).innerText()], before14)
+  assert.equal(await toggle('Automatic drops').isChecked(), false)
+  assert.equal(await button('Band').getAttribute('aria-pressed'), 'true')
+  console.log('BUG-014 run choices passed')
+
   // BUG-013: a drawing error while armed must not release the lights.
   const arm = async () => {
     await button('Verify Console').click()

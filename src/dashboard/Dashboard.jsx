@@ -136,7 +136,11 @@ export default function Dashboard() {
   const [genreFlash, setGenreFlash] = useState(false)
   const [showConsole, setShowConsole] = useState(false)
   const whiteOn = Boolean(engine.getState().white)
-  const [dropDetection, setDropDetection] = useState(true)
+  const [run] = useState(() => useStore.getState().run) // this run's choices from before a visit elsewhere
+  const kept = useRef(run)
+  const [dropDetection, setDropDetection] = useState(run?.dropDetection ?? true)
+  const dropsRef = useRef(dropDetection)
+  dropsRef.current = dropDetection
   const [, forceRender] = useState(0)
 
   // The library size the show was built with, so the engine never picks a cue that was not stored.
@@ -168,7 +172,8 @@ export default function Dashboard() {
   }, [plan, calibration])
 
   useEffect(() => {
-    engine.setPerformance(mergePerformance(DEFAULT_PERFORMANCE, session.performance))
+    engine.setPerformance(kept.current?.performance ?? mergePerformance(DEFAULT_PERFORMANCE, session.performance))
+    kept.current = null
     forceRender(n=>n+1)
   }, [plan, session.performance])
 
@@ -193,6 +198,7 @@ export default function Dashboard() {
       forceRender(n => n + 1)
     })
     engine.setListening(output.getState().listening)
+    if (run) engine.setPhase(run.phase)
     engine.start()
     const beforeUnload = event => {
       const current = output.getState()
@@ -209,6 +215,8 @@ export default function Dashboard() {
       off()
       clearTimeout(dropTimer)
       clearTimeout(genreTimer)
+      const { performance, phase } = engine.getState()
+      useStore.getState().setRun({ performance, phase, dropDetection: dropsRef.current })
       output.disarm()
       engine.stop()
       engine.resetSession()
