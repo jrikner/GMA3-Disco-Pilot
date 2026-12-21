@@ -1411,3 +1411,28 @@ test('a drop after a drumless build fires once its drums appear within a bar, an
   const late = run(30)
   assert.equal(late.events, 0, 'more than a bar late is not this drop')
 })
+
+test('Downbeat restarts the running effects just before the next 1, and nothing else', () => {
+  const { engine, take, advance } = rig()
+  engine.start(); engine.onGenre('edm'); engine.setManualBpm(120)
+  for (let i = 0; i < 40; i++) { advance(93); engine.onFrame(frame({ bpm: 120, lowBandEnergy: 0.5, rms: 0.3, tempoConfidence: 0.9 })) }
+  engine.triggerDrop(); advance(9000)
+  engine.onFrame(frame({ bpm: 120, lowBandEnergy: 0.5, rms: 0.3, tempoConfidence: 0.9 }))
+  const running = Object.entries(engine.getState().active).filter(([k, on]) => on && ['dimmer', 'movement'].includes(k)).map(([k]) => k)
+  assert.ok(running.length, 'something to restart')
+  take()
+  engine.downbeat()
+  advance(1939); assert.deepEqual(take(), [])
+  assert.equal(engine.getState().downbeatPending, true)
+  advance(1)
+  const sent = take()
+  for (const key of running) assert.equal(sent.filter(c => c.startsWith(`Goto Sequence ${plan.sequences[key]} Cue`)).length, 1, key + ': ' + sent)
+  assert.ok(sent.every(c => running.some(key => c.includes(`Sequence ${plan.sequences[key]}`))), String(sent))
+  assert.ok(!sent.some(c => / Fade (?!0$)/.test(c)), String(sent))
+  assert.equal(engine.getState().downbeatPending, false)
+
+  engine.downbeat(); engine.setBlackout(true); take(); advance(3000)
+  assert.deepEqual(take(), [], 'blackout cancels it')
+  engine.setBlackout(false); engine.downbeat(); engine.setListening(true); take(); advance(3000)
+  assert.deepEqual(take(), [], 'Take Over cancels it')
+})

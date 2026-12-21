@@ -53,6 +53,9 @@ const UNSURE_MIN_ONSETS = 6
 const DROP_PULSE_BEATS = 16
 // The drum detector needs about four hits, so a build without drums proves its drop up to a bar late.
 const DROP_WAIT_BEATS = 4
+// Downbeat: how much before the next "1" the restart leaves, for the send queue, the network and the desk.
+// ponytail: estimated, never measured on a console. Raise it if effects land late, lower it if early.
+const DOWNBEAT_LEAD_MS = 60
 const HIT_MIN_MS = 180
 // ponytail: a running strobe is re-checked at the frame rate by its own timer; an exact deadline timer if this ever costs
 const STROBE_CHECK_MS = 100
@@ -116,6 +119,7 @@ export function createLightingEngine({
     restraint: initialRestraint(),
     restraintReason: '',
     dropAllowed: false,
+    downbeatAt: null, // the next "1" the running effects restart on
     dropWaitUntil: null, // a detected drop waiting for its drums
     softDrop: false,
     strobeUntil: 0,
@@ -451,7 +455,7 @@ export function createLightingEngine({
   }
 
   /** Send the layer commands that differ from what was sent; `force` sends them all. */
-  function applyLayers({ force = false, fade = null, startStrobe = false, manual = false } = {}) {
+  function applyLayers({ force = false, fade = null, startStrobe = false, manual = false, restart = false } = {}) {
     if (!plan || state.blackout || !state.running) return
     if (!state.identity) newSong('start')
     const seq = plan.sequences
@@ -515,8 +519,10 @@ export function createLightingEngine({
     const seconds = (beats) => Math.round((beats * beatMs()) / 100) / 10
     // onto a drop: a snap; into a breakdown: a slower fade down; otherwise a short crossfade
     const transition = entering && (section === 'drop' || section === 'breakdown') ? fades[section] : null
-    const movementFade = seconds(transition ?? fades.movement)
-    const dimmerFade = seconds(transition ?? fades.dimmer)
+    const movementFade = restart ? 0 : seconds(transition ?? fades.movement)
+    const dimmerFade = restart ? 0 : seconds(transition ?? fades.dimmer)
+    // The same cues again from their start. grandMA3 restarts a running phaser on Goto.
+    if (restart) for (const key of ['dimmer', 'movement']) if (state.active[key]) state.layerSent[key] = null
 
     // Movement runs on its temp fader, whose level is its size (owner: temp 50 swings half as far). On onPC
     // 2.5.1.1 a temp above 0 started the sequence and 0 stopped it, so the temp alone switches it on and off;
@@ -703,6 +709,27 @@ export function createLightingEngine({
     return true
   }
 
+  let downbeatTimer = null
+  function cancelDownbeat() {
+    if (downbeatTimer != null) clearTimer(downbeatTimer)
+    downbeatTimer = state.downbeatAt = null
+  }
+
+  /** Pressed on a "1": restart the running dimmer and movement effects on the next one, one bar later. */
+  function downbeat() {
+    cancelDownbeat()
+    if (!plan || !state.running || state.blackout || state.listening) return false
+    const wait = 4 * beatMs()
+    state.downbeatAt = now() + wait
+    downbeatTimer = setTimer(() => {
+      cancelDownbeat()
+      applyLayers({ restart: true })
+      onEvent({ type: 'decision', reason: 'Effects restarted on the downbeat' })
+    }, wait - DOWNBEAT_LEAD_MS)
+    onEvent({ type: 'decision', reason: 'Downbeat set. Effects restart on the next 1.' })
+    return true
+  }
+
   // ── Public API ──────────────────────────────────────────────────────────────
 
   return {
@@ -743,6 +770,7 @@ export function createLightingEngine({
 
     stop() {
       state.running = false
+      cancelDownbeat()
       state.program = state.alternateFor = state.colourChoice = null
       cancelDrop()
       // The look stays on the console, but a strobe or flash has no end once its timer is gone.
@@ -784,6 +812,7 @@ export function createLightingEngine({
       state.listening = next
       state.program = null
       if (!next) return
+      cancelDownbeat()
       cancelDrop()
       setSequence('hit', false)
       setSequence('strobe', false)
@@ -1038,6 +1067,7 @@ export function createLightingEngine({
     },
     useSavedLook() { state.alternateFor = null },
     triggerDrop: () => triggerDrop(),
+    downbeat,
     triggerAccent: () => !state.listening && state.running && !state.blackout && !state.white && hitTimer == null && flashHit(),
 
     setHold(on) {
@@ -1102,6 +1132,7 @@ export function createLightingEngine({
       if (next) {
         state.blackout = true
         state.program = null
+        cancelDownbeat()
         cancelDrop()
         if (hitTimer != null) { clearTimer(hitTimer); hitTimer = null }
         if (strobeTimer != null) { clearTimer(strobeTimer); strobeTimer = null }
@@ -1122,6 +1153,7 @@ export function createLightingEngine({
         effectiveTrims: state.effectiveTrims,
         tempoSource: tempoSource(),
         beatInBar: state.beatInBar,
+        downbeatPending: state.downbeatAt != null,
         white: state.white,
         hold: state.hold,
         restraintReason: state.restraintReason,

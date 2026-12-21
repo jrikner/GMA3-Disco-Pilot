@@ -84,6 +84,7 @@ Check the bottom strip before you trigger a look. It shows the destination, outp
 | Space | Tap tempo |
 | 1–8 / 0 | Lock the numbered genre / return to automatic |
 | N / D | Next look / drop |
+| G | Downbeat: press on the 1, running dimmer and movement effects restart on the next 1 |
 | F / B | Freeze or resume input / toggle blackout |
 | R | Replay the preview or resend to the console when armed |
 
