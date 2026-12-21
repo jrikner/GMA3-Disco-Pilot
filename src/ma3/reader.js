@@ -57,8 +57,9 @@ end
 // Shared by readback, live validation, and the standalone removal macro.
 // Use property names, stable object addresses, children and actual phasers.
 // The digest detects edits. It is not proof of ownership without the receipt.
+// `rest`, if given, is called between properties so a caller in a coroutine can spread the work.
 export const contentLua = String.raw`
-local function content(o)
+local function content(o,rest)
   local a,b=2166136261,5381
   local function feed(v)
     local s=type(v)..':'..(type(v)=='number' and string.format('%.17g',v) or tostring(v))..string.char(0)
@@ -90,6 +91,7 @@ local function content(o)
       if not volatile[key] or key=='appearance' and o:GetClass()=='Layout' then
         feed(k) add(h:Get(k))
       end
+      if rest then rest() end
     end
     if class=='Preset' or class=='Part' then add(assert(GetPresetData(h,false,false))) end
     local children=h:Children()

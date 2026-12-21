@@ -9,6 +9,8 @@ const RENEW_TIMEOUT_MS=600
 // A recurring desk timer exists only while a lease is in force. Each sequence
 // must still be the handle captured during ARM. Timed events have a separate
 // deadline, independent of the heartbeat and any future packets.
+// Contents are proved once at ARM. After that each command checks only the handle, and the contents are
+// read again one sequence at a time in slices of a few milliseconds.
 // The show name must match to start anything. It is not needed to stop: after Save As
 // the captured pool, sequence handles and names still identify what is playing.
 // While the desk is in Preview the command line may act on the preview playback, so nothing is
@@ -91,6 +93,24 @@ export function leaseSource(id,numbers,show,proof='',{host,first}={}) {
       if active[n] then active[n]=clock() end
       shade(n)
     end
+    local queue,queued,checking,checkAt,sliced={},0,nil,clock()+1,0
+    for n in pairs(digests) do queue[#queue+1]=n end
+    local function inspect()
+      if #queue==0 or clock()<checkAt or not valid() then return end
+      if not checking then
+        queued=queued%#queue+1
+        local n=queue[queued]
+        checking={n=n,co=coroutine.create(function() return content(targets[n],function() if clock()-sliced>0.004 then coroutine.yield() end end) end)}
+      end
+      sliced=clock()
+      local n=checking.n
+      if not own(n) then lease.stop(key) return end
+      local ok,digest=coroutine.resume(checking.co)
+      if ok and coroutine.status(checking.co)~='dead' then return end
+      checking=nil
+      checkAt=clock()+1
+      if not ok or digest~=digests[n] then lease.stop(key) end
+    end
     local reported=true
     local function report()
       local now=Programmer():Parent().Name=='Normal'
@@ -110,6 +130,8 @@ export function leaseSource(id,numbers,show,proof='',{host,first}={}) {
           halt(n)
         end
       end
+      inspect()
+      if lease.closed then return end
       Timer(tick,0.025,1)
     end
     function lease.renew(k)
@@ -133,7 +155,7 @@ export function leaseSource(id,numbers,show,proof='',{host,first}={}) {
         if m and m.obj==ShowData().Masters.Speed[-n] and m.name==m.obj.Name then Cmd(c) else lease.stop(key) end
         return
       end
-      if not own(n) or (digests[n] and content(targets[n])~=digests[n]) then lease.stop(key) return end
+      if not own(n) then lease.stop(key) return end
       if c:match('^Off ') then
         if Cmd(c)=='OK' then active[n]=nil end
       else
