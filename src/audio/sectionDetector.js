@@ -68,7 +68,7 @@ const ARM_FRAMES = 2      // fitted: ...this many frames running (one frame alon
 const ARM_JUMP = 2        // ...the first of them this many times the raw bass of the PRE_S before...
 const PRE_S = 0.5
 const PRE_MAX = 0.4       // fitted: ...which was under this share of the reference (the bass was really away) is the drop
-const LOUD = 0.85         // fitted: and every drop is a loud moment: the frame's rms this share of the loudness reference
+const LOUD = 0.85         // fitted: and every drop is a loud moment: the frame's rms (out of a build, the last beat's loudest) this share of the loudness reference
 const DROP_FALL = 0.8     // fitted: a drop ends (verse) when the slow loudness stays under this share of that reference...
 const FALL_BARS = 2       // ...this long; or when the bass leaves (breakdown)
 // ponytail: the engine tests expect a drop to end after 16 bars; the loudness rule alone would hold
@@ -107,6 +107,7 @@ export function createSectionDetector() {
   let section = 'breakdown', heard = false, start = null, quietSince = null, since = null, awaySince = null, qMin = Infinity, presentSince = null, backSince = null, stepSince = null
   const levels = [] // [ms, flux, slow bass], the last RISE_S seconds
   const lows = [] // [ms, raw bass], the last PRE_S
+  const peaks = [] // [ms, rms], the last beat
   let run = 0, pre = Infinity, runLow = 0
   let loud = 0, risingSince = null, fallingSince = null, softSince = null, buildStart = null, progress = 0
   let dropConfirmed = false, dropStrength = 0
@@ -133,7 +134,12 @@ export function createSectionDetector() {
     const warm = now - start >= WARM_S * 1000
     ref = warm ? bassRef(slow) : (ref || slow)
     loudRef = warm ? loudnessRef(loud) : 0
-    const full = rms >= LOUD * loudRef // a loud moment (before the reference exists, anything is)
+    // A loud moment (before the reference exists, anything is). Out of a build the strongest frame of the
+    // last beat counts, since one ~90 ms frame may fall between two kicks. Elsewhere that only added false
+    // drops on 44 real tracks, so there the frame itself must be loud.
+    peaks.push([now, rms])
+    while (now - peaks[0][0] > bar / 4) peaks.shift()
+    const full = (section === 'build' ? Math.max(...peaks.map(([, level]) => level)) : rms) >= LOUD * loudRef
     since ??= now
     levels.push([now, flux, slow])
     while (levels.length > 1 && now - levels[1][0] >= RISE_S * 1000) levels.shift()

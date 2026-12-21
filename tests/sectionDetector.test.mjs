@@ -203,3 +203,16 @@ test('a level far below the reference for 3 s is a breakdown, regardless of the 
   assert.ok(breakdown && breakdown.t >= quietAt + 3 && breakdown.t <= quietAt + 3 + 2 * FRAME_MS / 1000, JSON.stringify(changes))
   assert.ok(breakdown.t - verse.t < 2 * BAR_S, 'inside the dwell')
 })
+
+test('a drop out of a build does not depend on where the ~90 ms frames fall between the kicks', () => {
+  for (let phase = 0; phase < 5; phase++) {
+    // in a groove only every fifth frame holds a whole kick; the others fall in the gaps
+    const frames = planted().map((f, i) => {
+      const groove = f.nowMs >= 46000 || (f.nowMs >= 8000 && f.nowMs < 30000), kick = i % 5 === phase
+      return groove ? { ...f, rms: kick ? 0.6 : 0.12, lowBandEnergy: kick ? 1.2 : 0.74 } : f
+    })
+    const drops = run(frames).changes.filter((c) => c.section === 'drop')
+    assert.equal(drops.length, 1, `phase ${phase}`)
+    assert.ok(drops[0].t >= 46 && drops[0].t < 47, `phase ${phase} at ${drops[0].t}`)
+  }
+})
