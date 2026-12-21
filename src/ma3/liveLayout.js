@@ -243,6 +243,9 @@ function luaTiles(available) {
   return `{${rows.join(',')}}`
 }
 
+// `current()`: between refreshes the checked layout stays valid while every handle still points at the same objects.
+// Contents are read in full on pairing and before removal, and per changed tile before it is painted: reading all of
+// them on every 1.5 s refresh cost 47 hashes with nothing changed. No comments inside: it goes out as one command line.
 const PLUGIN_LUA = String.raw`
 ${ownershipLua}
 local HOST, PORT = '@HOST@', @PORT@
@@ -386,8 +389,24 @@ local function find()
     assert(number(found.macros[i]) == (t[3] == '' and M or nextMacro) and number(found.apps[i]) == A + i - 1, 'Tile assignment changed: ' .. t[1])
   end
   assert(verified('Layout',number(layout),layout),'Layout content changed')
-  found.L, found.M, found.A = number(layout), M, A
+  found.L, found.M, found.A, found.checked = number(layout), M, A, true
   return found
+end
+
+local cached
+local function current()
+  local f = cached
+  local ok = f and IsObjectValid(f.layout) and f.layout.Name == LAYOUT_NAME and number(f.layout) == f.L
+  local kids = ok and f.layout:Children()
+  ok = ok and rawlen(kids) == rawlen(TILES)
+  if ok then
+    for i in ipairs(TILES) do
+      local e,a,m = f.elements[i],f.apps[i],f.macros[i]
+      if not (IsObjectValid(e) and IsObjectValid(a) and IsObjectValid(m) and handle(e.APPEARANCE) == a and handle(e.OBJECT) == m) then ok = false break end
+    end
+  end
+  if not ok then cached = find() end
+  return cached
 end
 
 local function paint(found, i, color, text)
@@ -395,6 +414,8 @@ local function paint(found, i, color, text)
   if not text or text == '' then text = TILES[i][2] end
   if e.CUSTOMTEXTTEXT == text and tonumber(a.BACKR) == rgb[1] and tonumber(a.BACKG) == rgb[2] and tonumber(a.BACKB) == rgb[3] and tonumber(a.BACKALPHA) == 255 then return end
   assert(DPContext_@TOKEN@ and DPContext_@TOKEN@(),'Panel context changed')
+  if not found.checked then assert(verified('Layout',found.L,found.layout),'Layout content changed') found.checked = true end
+  assert(verified('Appearance',number(a),a),'Tile dependency changed: ' .. i)
   if e.CUSTOMTEXTTEXT ~= text then e.CUSTOMTEXTTEXT = text end
   if a.BACKR ~= rgb[1] then a.BACKR = rgb[1] end
   if a.BACKG ~= rgb[2] then a.BACKG = rgb[2] end
@@ -424,8 +445,10 @@ local function watch()
   end
   Timer(watch, 0.5, 1)
 end
-local function display(list)
-  local found = assert(find(), 'Layout missing')
+local function display(list, full)
+  if full then cached = nil end
+  local found = assert(current(), 'Layout missing')
+  if not full then found.checked = nil end
   local updates = {}
   for entry in list:gmatch('[^|]+') do
     local i, color, text = entry:match('^(%d+)%.(%d+)%.(.*)$')
@@ -538,7 +561,7 @@ local function Main(displayHandle,argument)
   local ok,problem = pcall(function()
     if verb == 'p' then
       local action = rest:match('^@TOKEN@ (.+)$')
-      if action and fresh() and find() then
+      if action and fresh() and current() then
         if diagnostic then send('@BUILT@',diagnostic .. ' key ' .. action) return end
         if pendingPress and action ~= 'blackout' then return end
         press = press+1
@@ -566,12 +589,12 @@ local function Main(displayHandle,argument)
       elseif not fresh() or id ~= session or key ~= boot or seq <= frame then return end
       frame = seq
       lastSeen = 0
-      local success,why = pcall(display,list)
+      local success,why = pcall(display,list,seq == 1)
       local ack = id .. ' ' .. key .. ' ' .. seq
       if not success then send('@SYNC@',ack .. ' error ' .. tostring(why)) return end
       if pendingPress then
         local accepted = tonumber(serial)==pendingPress and result=='y'
-        paint(find(),@APP_TILE@,accepted and 2 or 3,accepted and 'ACCEPTED' or 'REJECTED')
+        paint(current(),@APP_TILE@,accepted and 2 or 3,accepted and 'ACCEPTED' or 'REJECTED')
       end
       pendingPress = nil
       lastSeen = os.time()

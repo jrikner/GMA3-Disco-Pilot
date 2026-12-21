@@ -121,6 +121,16 @@ luaTest('R04-10 failed assignment resumes after volatile receipts are lost witho
   assert.match(rows[1][1],/installed/)
   assert.deepEqual(rows[2].slice(2),desk(install,'!counts').at(-1).slice(2))
 })
+luaTest('a refresh reads object contents only for what it repaints, and refuses a layout edited by hand',()=>{
+  const rows=desk(install,hello,'!reads',frame(120),'!reads',frame(120,2),'!reads',frame(121,3),'!reads',
+    'Lua "GetObject(\'Layout 2\').kids[3].Name=\'mine\'"',frame(121,4),'!reads',frame(122,5))
+  const [,paired,same,changed,edited]=rows.filter(r=>r[0]==='reads').map(r=>+r[1])
+  assert.ok(paired>40,'full check on pairing: '+paired)
+  assert.equal(same,0)
+  assert.ok(changed>0 && changed<paired/2,`${changed} of ${paired}`)
+  assert.equal(edited,0)
+  assert.match(rows.at(-1).join(' '),/error .*Layout content changed/)
+})
 luaTest('a second press waits for the first, except Blackout',()=>{
   const drop=TILES.findIndex(t=>t.action==='drop')+1,black=TILES.findIndex(t=>t.action==='blackout')+1
   const rows=desk(install,hello,frame(120),'!press '+drop,'!press '+drop,'!press '+black)
