@@ -17,13 +17,14 @@ function rig({
   const host = consoleKey(device)
   const gate = { host, targets, verified: { host, key: numbersKey(targets) } }
   const sent = [], events = [], timers = []
-  let t = 0
+  let t = 0, steady = 0
   const output = createLiveOutput({
+    ticks: () => steady,
     status: () => device, getGate: () => gateSnapshot(gate), note() {},
     send(command, action) { sent.push(command); return deliver(command, action) },
     onCommand(event) { events.push(event) },
     now: () => t, setDeliveryTimer,
-    setTimer(fn, ms) { timers.push(() => { t += ms; fn() }) },
+    setTimer(fn, ms) { timers.push(() => { t += ms; steady += ms; fn() }) },
     storage: storage ?? { getItem: () => marker, setItem(_, value) { if (storageError) throw Error(); marker = value }, removeItem() { marker = null } },
   })
   output.configure(showPlan, actions)
@@ -32,7 +33,7 @@ function rig({
     return output.verify(connectionIdentity(device), 'test show')
   }
   return {
-    advance(ms) { t += ms }, output, device, sent, events, gate, verify, marker: () => marker,
+    advance(ms) { t += ms; steady += ms }, setClock(ms) { t += ms }, output, device, sent, events, gate, verify, marker: () => marker,
     arm() { assert.equal(verify(), true); assert.equal(output.arm(), true) },
     drain() { while (timers.length) timers.shift()() },
   }
@@ -228,7 +229,7 @@ test('after sleep the queue cannot outrun a delayed heartbeat or revive on a lat
   assert.equal(r.output.getState().mode, 'disarmed')
 })
 
-test('fresh matching replies extend verification and a clock reversal invalidates it', () => {
+test('fresh matching replies extend verification and a corrected clock does not end them', () => {
   const r = rig()
   r.arm()
   const key = connectionIdentity(r.device)
@@ -236,7 +237,16 @@ test('fresh matching replies extend verification and a clock reversal invalidate
     r.advance(3000)
     assert(r.output.confirmReply(key, 'test show'))
   }
-  r.advance(-1000)
+  for (const step of [-1, -1000, -60000]) {
+    r.setClock(step)
+    assert(r.output.fresh(), 'clock moved ' + step)
+    assert.equal(r.output.diagnostics().current, true)
+    r.output.enqueue('On Sequence 908', 'on:hit'); r.drain()
+    assert.equal(r.output.getState().mode, 'armed')
+    r.advance(8000); assert(r.output.confirmReply(key, 'test show'))
+  }
+  // Behind the corrected clock the reply still ages.
+  r.setClock(-60000); r.advance(9000)
   assert(!r.output.confirmReply(key, 'test show'))
   assert(r.output.getState().interrupted)
 })
@@ -498,12 +508,13 @@ test('unsupported direct-cue plans cannot authorize recipe playback', async () =
   assert.equal(recipePlayback({mode:'cues',script:[]})('On Sequence 907','on:hit'),false)
 })
 
-test('a backwards clock cannot postpone a queued command until it appears fresh', () => {
+test('a backwards clock neither postpones a queued command nor lets a late one out', () => {
   const r = rig()
   r.arm()
   r.output.enqueue('On Sequence 908', 'on:hit')
   r.output.enqueue('On Sequence 907', 'on:strobe')
-  r.advance(-10000)
+  r.setClock(-10000)
+  r.advance(9000)
   r.drain()
   assert.deepEqual(r.sent, ['On Sequence 908'])
   assert.equal(r.output.getState().interrupted, true)

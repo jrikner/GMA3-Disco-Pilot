@@ -54,12 +54,16 @@ function isPlanShutdown(command, action, sequences) {
 }
 
 export function createLiveOutput({
-  status, getGate, send, expiry, note, onCommand, onDisarm = () => {}, now = Date.now, setTimer, storage,
+  status, getGate, send, expiry, note, onCommand, onDisarm = () => {}, now = Date.now, ticks = () => performance.now(), setTimer, storage,
   setDeliveryTimer = setTimeout, clearDeliveryTimer = clearTimeout,
 }) {
   const listeners = new Set()
   const owner = Symbol('output controller')
-  let marker = null, recovery = null, lastReply = null
+  let marker = null, recovery = null, lastReply = null, lastTick = null
+  // The wall clock also counts sleep, so it decides. It can be corrected backwards at any time: then the steady
+  // clock says how old the reply is. NTP moving a millisecond must not end a show.
+  const replyAge = () => { const age = now() - lastReply; return age >= 0 ? age : ticks() - lastTick }
+  const replied = () => { lastReply = now(); lastTick = ticks() }
   try {
     marker = storage?.getItem(CRASH_KEY)
     const saved = marker && JSON.parse(marker)
@@ -105,8 +109,7 @@ export function createLiveOutput({
 
   function fresh() {
     if (!state.verified) return false
-    const elapsed = now() - lastReply
-    if (elapsed >= 0 && elapsed < MAX_REPLY_AGE) return true
+    if (replyAge() < MAX_REPLY_AGE) return true
     disarm('Console verification expired during a pause. Check the original console.', true)
     return false
   }
@@ -138,7 +141,7 @@ export function createLiveOutput({
     blackRun = null
     const dropped = state.mode !== 'disarmed' || lost ? queue.clear() : []
     const wasArmed = state.mode === 'armed'
-    if (wasArmed && !lost && (now() - lastReply >= MAX_REPLY_AGE || now() < lastReply)) {
+    if (wasArmed && !lost && replyAge() >= MAX_REPLY_AGE) {
       lost = true
       problem = 'Console verification expired. Check the original console.'
     }
@@ -317,8 +320,8 @@ export function createLiveOutput({
   return {
     getState: () => state,
     diagnostics: () => {
-      const age = state.verified && lastReply != null ? now()-lastReply : null
-      return { ...queue.metrics(), age, current: age != null && age >= 0 && age < MAX_REPLY_AGE }
+      const age = state.verified && lastReply != null ? replyAge() : null
+      return { ...queue.metrics(), age, current: age != null && age < MAX_REPLY_AGE }
     },
     subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn) },
     configure(plan, actions = {}) {
@@ -333,7 +336,7 @@ export function createLiveOutput({
     },
     verify(connection, show) {
       if (state.mode !== 'disarmed' || state.listening || state.interrupted || pending.size || !status().ready || status().building || !show || connectionIdentity(status()) !== connection) return false
-      lastReply = now()
+      replied()
       publish({ verified: true, connection, show, problem: '' })
       return true
     },
@@ -344,7 +347,7 @@ export function createLiveOutput({
         disarm(LOST_OWNER, true)
         return false
       }
-      lastReply = now()
+      replied()
       return true
     },
     arm() {
