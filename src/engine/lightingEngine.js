@@ -994,7 +994,8 @@ export function createLightingEngine({
       }
       onsets = onsets.filter((x) => t - x < UNSURE_JUMP_HOLD_MS)
       if (frame.isOnset) onsets.push(t)
-      if (Number.isFinite(frame.bpm) && frame.bpm > 0 && (frame.tempoConfidence ?? 1) < BPM_MIN_CONFIDENCE) unsureTempo(frame, t)
+      if (frame.tempoConfidence === 0) unsure = null // nothing heard yet: 120 is only a placeholder, keep the speed
+      else if (Number.isFinite(frame.bpm) && frame.bpm > 0 && (frame.tempoConfidence ?? 1) < BPM_MIN_CONFIDENCE) unsureTempo(frame, t)
       else if (Number.isFinite(frame.bpm) && frame.bpm > 0) {
         unsure = null
         // A median over a short window ignores wobble and one-frame outliers,

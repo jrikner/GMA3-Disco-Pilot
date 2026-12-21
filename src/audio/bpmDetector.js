@@ -55,6 +55,7 @@ let silenceFrames = 0
 let previousAmplitudeSpectrum = null // Prior spectrum for manual spectral flux calculation
 let fluxHistory = []                 // recent onset-strength values for adaptive thresholding
 const SILENCE_FRAMES_THRESHOLD = 30 // ~3 seconds of silence
+const FORGET_TEMPO_S = 5 // this much silence ends a song
 
 let callback = null
 let processorNode = null
@@ -432,6 +433,11 @@ function handleFrame(features, frameSamples = null) {
   }
 
   const isSilent = silenceFrames > SILENCE_FRAMES_THRESHOLD
+  // The next song starts without the last one's tempo: unknown until it has been heard. The engine keeps its speed meanwhile.
+  if (silenceFrames * BUFFER_SIZE / currentSampleRate >= FORGET_TEMPO_S && tempoTracker.bpm != null) {
+    tempoTracker = createTempoTracker({ hopSeconds: HOP_SIZE / currentSampleRate })
+    onsetHistory = []
+  }
 
   // Smooth features (exponential moving average)
   smoothedEnergy = smoothedEnergy * 0.85 + (rms || 0) * 0.15
