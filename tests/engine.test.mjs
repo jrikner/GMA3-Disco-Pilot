@@ -1388,3 +1388,26 @@ test('deck tempo drives the speed masters when audio has stopped, and nothing el
   engine.onLinkTempo({ bpm: 140 })
   assert.deepEqual(take().filter(c => c.includes('140')), [])
 })
+
+test('a drop after a drumless build fires once its drums appear within a bar, and never without them', () => {
+  const run = drumsAt => {
+    let section = 'verse', changed = false
+    const r = rig({ fallbackGenre: 'techno', createSections: () => ({ update: () => ({ section, changed, confidence: 1, buildProgress: 1, dropConfirmed: section === 'drop', dropStrength: 1 }) }) })
+    r.engine.start()
+    const step = (n, drums) => { for (let i = 0; i < n; i++) { r.engine.onFrame(frame({ drums, rms: 0.1, tempoConfidence: 1 })); r.advance(93) } }
+    step(200, true)
+    section = 'build'; step(80, false)
+    r.take()
+    section = 'drop'; step(drumsAt, false); const early = r.take(); step(60, drumsAt < 60)
+    return { early, late: r.take(), events: r.events.filter(e => e.type === 'drop').length }
+  }
+  const good = run(12)
+  assert.ok(!good.early.includes('On Sequence 908'), 'not before the drums')
+  assert.ok(good.late.includes('On Sequence 908'))
+  assert.ok(good.late.some(c => c === 'On Sequence 907'), 'strobe too')
+  assert.equal(good.events, 1, 'once')
+  const never = run(60)
+  assert.ok(![...never.early, ...never.late].includes('On Sequence 908'), 'tonal glide stays dark')
+  const late = run(30)
+  assert.equal(late.events, 0, 'more than a bar late is not this drop')
+})

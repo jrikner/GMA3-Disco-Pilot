@@ -51,6 +51,8 @@ const UNSURE_JUMP_HOLD_MS = 6000
 const UNSURE_AGREE_BPM = 2
 const UNSURE_MIN_ONSETS = 6
 const DROP_PULSE_BEATS = 16
+// The drum detector needs about four hits, so a build without drums proves its drop up to a bar late.
+const DROP_WAIT_BEATS = 4
 const HIT_MIN_MS = 180
 // ponytail: a running strobe is re-checked at the frame rate by its own timer; an exact deadline timer if this ever costs
 const STROBE_CHECK_MS = 100
@@ -114,6 +116,7 @@ export function createLightingEngine({
     restraint: initialRestraint(),
     restraintReason: '',
     dropAllowed: false,
+    dropWaitUntil: null, // a detected drop waiting for its drums
     softDrop: false,
     strobeUntil: 0,
     lastMovementAt: null,
@@ -625,6 +628,7 @@ export function createLightingEngine({
   }
 
   function cancelDrop() {
+    state.dropWaitUntil = null
     state.dropAllowed = false
     state.dropUntil = 0
   }
@@ -636,6 +640,7 @@ export function createLightingEngine({
   function triggerDrop({ auto = false } = {}) {
     if (!plan || state.blackout || !state.running) return
     if (state.listening || (auto && state.white)) return
+    state.dropWaitUntil = null
     const { restraint: level, noFlash, noStrobe } = state.performance
     const bandAuto = auto && state.performance.type === 'band'
     const phaseAllows = !bandAuto && state.performance.night[state.phase]?.effects !== false
@@ -952,6 +957,7 @@ export function createLightingEngine({
       if (changed) state.sectionSince = t
       state.section = section.section
       if (changed) {
+        state.dropWaitUntil = null
         state.dropAllowed = false
         state.softDrop = false
       }
@@ -968,13 +974,20 @@ export function createLightingEngine({
             : state.dropConfirmed ? 'Drop confirmed after build' : 'Unconfirmed drop, holding verse effects' })
         if (section.section === 'drop' && !state.listening && (!state.program || (state.program.audio && !state.program.recalled) || state.dropConfirmed)) {
           if (dropActs() && frame.drums === false) {
-            onEvent({type:'decision',reason:'No recent percussion. Automatic flash and strobe suppressed.'})
+            state.dropWaitUntil = t + DROP_WAIT_BEATS * beatMs()
+            onEvent({type:'decision',reason:'Drop detected. Waiting for drums before flash and strobe.'})
           } else if (dropActs()) triggerDrop({ auto: true })
           else if (!restrained() && state.dropDetection && !state.hold) {
             state.dropAllowed = state.dropConfirmed
             state.softDrop = !state.dropConfirmed
           }
         }
+      }
+      if (state.dropWaitUntil != null) {
+        if (t > state.dropWaitUntil) {
+          state.dropWaitUntil = null
+          onEvent({type:'decision',reason:'No percussion within a bar of the drop. Automatic flash and strobe suppressed.'})
+        } else if (frame.drums === true && dropActs()) triggerDrop({ auto: true })
       }
       if (section.section === 'build' && t - state.lastBuildProgressAt >= BUILD_PROGRESS_MS) {
         state.lastBuildProgressAt = t
