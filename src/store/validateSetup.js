@@ -15,15 +15,20 @@ const stage = value => fields(value, {
     position:nullable(p=>record(p)&&Number.isFinite(p.x)&&Number.isFinite(p.y))})),
   excluded: items => list(items,text),
 })
+const scalar = v => v == null || ['string','number','boolean'].includes(typeof v)
+// Shown and compared as they are in Routing: a nested object there would take the whole step down.
+const attributes = v=>record(v) && Object.entries(v).every(([k,x])=>k==='frostOpen'
+  ? x==null || x===false || (record(x) && slot(x.set) && flag(x.low)) : x===undefined || flag(x))
+const member = m => record(m) && list(m.attrs,text) && fields(m,{fid:scalar,sf:scalar,type:scalar,mode:scalar,reason:scalar,
+  unknown:scalar,effect:scalar,capabilities:nullable(attributes),grid:nullable(Array.isArray),ancestors:nullable(Array.isArray)})
 const group = value => fields(value, {
   id: id => (text(id) && Boolean(id)) || Number.isFinite(id),
   maGroupName: name => text(name) || Number.isFinite(name),
-  fixtureType:text, attributes:v=>record(v) && Object.entries(v).every(([k,x])=>k==='frostOpen'
-    ? x==null || x===false || (record(x) && slot(x.set) && flag(x.low)) : flag(x)), permissions:v=>map(v,flag),
-  protected:flag, effect:nullable(flag), hazard:flag, reviewRequired:flag,
-  profile:nullable(record), detected:record,
+  fixtureType:text, attributes, permissions:v=>map(v,flag),
+  protected:flag, effect:nullable(flag), hazard:flag, hazardReason:scalar, reviewRequired:flag,
+  profile:nullable(record), detected:v=>fields(v,{fixtureType:scalar,attributes:record}),
   memberChoices:v=>map(v,m=>fields(m,{effect:flag,protected:flag,lighting:flag,capabilities:c=>map(c,flag)})),
-  evidence:nullable(e=>record(e) && list(e.members,m=>record(m)&&list(m.attrs,text)) && Number.isInteger(e.count)),
+  evidence:nullable(e=>record(e) && list(e.members,member) && Number.isInteger(e.count)),
 })
 const master = nullable(item=>record(item) && slot(item.no) && item.no<=16 && text(item.name))
 const numberingMode = v=>v==='auto'||v==='manual'

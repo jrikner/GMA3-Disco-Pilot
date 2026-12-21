@@ -60,3 +60,15 @@ test('named current rows need real capabilities, legacy groups stay held and typ
   for(const frostOpen of [null,{set:1,low:false}]) assert.ok(read({dimmer:true,frostOpen}))
   assert.throws(()=>read({dimmer:true},3,1.5),/Invalid layout/)
 })
+test('BUG-047: damaged member fields are refused, and every member read from a desk is accepted', async () => {
+  const { readProfile } = await import('../src/store/validateSetup.js')
+  const good = { fid: '101', sf: 101, grid: [0,0,0], ti: 1, type: 'Wash', mode: 'Mode 1', attrs: ['Dimmer'], reason: '', unknown: false, effect: false,
+    capabilities: { dimmer: true, frostOpen: { set: 2, low: true } } }
+  const setup = (member, group = {}) => ({ version: 3, session: { name: 'x', fixtureGroups: [{ id: 'a', maGroupName: 'Wash', fixtureType: 'Wash',
+    attributes: { dimmer: true }, evidence: { show: 's', pool: 1, no: 1, count: 1, members: [member] }, ...group }] } })
+  assert.equal(readProfile(setup(good)).fixtureGroups[0].evidence.members.length, 1)
+  for (const patch of [{ type: {} }, { fid: [1] }, { reason: { a: 1 } }, { capabilities: 'yes' }, { capabilities: { dimmer: 3 } }, { grid: 4 }, { attrs: null }])
+    assert.throws(() => readProfile(setup({ ...good, ...patch })), /Invalid setup/, JSON.stringify(patch))
+  assert.throws(() => readProfile(setup(good, { hazardReason: {} })), /Invalid setup/)
+  assert.throws(() => readProfile(setup(good, { detected: { attributes: [] } })), /Invalid setup/)
+})
