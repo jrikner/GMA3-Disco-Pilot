@@ -1,3 +1,4 @@
+import {armSummary} from './automaticEffects.js'
 import {liveConfig} from '../ma3/liveLayout.js'
 import {shortcutFor,keyLabel,shortcutMap} from './shortcuts.js'
 import DanteInput from './DanteInput.jsx'
@@ -459,7 +460,9 @@ export default function Dashboard() {
           </>}
         </div>
       </header>
-      <PerformanceBar starting={isStarting} lockedGenre={overrides.lockedGenre} manualBpm={overrides.manualBpm} stage={stage} live={live} control={control} change={type => {
+      <PerformanceBar armLine={!armed && control.canArm && armSummary(stage, automatic, stage.identity && [stageProfile.label,
+        wada ? wadaLabel(wada.number) : poolLabel(COLOUR_POOL, stage.layers?.colour ?? stage.identity.colour),
+        movement ? poolLabel(MOVEMENT_POOL, movement.form) : 'Stationary'].join(', '))} starting={isStarting} lockedGenre={overrides.lockedGenre} manualBpm={overrides.manualBpm} stage={stage} live={live} control={control} change={type => {
         engine.setPerformance({ type })
         recordEvent({type:'decision',reason:'Performance · '+type})
         forceRender(n => n+1)

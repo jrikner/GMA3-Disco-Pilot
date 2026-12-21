@@ -27,6 +27,8 @@ try {
   await button('Close').click()
   await button('Verify Console').click()
   await page.waitForSelector('button:enabled:text-is("ARM")')
+  await page.getByText(/ARM sends · .+ · (phase|no night phase).* · auto flash (on|off) · auto strobe (on|off) · trims/).waitFor()
+  if (process.env.E2E_SHOTS) await page.screenshot({ path: process.env.E2E_SHOTS + '/arm-line.png' })
   await button('ARM').click()
   await button('DISARM').waitFor()
   assert.ok(await page.evaluate(() => /local keep=\{\[\d+\]=true,\[\d+\]=true/.test(window.calls.map(c => c.cmd.match(/=\[==\[(.*)\]==\]/)?.[1] || '').join(''))), 'the desk knows what to keep')

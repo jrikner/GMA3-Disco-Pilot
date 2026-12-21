@@ -16,7 +16,7 @@ export function PerformanceSelector({ value, change, disabled }) {
   </div>
 }
 
-export default function PerformanceBar({ stage, control, live, starting, change, lockedGenre, manualBpm }) {
+export default function PerformanceBar({ armLine, stage, control, live, starting, change, lockedGenre, manualBpm }) {
   const { listening, takeOver, resumePreview, held, armed, busy } = control
   const track = useCurrentTrack()
   const showTrack = track?.playing && live.source === 'link' && live.isCapturing && !manualBpm &&
@@ -39,7 +39,7 @@ export default function PerformanceBar({ stage, control, live, starting, change,
     <div className={styles.performanceNote} data-output-status="" tabIndex={-1}>
       <strong>{title}</strong>
       {manualBpm && !listening && <span> · Tapped tempo</span>}
-      {detail && <small>{detail}</small>}
+      {armLine ? <small title={armLine}><b>ARM sends</b> · {armLine}</small> : detail && <small>{detail}</small>}
     </div>
     {showTrack && <div className={styles.nowPlaying}>
       <strong>P{track.number} · {track.title || 'Untitled track'}{track.artist && ' — ' + track.artist}</strong>
