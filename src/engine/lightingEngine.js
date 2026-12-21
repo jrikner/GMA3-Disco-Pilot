@@ -53,6 +53,7 @@ const UNSURE_MIN_ONSETS = 6
 const DROP_PULSE_BEATS = 16
 // The drum detector needs about four hits, so a build without drums proves its drop up to a bar late.
 const DROP_WAIT_BEATS = 4
+const ARMED_DROP_BARS = 16
 // Downbeat: how much before the next "1" the restart leaves, for the send queue, the network and the desk.
 // ponytail: estimated, never measured on a console. Raise it if effects land late, lower it if early.
 const DOWNBEAT_LEAD_MS = 60
@@ -120,6 +121,7 @@ export function createLightingEngine({
     restraintReason: '',
     dropAllowed: false,
     downbeatAt: null, // the next "1" the running effects restart on
+    armedDropUntil: null, // the operator expects a drop before this
     dropWaitUntil: null, // a detected drop waiting for its drums
     softDrop: false,
     strobeUntil: 0,
@@ -634,6 +636,7 @@ export function createLightingEngine({
   }
 
   function cancelDrop() {
+    state.armedDropUntil = null
     state.dropWaitUntil = null
     state.dropAllowed = false
     state.dropUntil = 0
@@ -646,6 +649,7 @@ export function createLightingEngine({
   function triggerDrop({ auto = false } = {}) {
     if (!plan || state.blackout || !state.running) return
     if (state.listening || (auto && state.white)) return
+    state.armedDropUntil = null
     state.dropWaitUntil = null
     const { restraint: level, noFlash, noStrobe } = state.performance
     const bandAuto = auto && state.performance.type === 'band'
@@ -975,8 +979,12 @@ export function createLightingEngine({
       const song = songDetector.update({ nowMs: t, bpm: state.bpm, weakPulse })
       if (song.changed && !state.blackout && !state.hold) newSong(song.reason)
 
+      if (state.armedDropUntil != null && t > state.armedDropUntil) {
+        state.armedDropUntil = null
+        onEvent({ type: 'decision', reason: `No drop within ${ARMED_DROP_BARS} bars. Arm it again.` })
+      }
       sectionDetector ??= createSections() // no genre: a genre change mid-song keeps the section
-      const detected = sectionDetector.update({ ...frame, bpm: state.manualBpm ?? state.bpm, nowMs: t })
+      const detected = sectionDetector.update({ ...frame, expectDrop: state.armedDropUntil != null, bpm: state.manualBpm ?? state.bpm, nowMs: t })
       // Far below the level for too long: breakdown whatever the detector says, until the level returns.
       const section = quietLong && detected.section !== 'breakdown'
         ? { ...detected, section: 'breakdown', dropConfirmed: false, dropStrength: 0, buildProgress: 0 }
@@ -1001,7 +1009,11 @@ export function createLightingEngine({
         onEvent({ type: 'sectionChanged', section: section.section, confidence: section.confidence,
           reason: quietLong ? 'Sustained low level' : section.section !== 'drop' ? 'Audio section change'
             : state.dropConfirmed ? 'Drop confirmed after build' : 'Unconfirmed drop, holding verse effects' })
-        if (section.section === 'drop' && !state.listening && (!state.program || (state.program.audio && !state.program.recalled) || state.dropConfirmed)) {
+        if (section.section === 'drop' && state.armedDropUntil != null && !state.white) {
+          // The operator asked for this one: it plays like a press on Drop, then holds as a confirmed drop.
+          state.dropAllowed = true
+          triggerDrop()
+        } else if (section.section === 'drop' && !state.listening && (!state.program || (state.program.audio && !state.program.recalled) || state.dropConfirmed)) {
           if (dropActs() && frame.drums === false) {
             state.dropWaitUntil = t + DROP_WAIT_BEATS * beatMs()
             onEvent({type:'decision',reason:'Drop detected. Waiting for drums before flash and strobe.'})
@@ -1068,6 +1080,14 @@ export function createLightingEngine({
     useSavedLook() { state.alternateFor = null },
     triggerDrop: () => triggerDrop(),
     downbeat,
+    /** The next drop fires hit and strobe even when the detector is unsure. Once, within 16 bars. */
+    armDrop() {
+      const on = state.armedDropUntil == null
+      if (on && (!plan || !state.running || state.blackout || state.listening)) return false
+      state.armedDropUntil = on ? now() + ARMED_DROP_BARS * 4 * beatMs() : null
+      onEvent({ type: 'decision', reason: on ? 'Next drop armed' : 'Next drop no longer armed' })
+      return on
+    },
     triggerAccent: () => !state.listening && state.running && !state.blackout && !state.white && hitTimer == null && flashHit(),
 
     setHold(on) {
@@ -1153,6 +1173,7 @@ export function createLightingEngine({
         effectiveTrims: state.effectiveTrims,
         tempoSource: tempoSource(),
         beatInBar: state.beatInBar,
+        dropArmed: state.armedDropUntil != null && now() <= state.armedDropUntil,
         downbeatPending: state.downbeatAt != null,
         white: state.white,
         hold: state.hold,

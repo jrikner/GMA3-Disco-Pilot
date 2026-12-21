@@ -31,6 +31,9 @@
  * owner's rule ("quiet for more than a few seconds must go to breakdown"), not fitted; QUIET_LEVEL, how far
  * below counts as quiet, was set by hand (-20 dB) and not swept either. The engine applies the same rule.
  *
+ * frame.expectDrop: the operator says a drop is coming. The bar is lower then: the next real return of the bass
+ * after it left is a confirmed drop, whatever the build, the length of the quiet stretch or the loudness.
+ *
  * Constants marked "fitted" were swept on the eval tuning set (11 tracks, 5 genres);
  * the others were set from the definitions and left alone. Fitted: BASS_AWAY, THIN, AWAY_S,
  * BASS_BACK, QUIET_BARS, HEARD_BARS, STEP_FROM, STEP_TO, BUILD_RISE, ARM_BACK, ARM_FRAMES,
@@ -69,6 +72,9 @@ const ARM_JUMP = 2        // ...the first of them this many times the raw bass o
 const PRE_S = 0.5
 const PRE_MAX = 0.4       // fitted: ...which was under this share of the reference (the bass was really away) is the drop
 const LOUD = 0.85         // fitted: and every drop is a loud moment: the frame's rms (out of a build, the last beat's loudest) this share of the loudness reference
+// With expectDrop one frame over ARM_BACK is enough, after this long without bass. On 67 labelled drops, armed four
+// bars ahead: 42 fired within a bar and 10 early. Without it 10 of the 67 would have fired at all.
+const EXPECT_AWAY_BARS = 1
 const DROP_FALL = 0.8     // fitted: a drop ends (verse) when the slow loudness stays under this share of that reference...
 const FALL_BARS = 2       // ...this long; or when the bass leaves (breakdown)
 // ponytail: the engine tests expect a drop to end after 16 bars; the loudness rule alone would hold
@@ -161,10 +167,14 @@ export function createSectionDetector() {
     const over = low > ARM_BACK * ref && low >= THIN * mid
     run = over ? run + 1 : 0
     if (run === 1) { let p = 0; for (const [, l] of lows) p += l; pre = lows.length ? p / lows.length : Infinity; runLow = low }
+    let just = 0
+    for (const [, l] of lows) just += l / lows.length
     lows.push([now, low])
     while (now - lows[0][0] > PRE_S * 1000) lows.shift()
     const armed = quiet && heard && now - quietSince >= QUIET_BARS * bar
-    const landed = armed && run >= ARM_FRAMES && runLow > ARM_JUMP * pre && pre < PRE_MAX * ref && full
+    const expected = Boolean(frame.expectDrop) && ref > 0 && (quiet || awaySince != null)
+    const landed = expected && now - (awaySince ?? quietSince ?? now) >= EXPECT_AWAY_BARS * bar &&
+      low > ARM_BACK * ref && low > ARM_JUMP * just && just < PRE_MAX * ref && full || armed && run >= ARM_FRAMES && runLow > ARM_JUMP * pre && pre < PRE_MAX * ref && full
     const trend = now - levels[0][0] >= (RISE_S - 0.5) * 1000 && levels[0][1] > 0
     risingSince = trend && flux > BUILD_RISE * levels[0][1] ? (risingSince ?? now) : null
     fallingSince = trend && flux < BUILD_FALL * levels[0][1] ? (fallingSince ?? now) : null
@@ -176,7 +186,7 @@ export function createSectionDetector() {
     if (landed) next = 'drop'
     else if (hushed && !quiet) next = 'breakdown' // a build that goes quiet stays a build (the pause before a drop)
     else if (quiet) {
-      if (backSince != null && now - backSince >= BACK_S * 1000) next = heard && now - quietSince >= QUIET_BARS * bar && full ? 'drop' : 'verse'
+      if (backSince != null && now - backSince >= BACK_S * 1000) next = expected || heard && now - quietSince >= QUIET_BARS * bar && full ? 'drop' : 'verse'
       else if (!heard && awaySince == null && now - presentSince >= INIT_BARS * bar && (frame.tempoConfidence ?? 0) >= GROOVE_TC) next = 'verse'
       else if (section === 'breakdown' && risingSince != null && now - risingSince >= RISE_BARS * bar) next = 'build'
       else if (section === 'build' && fallingSince != null && now - fallingSince >= RISE_BARS * bar) next = 'breakdown'
@@ -202,7 +212,7 @@ export function createSectionDetector() {
         // first, but half of those were a verse returning (precision 58% against 71% for builds only).
         // ponytail: dropStrength (the time the bass was away over CONFIRM_BARS) separated real from false
         // unconfirmed drops no better than chance on the tuning set; a better cue replaces it, the field stays.
-        dropConfirmed = section === 'build'
+        dropConfirmed = section === 'build' || Boolean(frame.expectDrop)
         dropStrength = dropConfirmed ? 1 : Math.min(1, quietMs / (CONFIRM_BARS * bar))
         drop = { quietMs, buildMs: quiet && buildStart != null ? now - buildStart : 0, barMs: bar, dropConfirmed, dropStrength }
       }

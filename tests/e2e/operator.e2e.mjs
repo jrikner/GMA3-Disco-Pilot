@@ -47,6 +47,17 @@ try {
   await page.keyboard.press('Space')
   console.log('BUG-011 shortcuts passed')
 
+  // FEAT-001, FEAT-002: both keys show that they are waiting, and a second A cancels.
+  await page.keyboard.press('g')
+  await page.locator('button', { hasText: 'On the next 1' }).waitFor()
+  await page.locator('button', { hasText: 'On the next 1' }).waitFor({ state: 'detached' })
+  await page.keyboard.press('a')
+  await page.locator('button', { hasText: 'Drop armed' }).waitFor()
+  if (process.env.E2E_SHOTS) await page.screenshot({ path: process.env.E2E_SHOTS + '/keys.png' })
+  await page.keyboard.press('a')
+  await page.locator('button', { hasText: 'Arm Next Drop' }).waitFor()
+  console.log('Downbeat and Arm Next Drop passed')
+
   // BUG-014: this run's choices survive Overview, and end when another setup opens.
   await button('Band').click()
   await button('Tools').click()

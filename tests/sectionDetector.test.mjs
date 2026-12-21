@@ -216,3 +216,17 @@ test('a drop out of a build does not depend on where the ~90 ms frames fall betw
     assert.ok(drops[0].t >= 46 && drops[0].t < 47, `phase ${phase} at ${drops[0].t}`)
   }
 })
+
+test('an expected drop fires on the first loud bass after a bar without it, and is confirmed; a steady groove never does', () => {
+  const at = (expectDrop, { riser = false } = {}) => {
+    const d = createSectionDetector()
+    for (const f of planted({ riser })) {
+      const s = d.update({ ...f, expectDrop: expectDrop && f.nowMs > 26000 })
+      if (s.changed && s.section === 'drop') return [f.nowMs / 1000, s.dropConfirmed]
+    }
+  }
+  const [t, confirmed] = at(true)
+  assert.ok(t >= 46 && t < 46.15, 'fired at ' + t)
+  assert.equal(confirmed, true)
+  assert.equal(at(false)?.[1] ?? false, false, 'the same music unarmed is not confirmed')
+})

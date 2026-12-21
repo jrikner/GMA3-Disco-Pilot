@@ -1436,3 +1436,27 @@ test('Downbeat restarts the running effects just before the next 1, and nothing 
   engine.setBlackout(false); engine.downbeat(); engine.setListening(true); take(); advance(3000)
   assert.deepEqual(take(), [], 'Take Over cancels it')
 })
+
+test('an armed drop fires once like a manual Drop, survives doubt, and runs out after 16 bars', () => {
+  let next = { section: 'verse', changed: false, confidence: 0.1 }
+  const seen = []
+  const { engine, take, advance, events } = rig({ createSections: () => ({ update: f => { seen.push(f.expectDrop); return next } }) })
+  const step = (patch) => { next = { confidence: 0.1, buildProgress: 0, ...patch }; advance(93); engine.onFrame(frame({ bpm: 120, drums: false })); return take() }
+  const hit = `On Sequence ${plan.sequences.hit}`
+  engine.start(); engine.setManualBpm(120); engine.setDropDetection(false); step({ section: 'verse' })
+  assert.equal(engine.armDrop(), true)
+  assert.equal(engine.getState().dropArmed, true)
+  step({ section: 'breakdown' }); assert.equal(seen.at(-1), true)
+  assert.ok(step({ section: 'drop' }).includes(hit), 'no drums, no confirmation, automatic drops off: still fires')
+  assert.equal(engine.getState().dropArmed, false)
+  step({ section: 'verse' })
+  assert.ok(!step({ section: 'drop' }).includes(hit), 'once only')
+
+  engine.armDrop(); advance(33000); step({ section: 'verse' })
+  assert.equal(engine.getState().dropArmed, false)
+  assert.ok(events.some(e => /within 16 bars/.test(e.reason)))
+  engine.armDrop(); assert.equal(engine.armDrop(), false, 'a second press cancels')
+  for (const stop of [() => engine.setBlackout(true), () => { engine.setBlackout(false); engine.armDrop(); engine.triggerDrop() }]) {
+    engine.armDrop(); stop(); assert.equal(engine.getState().dropArmed, false)
+  }
+})

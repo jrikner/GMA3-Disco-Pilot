@@ -358,15 +358,16 @@ export default function Dashboard() {
     if (!key) return
     if ((showConsole || document.querySelector('[aria-modal="true"]')) && (key !== 'b' || overrides.blackout)) return
     if (document.querySelector(':popover-open') && (key !== 'b' || overrides.blackout)) return
-    if ((overrides.blackout || held) && ['n','d','g'].includes(key)) return
+    if ((overrides.blackout || held) && ['n','d','g','a'].includes(key)) return
     if (held && key === 'r') return
-    if (!armed && !rehearsal && ['d', 'r', 'g'].includes(key)) return
+    if (!armed && !rehearsal && ['d', 'r', 'g', 'a'].includes(key)) return
     if (/^[1-8]$/.test(key)) lockGenre(TONIGHT_CONTEXTS[Number(key) - 1].id)
     else if (key === '0') clearLockedGenre()
     else if (key === ' ') tap()
     else if (key === 'n') engine.nextLook()
     else if (key === 'd') engine.triggerDrop()
     else if (key === 'g') engine.downbeat()
+    else if (key === 'a') engine.armDrop()
     else if (key === 'b') setBlackout(!overrides.blackout)
     else if (key === 'f') setHoldFreeze(!overrides.holdFreeze)
     else if (key === 'r') { engine.resync(); layout.refresh() }
@@ -651,6 +652,9 @@ export default function Dashboard() {
             engine.setPerformance({energy:saved.energy, trims:saved.trims, direction:saved.direction})
             forceRender(n => n+1)
           }} title="Restore saved energy, trims and direction">Reset trims</button>
+          <button className={styles.overrideBtn} disabled={!readyForCue} aria-pressed={stage.dropArmed}
+            title="The next time the bass returns, fire the drop with flash and strobe even if it is uncertain. Once, within 16 bars."
+            onClick={() => engine.armDrop()}>{stage.dropArmed ? 'Drop armed' : 'Arm Next Drop'}{hint('a')}</button>
           <button className={styles.overrideBtn} disabled={!readyForCue} aria-pressed={stage.downbeatPending}
             title="Press on the 1. Running dimmer and movement effects restart on the next 1."
             onClick={() => engine.downbeat()}>{stage.downbeatPending ? 'On the next 1' : 'Downbeat'}{hint('g')}</button>

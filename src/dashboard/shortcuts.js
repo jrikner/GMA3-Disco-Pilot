@@ -1,5 +1,5 @@
 import { TONIGHT_CONTEXTS } from '../profiles/genreProfiles.js'
-export const shortcuts={' ':'Tap tempo',b:'Blackout',d:'Drop',f:'Freeze input',n:'Next look',r:'Resend',0:'Auto genre',...Object.fromEntries(TONIGHT_CONTEXTS.map(({label},i)=>[i+1,label])),g:'Downbeat'}
+export const shortcuts={' ':'Tap tempo',b:'Blackout',d:'Drop',f:'Freeze input',n:'Next look',r:'Resend',0:'Auto genre',...Object.fromEntries(TONIGHT_CONTEXTS.map(({label},i)=>[i+1,label])),g:'Downbeat',a:'Arm next drop'}
 const key='disco-performance-keys'
 export function shortcutMap(){
   try{return JSON.parse(localStorage.getItem(key))||{}}catch{return {}}
