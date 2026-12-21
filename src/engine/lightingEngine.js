@@ -121,6 +121,7 @@ export function createLightingEngine({
     restraintReason: '',
     dropAllowed: false,
     downbeatAt: null, // the next "1" the running effects restart on
+    skippedDrop: null, // { at, reason }: the last drop that passed without flash or strobe
     armedDropUntil: null, // the operator expects a drop before this
     dropWaitUntil: null, // a detected drop waiting for its drums
     softDrop: false,
@@ -252,6 +253,7 @@ export function createLightingEngine({
       if (!on && slowed && !blackout) beat()
     }
     if (key === 'hit' && !on) exposure('hit', false)
+    if (on && (key === 'hit' || key === 'strobe')) { state.lastDropFiredAt = now(); state.skippedDrop = null }
   }
 
   /** While the strobe runs, check its bars on a timer: frames may stop (Freeze holds them, an input may vanish). */
@@ -657,6 +659,12 @@ export function createLightingEngine({
     return now() - state.lastLookAt >= SECTION_LOOK_MIN_BARS * 4 * holdFactor() * beatMs()
   }
 
+  function skipDrop(reason) {
+    state.skippedDrop = { at: now(), reason }
+    // Restraint already reports its own decisions, once per reason.
+    if (!restrained()) onEvent({ type: 'decision', reason: 'No drop effects · ' + reason })
+  }
+
   function cancelDrop() {
     state.armedDropUntil = null
     state.dropWaitUntil = null
@@ -686,6 +694,7 @@ export function createLightingEngine({
       dedupeMs: DROP_DEDUPE_BEATS * beatMs(),
     })
     state.restraint = decision.next
+    state.heldBack = decision.action === 'allow' ? '' : decision.reason
     if (auto) {
       state.dropAllowed = decision.action === 'allow'
       state.softDrop = decision.action === 'soften' || (!restrained() && !state.dropConfirmed && !state.hold)
@@ -1047,10 +1056,23 @@ export function createLightingEngine({
             state.softDrop = !state.dropConfirmed
           }
         }
+        if (section.section === 'drop' && state.dropWaitUntil == null) {
+          const { performance } = state
+          if (state.lastDropFiredAt !== t && !state.listening) skipDrop(!state.dropDetection ? 'Automatic drops are switched off'
+            : !dropActs() ? 'This genre plays without drops'
+            : state.white ? 'All White was on' : state.hold ? 'The look was held'
+            : performance.type === 'band' ? 'Band plays no automatic flash or strobe'
+            : performance.night[state.phase]?.effects === false ? 'Off in this night phase'
+            : !state.dropConfirmed ? 'Unconfirmed: no build was heard before it'
+            : performance.noFlash && performance.noStrobe ? 'Automatic flash and strobe are off'
+            : state.heldBack || 'Flash and strobe are muted or not in this show')
+        }
       }
+      if (section.missed) skipDrop(section.missed)
       if (state.dropWaitUntil != null) {
         if (t > state.dropWaitUntil) {
           state.dropWaitUntil = null
+          state.skippedDrop = { at: t, reason: 'No drums within a bar of it' }
           onEvent({type:'decision',reason:'No percussion within a bar of the drop. Automatic flash and strobe suppressed.'})
         } else if (frame.drums === true && dropActs()) triggerDrop({ auto: true })
       }
@@ -1198,6 +1220,7 @@ export function createLightingEngine({
         effectiveTrims: state.effectiveTrims,
         tempoSource: tempoSource(),
         beatInBar: state.beatInBar,
+        skippedDrop: state.skippedDrop,
         dropArmed: state.armedDropUntil != null && now() <= state.armedDropUntil,
         downbeatPending: state.downbeatAt != null,
         white: state.white,

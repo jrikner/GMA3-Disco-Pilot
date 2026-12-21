@@ -1496,3 +1496,31 @@ test('a strobe limit holds at every tempo: the master is slow before the strobe 
     assert.equal(beat, bpm, 'tempo restored')
   }
 })
+
+test('a drop that passes without flash or strobe says why, and one that fires clears it', () => {
+  const run = (setup, drop = {}) => {
+    let next = { section: 'verse', changed: false }
+    const r = rig({ createSections: () => ({ update: () => next }) })
+    const step = (patch, extra = {}) => { next = { confidence: 1, buildProgress: 0, ...patch }; r.advance(93); r.engine.onFrame(frame({ bpm: 120, drums: true, ...extra })) }
+    r.engine.start(); r.engine.onGenre('edm'); r.engine.setManualBpm(120); step({ section: 'breakdown' })
+    setup(r.engine)
+    step({ section: 'drop', dropConfirmed: true, dropStrength: 1, ...drop }, drop.frame)
+    if (drop.frame) for (let i = 0; i < 40; i++) step({ section: 'drop', dropConfirmed: true, dropStrength: 1 }, drop.frame)
+    return { reason: r.engine.getState().skippedDrop?.reason, step, engine: r.engine }
+  }
+  assert.equal(run(() => {}).reason, undefined)
+  assert.match(run(e => e.setDropDetection(false)).reason, /switched off/)
+  assert.match(run(e => e.onGenre('corporate')).reason, /genre/)
+  assert.match(run(e => e.setHold(true)).reason, /held/)
+  assert.match(run(e => e.setPerformance({ type: 'band' })).reason, /Band/)
+  assert.match(run(e => e.setPerformance({ noFlash: true, noStrobe: true })).reason, /flash and strobe are off/)
+  assert.match(run(() => {}, { dropConfirmed: false, dropStrength: 0.2 }).reason, /no build/)
+  assert.match(run(() => {}, { frame: { drums: false } }).reason, /No drums/)
+  const again = run(e => { e.setHit(true) })
+  assert.match(again.reason, /All White/)
+  again.engine.setHit(false); again.engine.triggerDrop()
+  assert.equal(again.engine.getState().skippedDrop, null)
+  const quiet = run(() => {})
+  quiet.step({ section: 'breakdown' }); quiet.step({ section: 'verse', missed: 'The bass came back, but not loud enough' })
+  assert.match(quiet.engine.getState().skippedDrop.reason, /not loud enough/)
+})

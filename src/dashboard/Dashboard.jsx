@@ -795,6 +795,7 @@ export default function Dashboard() {
           <span>{listening ? 'These settings apply when you resume preview. The desk controls effects.' :
             overrides.blackout ? 'Blackout active. Drop and All White are blocked.' :
             whiteOn ? 'End All White to restore the look.' : !readyForCue ? 'Manual triggers are unavailable while output is held.' : 'Manual triggers enabled.'}</span>
+          {!listening && stage.skippedDrop && <span>Last drop skipped {new Date(stage.skippedDrop.at).toLocaleTimeString()} · {stage.skippedDrop.reason}</span>}
         </p>
       </section>
 

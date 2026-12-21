@@ -203,8 +203,10 @@ export function createSectionDetector() {
     // the first bass of a track only sets the reference: it is verse, not a drop
     if (!quiet && now - since >= HEARD_BARS * bar) heard = true
     const changed = next !== section
-    let drop
+    let drop, missed
     if (changed) {
+      // Why a return of the bass was not a drop, for the operator.
+      if (quiet && next === 'verse' && heard && backSince != null) missed = !full ? 'The bass came back, but not loud enough' : 'The break before it was too short'
       // what led to a drop: how long the bass was away and how long the build ran (the eval's histograms)
       if (next === 'drop') {
         const quietMs = quiet ? now - leftAt : 0
@@ -227,7 +229,7 @@ export function createSectionDetector() {
     const buildProgress = section === 'build' ? progress : 0
     const confidence = ref > 0 ? Math.min(1, Math.abs(slow / ref - (BASS_AWAY + BASS_BACK) / 2) * 4) : 0
     if (section !== 'drop') { dropConfirmed = false; dropStrength = 0 }
-    return { section, changed, confidence, sinceMs: now - since, buildProgress, dropConfirmed, dropStrength, drop }
+    return { section, changed, confidence, sinceMs: now - since, buildProgress, dropConfirmed, dropStrength, drop, missed }
   }
 
   return { update }
