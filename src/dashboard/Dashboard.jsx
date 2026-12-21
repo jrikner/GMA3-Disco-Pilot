@@ -319,12 +319,23 @@ export default function Dashboard() {
     }
   }
 
-  // A mouse click on a pad must not make the next tempo tap fire the pad
-  // again. Keep the normal Space and Enter behaviour for Tab navigation.
-  function releaseClickedPad(event) {
+  // After a mouse click, drop focus so the next Space is a tempo tap and never repeats
+  // that click. Keep the normal Space and Enter behaviour for Tab navigation.
+  const byPointer = useRef(false)
+  function releaseClicked(event) {
     if (!event.detail) return
-    const pad = event.target.closest('button')
-    if (pad?.matches('[data-pad], [data-pads] button')) pad.blur()
+    const control = event.target.closest('button, label')
+    if (control) requestAnimationFrame(() => {
+      const focused = document.activeElement
+      if (focused?.matches('button, input[type=checkbox], input[type=radio]') && (control === focused || control.contains(focused))) focused.blur()
+    })
+  }
+  function releaseChosen(event) {
+    if (byPointer.current && event.target.tagName === 'SELECT') event.target.blur()
+  }
+  function releaseDragged() {
+    const focused = document.activeElement
+    if (byPointer.current && focused?.matches('input[type=range]')) focused.blur()
   }
 
   const keyHandlerRef = useRef(null)
@@ -383,7 +394,8 @@ export default function Dashboard() {
   const header = listening ? { text:'Manual · Output disarmed', dot:'offline' } : rehearsal ? { text: 'Rehearsal · Offline', dot: 'offline' } : consoleHeader({ ...consoleStatus, reachable: osc.reachable, lastError: consoleStatus.lastError || osc.lastError, gateOk: armed })
 
   return (
-    <div className={styles.dashboard} data-compact={compact} onKeyDownCapture={preventRepeatedActivation} onClickCapture={releaseClickedPad}>
+    <div className={styles.dashboard} data-compact={compact} onKeyDownCapture={event => { byPointer.current = false; preventRepeatedActivation(event) }}
+      onPointerDownCapture={() => { byPointer.current = true }} onPointerUpCapture={releaseDragged} onChangeCapture={releaseChosen} onClickCapture={releaseClicked}>
       <header className={styles.topBar}>
         {!example && <button className={styles.back} disabled={setupLocked} title="Back to Overview" aria-label="Overview"
           onClick={() => setScreen('home')}><Icon name="right" /></button>}

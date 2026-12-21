@@ -190,10 +190,14 @@ test('unsafe custom flash or strobe overrides prevent arming', () => {
 })
 
 test('hotkeys ignore held keys, IME, modifiers, editing and focused button activation', () => {
-  for (const patch of [{ repeat: true }, { isComposing: true }, { ctrlKey: true }, { target: { isContentEditable: true } }, { target: { tagName: 'INPUT' } }, { key: ' ', target: { tagName: 'BUTTON' } }]) {
+  for (const patch of [{ repeat: true }, { isComposing: true }, { ctrlKey: true }, { target: { isContentEditable: true } }, { target: { tagName: 'INPUT' } }, { target: { tagName: 'INPUT', type: 'number' } }, { target: { tagName: 'TEXTAREA' } },
+    ...['BUTTON', 'SELECT'].map(tagName => ({ key: ' ', target: { tagName } })), { key: ' ', target: { tagName: 'INPUT', type: 'checkbox' } }]) {
     assert.equal(acceptsShortcut({ key: 'b', ...patch }), false)
   }
   assert.equal(acceptsShortcut({ key: 'b' }), true)
+  for (const target of [{ tagName: 'INPUT', type: 'checkbox' }, { tagName: 'INPUT', type: 'range' }, { tagName: 'SELECT' }, { tagName: 'BUTTON' }]) {
+    assert.equal(acceptsShortcut({ key: 'b', target }), true)
+  }
 })
 
 test('a late reply cannot revive a restarted watch', async () => {

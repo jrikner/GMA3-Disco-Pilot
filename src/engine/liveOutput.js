@@ -21,8 +21,12 @@ export function connectionIdentity(status) {
 
 export function acceptsShortcut(event) {
   if (event.repeat || event.isComposing || event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return false
-  if (event.target?.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(event.target?.tagName)) return false
-  return !(event.target?.tagName === 'BUTTON' && event.key === ' ')
+  const { tagName, type = 'text', isContentEditable } = event.target || {}
+  // Only typing blocks a shortcut. A switch, slider or menu that still has focus must not stop Blackout.
+  const control = tagName === 'INPUT' && /^(checkbox|radio|range|button)$/.test(type)
+  if (isContentEditable || tagName === 'TEXTAREA' || (tagName === 'INPUT' && !control)) return false
+  // Space keeps operating a control reached with Tab.
+  return !(event.key === ' ' && (control || tagName === 'BUTTON' || tagName === 'SELECT'))
 }
 
 // Take Over can replay the release after DISARM. Accept only one complete,
