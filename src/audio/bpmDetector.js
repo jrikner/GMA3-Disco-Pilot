@@ -52,10 +52,12 @@ let smoothedEnergy = 0
 let smoothedCentroid = 0
 let smoothedLowBand = 0            // EMA of low-band energy
 let silenceFrames = 0
+let relearnFrames = 0
 let previousAmplitudeSpectrum = null // Prior spectrum for manual spectral flux calculation
 let fluxHistory = []                 // recent onset-strength values for adaptive thresholding
 const SILENCE_FRAMES_THRESHOLD = 30 // ~3 seconds of silence
 const FORGET_TEMPO_S = 5 // this much silence ends a song
+const RELEARN_TEMPO_S = 10 // and the tracker needs this long to move to the next one
 
 let callback = null
 let processorNode = null
@@ -200,7 +202,7 @@ function resetDetectorState(sampleRate, cb) {
   sampleRate /= factor
   callback = cb
   onsetHistory = []
-  silenceFrames = 0
+  silenceFrames = relearnFrames = 0
   lastOnsetTime = 0
   smoothedEnergy = 0
   smoothedCentroid = 0
@@ -433,11 +435,10 @@ function handleFrame(features, frameSamples = null) {
   }
 
   const isSilent = silenceFrames > SILENCE_FRAMES_THRESHOLD
-  // The next song starts without the last one's tempo: unknown until it has been heard. The engine keeps its speed meanwhile.
-  if (silenceFrames * BUFFER_SIZE / currentSampleRate >= FORGET_TEMPO_S && tempoTracker.bpm != null) {
-    tempoTracker = createTempoTracker({ hopSeconds: HOP_SIZE / currentSampleRate })
-    onsetHistory = []
-  }
+  // After a long silence the old tempo proves nothing about the next song: unknown until that has been heard a while.
+  // The tracker itself carries on. Restarting it cost a correct tempo on real tracks with a pause in them.
+  if (silenceFrames * BUFFER_SIZE / currentSampleRate >= FORGET_TEMPO_S) relearnFrames = Math.ceil(RELEARN_TEMPO_S * currentSampleRate / BUFFER_SIZE)
+  else if (relearnFrames && !isSilent) relearnFrames--
 
   // Smooth features (exponential moving average)
   smoothedEnergy = smoothedEnergy * 0.85 + (rms || 0) * 0.15
@@ -480,7 +481,7 @@ function handleFrame(features, frameSamples = null) {
     onsetThreshold: fluxThreshold,
     beatLockStrength,
     drums: !isSilent && drums.present,
-    tempoConfidence: tempoTracker.confidence,
+    tempoConfidence: relearnFrames ? 0 : tempoTracker.confidence,
     // Beat, bar and phrase (barTracker.js). Times are on the sample clock, in ms from the start.
     beatPhase: barTracker.beatPhase,
     beatInBar: barPosition?.beatInBar ?? null,
