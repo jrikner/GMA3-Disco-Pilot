@@ -66,8 +66,10 @@ export function DanteRouter({rows,receivers,frames,flow,select,levels,record,bus
     const controller=sweep.current=new AbortController()
     const {signal}=controller
     setBusy(true)
-    const start=Date.now()
-    const timer=setTimeout(()=>controller.abort(),30000)
+    let timedOut=false, timer
+    // The limit is on progress. A 64-channel device takes longer than any fixed total.
+    const progress=()=>{clearTimeout(timer); timer=setTimeout(()=>{timedOut=true;controller.abort()},15000)}
+    progress()
     let completed=0
     try {
       while(completed<sources.length && !signal.aborted){
@@ -84,15 +86,15 @@ export function DanteRouter({rows,receivers,frames,flow,select,levels,record,bus
         note(result)
         if(result.error) {setSummary(result.error);return}
         completed+=other?2:1
+        progress()
       }
       if(!signal.aborted)setSummary('Peak samples · '+new Date().toLocaleTimeString())
-      else if(Date.now()-start>=30000)setSummary('Scan timed out')
     } finally {
       clearTimeout(timer)
       if(sweep.current===controller){
         sweep.current=null
         setBusy(false)
-        if (signal.aborted) setSummary('Scan stopped')
+        if (signal.aborted) setSummary(timedOut ? 'Scan timed out after '+completed+' of '+sources.length+'. Check the network and scan again.' : 'Scan stopped')
       }
     }
   }
