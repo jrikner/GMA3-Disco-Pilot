@@ -34,6 +34,7 @@ test('a renewal is one packet and survives a lost packet or a lost reply', async
   assert.equal(state.sent.length, 1)
   assert.match(state.sent[0], /DPLease\.renew/)
   assert.ok(state.sent[0].length <= 1200)
+  assert.equal(client.getLog().some(e => /DPLease\.renew/.test(e.command)), false, 'BUG-043: renewals stay out of the 200-line log')
 
   state.sent = []
   state.drop = n => n === 1

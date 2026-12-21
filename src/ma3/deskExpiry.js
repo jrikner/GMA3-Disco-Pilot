@@ -316,7 +316,7 @@ async function confirmed(call,done=()=>{}) {
   for(let i=0;i<RENEW_TRIES;i++){
     const at=clock()
     try {
-      const reply=await deskRequest(`return DPLease.${call}('${id}')`,{timeoutMs:RENEW_TIMEOUT_MS,current:()=>id===currentLease})
+      const reply=await deskRequest(`return DPLease.${call}('${id}')`,{timeoutMs:RENEW_TIMEOUT_MS,current:()=>id===currentLease,action:call==='renew'?'ping':'build'})
       const ms=Math.round(clock()-at)
       // Once a minute, and every slow one.
       if(ms>300 || at-loggedAt>=60000){ loggedAt=at; logLine(`Desk replied in ${ms} ms`) }
