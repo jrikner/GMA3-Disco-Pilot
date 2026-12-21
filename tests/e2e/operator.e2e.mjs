@@ -91,6 +91,21 @@ try {
   await page.getByText('Energy 50%').waitFor()
   console.log('BUG-035 cue values passed')
 
+  // BUG-036: a failed save is said on the dashboard, and Tools does not claim it worked.
+  await page.evaluate(() => { const real = Storage.prototype.setItem
+    window.fullDisk = true
+    Storage.prototype.setItem = function (k, v) { if (window.fullDisk && k === 'disco-pilot') throw Error('Disk full'); return real.call(this, k, v) } })
+  await button('Tools').click()
+  await page.getByLabel(/^variation/).fill('65')
+  await button('Save to setup').click()
+  await page.getByText('Not saved. Applied for this run only.').waitFor()
+  await button('Close').click()
+  await page.getByText(/Unsaved changes · Disk full/).waitFor()
+  await page.evaluate(() => { window.fullDisk = false })
+  await button('Retry autosave').click()
+  await page.getByText(/Unsaved changes · Disk full/).waitFor({ state: 'detached' })
+  console.log('BUG-036 save status passed')
+
   // BUG-017: frames stop without the stream ending. The worklet port goes quiet; the app must notice.
   await page.locator('button', { hasText: /^(Stop Listening|Cancel start|Stop retry)$/ }).click()
   await page.evaluate(() => {

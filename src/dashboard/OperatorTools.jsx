@@ -10,7 +10,7 @@ import { createPortal } from 'react-dom'
 import { engine } from '../engine/show.js'
 import { addChange, cueRun, withoutCue } from '../engine/director.js'
 import { mergePerformance, DEFAULT_PERFORMANCE } from '../engine/performance.js'
-import useStore from '../store/appState.js'
+import useStore, { getSaveStatus } from '../store/appState.js'
 import Calibration from './Calibration.jsx'
 import LookAudition from './LookAudition.jsx'
 import { describe, recordEvent, snapshot } from './recorder.js'
@@ -32,7 +32,7 @@ function Performance({ stageTab, plan, session, showLocked, armed, compact, togg
     if (save) useStore.getState().updateSession({performance:mergePerformance(withoutCue(applied, cueRun.current), changes)})
     setChanges({})
     setUndo({before,saved,save,applied})
-    report(save ? 'Applied to setup draft. Save Setup updates the file.' : 'Applied for this run')
+    report(save && getSaveStatus().error ? 'Not saved. Applied for this run only.' : save ? 'Applied to setup draft. Save Setup updates the file.' : 'Applied for this run')
   }
   function revert() {
     if (JSON.stringify(engine.getState().performance)!==JSON.stringify(undo.applied)) return report('A newer live edit superseded this change.')

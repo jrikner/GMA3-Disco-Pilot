@@ -2,7 +2,7 @@ import {keyLabel} from './shortcuts.js'
 import React from 'react'
 import styles from './Dashboard.module.css'
 import { cmdAddress } from '../osc/client.js'
-import { Icon } from '../WorkspaceBar.jsx'
+import { Icon, SaveNotice } from '../WorkspaceBar.jsx'
 
 export default function OutputBar({ bindings,control, osc, session, layout, hasShow, setupLocked, openSetup, overrides,
   hasWhite, whiteOn, toggleWhite, setBlackout, setHoldFreeze }) {
@@ -24,6 +24,7 @@ export default function OutputBar({ bindings,control, osc, session, layout, hasS
         {!example && <span title={target}>{state.verified && state.show ? state.show + ' · ' : ''}{target}</span>}
       </div>
       <div role="status" className={state.problem || held ? styles.warning : undefined}>{message}</div>
+      {!example && <SaveNotice className={styles.warning}/>}
       {!example && session.show?.liveLayout && <div>{armed ? layout.message : 'Layout paused while disarmed'}</div>}
     </div>
     {showAction && <button className={styles.link} disabled={setupLocked} onClick={() => openSetup(hasShow ? 4 : 1)}>
