@@ -4,12 +4,16 @@
  * The tempo the app uses is the tempo detector's, untouched. Tempo is a weak
  * prior on the model's scores: it can tip a close call, never a confident
  * verdict. Before the model's first verdict, tempo alone gives a guess.
- * Separately, a Rock look requires recent drum evidence, even at high confidence.
+ * Separately, a Rock look requires recent drum evidence, even at high confidence. Once accepted it survives
+ * a bridge without drums of up to ROCK_HOLD_BARS; then it needs a new verdict with drums.
  * Each rule here was measured with and without it (scripts/eval/genre.mjs).
  */
 
+const FRAME_S = 4096 / 44100 // one BPM detector frame
+
 /** A tempo-consistent genre's score is multiplied by at most this; a verdict ahead by more never changes. */
 export const TEMPO_PRIOR = 1.25
+export const ROCK_HOLD_BARS = 12
 const HIPHOP_MIN_BPM = 60 // half-time hip-hop sits in the 60s
 const HIPHOP_MAX_BPM = 102
 export const GENRE_FALLBACK_MIN_STABLE_FRAMES = 18
@@ -65,6 +69,7 @@ export function createGenrePipeline({ rules = {} } = {}) {
   let genre = 'unknown'
   let drums = false
   let rockBlocked = false
+  let drumless = 0 // seconds since the last drums, counted in frames
   let modelSeen = false
   let bpm = null
   let fallback = { genre: null, count: 0 }
@@ -76,7 +81,7 @@ export function createGenrePipeline({ rules = {} } = {}) {
     onModel(result) {
       modelSeen = true
       const choice = combineWithTempo(result, bpm, on)
-      rockBlocked = choice === 'rock' && !drums
+      rockBlocked = choice === 'rock' && !drums && genre !== 'rock'
       genre = rockBlocked ? 'corporate' : choice
       return genre
     },
@@ -85,7 +90,8 @@ export function createGenrePipeline({ rules = {} } = {}) {
       drums = !silent && detected === true
       // Do not wait for another 30-second model window to retire Rock.
       // Returning drums alone cannot resurrect an old model result.
-      if (genre === 'rock' && !drums) {
+      drumless = drums ? 0 : drumless + FRAME_S
+      if (genre === 'rock' && !drums && (silent || drumless > ROCK_HOLD_BARS * 240 / (bpm || 120))) {
         rockBlocked = true
         genre = 'corporate'
       }
