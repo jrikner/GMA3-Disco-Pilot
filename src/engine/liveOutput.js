@@ -385,6 +385,12 @@ export function createLiveOutput({
       publish({ deskPreview: on })
       return !on
     },
+    /** Commands the desk never ran. Wait while newer ones are queued: the next check compares again. */
+    resend(lost) {
+      if (state.mode !== 'armed' || state.deskPreview || blackRun || queue.depth()) return
+      note(`Resent ${lost.length} command${lost.length === 1 ? '' : 's'} the desk did not receive`)
+      for (const { command, action } of lost) queue(command, action)
+    },
     takeOver() {
       if (!state.listening) disarm(state.problem, false, true)
     },

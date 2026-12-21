@@ -69,7 +69,7 @@ export default function useOutputControl(plan, session, osc) {
       ping: async () => {
         if (!output.fresh() || !client.matchesDestination(useStore.getState().osc)) return false
         // Side by side: one lost ping must not also cost a renewal of the desk timer.
-        const renewal = getOutputState().mode === 'armed' ? expiry.renew().then(() => null, error => error) : null
+        const renewal = getOutputState().mode === 'armed' ? expiry.renew(output.resend).then(() => null, error => error) : null
         const ping = await pingConsole({ action: 'ping', timeoutMs: PING_TIMEOUT_MS })
         if (id !== generation.current || getOutputState().connection !== connection || !getOutputState().verified) return false
         if (ping.success && ping.show !== state.show) {

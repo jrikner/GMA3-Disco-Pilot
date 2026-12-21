@@ -163,9 +163,13 @@ export function leaseSource(id,numbers,show,proof='',{host,first,previous='',kee
       if lease.closed then return end
       Timer(tick,0.025,1)
     end
+    local seen={}
     function lease.renew(k)
       assert(k==key and not lease.closed and clock()<deadline and named(),'Playback expired')
       deadline=clock()+${LEASE_SECONDS}
+      local out={'seen'}
+      for i,s in pairs(seen) do out[#out+1]=i..':'..s end
+      return table.concat(out,' ')
     end
     function lease.black(k)
       assert(k==key and not lease.closed and clock()<deadline,'Playback expired')
@@ -175,18 +179,22 @@ export function leaseSource(id,numbers,show,proof='',{host,first,previous='',kee
         if movement and kept(movement) then Cmd('FaderTemp Sequence '..movement..' At 0') end
       end
     end
-    function lease.run(k,n,c,d)
+    local function late(i,s) return s and (seen[i] or 0)>s end
+    function lease.run(k,n,c,d,s)
       if k~=key or lease.closed or clock()>=deadline then return end
+      local kind=c:match('^Goto') and 'g' or c:match('^O') and 's' or c:match('^FaderM') and 'l' or c:match('^FaderT') and 't' or 'm'
+      local at=math.abs(n)
+      if late(kind..at,s) or (kind=='g' or kind=='s') and (late('g'..at,s) or late('s'..at,s)) then return end
       if n>0 and not valid() and c:match('^Off ') then halt(n) return end
       if not valid() then return end
       if n<0 then
         local m=masters[-n]
-        if m and m.obj==ShowData().Masters.Speed[-n] and m.name==m.obj.Name then Cmd(c) else lease.stop(key) end
+        if m and m.obj==ShowData().Masters.Speed[-n] and m.name==m.obj.Name then if Cmd(c)=='OK' then seen[kind..at]=s end else lease.stop(key) end
         return
       end
       if not own(n) then lease.stop(key) return end
       if c:match('^Off ') then
-        if Cmd(c)=='OK' then active[n]=nil end
+        if Cmd(c)=='OK' then active[n]=nil seen[kind..at]=s end
       else
         active[n]=d>0 and clock()+d or 0
         shaded[n]=nil
@@ -197,7 +205,9 @@ export function leaseSource(id,numbers,show,proof='',{host,first,previous='',kee
           end,d,1)
         end
         local first=c:match('^On ') or c:match('^Goto ')
-        if Cmd(c)=='OK' and first and n~=movement and n~=dimmer and digests[n] then
+        local done=Cmd(c)=='OK'
+        if done then seen[kind..at]=s end
+        if done and first and n~=movement and n~=dimmer and digests[n] then
           Cmd('FaderMaster Sequence '..n..' At 100')
         end
       end
@@ -243,12 +253,53 @@ export function playbackProof(inventory,plan) {
     "for n in pairs(targets) do assert(digests[n],'Missing sequence proof') end"
   ].filter(Boolean).join(' ')
 }
+// What was last sent for each thing the desk holds, with a rising number. The renewal answers with the numbers it
+// ran, so a packet lost on the way is found within one heartbeat. It never reads or fights what someone changes on
+// the desk itself.
+const sent=new Map()
+const resent=new Map()
+let serial=0
+const SETTLE_MS=300
+function record(command,no,master,until,action) {
+  const kind=master?'m':{G:'g',O:'s'}[command[0]]||(command.startsWith('FaderM')?'l':'t')
+  sent.set(kind+(no||master),{serial:++serial,command,action,timed:Boolean(until),at:clock()})
+  return serial
+}
+export function lostCommands(reply,renewSentAt) {
+  if(!/^seen\b/.test(reply||'')) return []
+  const seen=new Map(reply.split(' ').slice(1).map(p=>p.split(':')).map(([k,s])=>[k,+s]))
+  const groups=new Map()
+  for(const [key,entry] of sent) {
+    const id=key[0]==='m'?key:key.slice(1)
+    groups.set(id,[...(groups.get(id)||[]),{key,...entry}])
+  }
+  const lost=[]
+  for(let list of groups.values()) {
+    list.sort((a,b)=>a.serial-b.serial)
+    const last=list.at(-1)
+    // An Off or a level of 0 is the whole story. Otherwise only what came with or after the last Goto counts.
+    if(/^Off | At 0\b/.test(last.command)) list=[last]
+    const goto=list.findIndex(e=>e.key[0]==='g')
+    if(goto>0) list=list.slice(goto)
+    if(last.at>renewSentAt-SETTLE_MS) continue
+    const from=list.findIndex(e=>!e.timed && (seen.get(e.key)||0)<e.serial)
+    if(from<0) continue
+    const tries=resent.get(last.key)
+    if(tries?.command===last.command && tries.count>=2) continue // the desk refuses it: do not hammer
+    resent.set(last.key,{command:last.command,count:tries?.command===last.command?tries.count+1:1})
+    lost.push(...list.slice(from).filter(e=>!e.timed))
+  }
+  return lost.map(({command,action})=>({command,action}))
+}
+
 export async function prepareLease(numbers,show,current,proof,first,keep) {
   const id=crypto.randomUUID().replaceAll('-','')
   await deskRequest(host=>leaseSource(id,numbers,show,proof,{host,first,previous:currentLease||'',keep}),{current,sliced:true,timeoutMs:ARM_TIMEOUT_MS})
   // The desk clock started when the script ran, before its reply. The first renewal follows within one heartbeat.
   renewedAt=clock()
   currentLease=id
+  sent.clear()
+  resent.clear()
 }
 
 // Lost packets are retried. This throws only when the desk refuses, or when no renewal has been
@@ -256,10 +307,10 @@ export async function prepareLease(numbers,show,current,proof,first,keep) {
 async function confirmed(call,done=()=>{}) {
   const id=currentLease
   for(let i=0;i<RENEW_TRIES;i++){
-    const sent=clock()
+    const at=clock()
     try {
-      await deskRequest(`DPLease.${call}('${id}')`,{timeoutMs:RENEW_TIMEOUT_MS,current:()=>id===currentLease})
-      done(sent)
+      const reply=await deskRequest(`return DPLease.${call}('${id}')`,{timeoutMs:RENEW_TIMEOUT_MS,current:()=>id===currentLease})
+      done(at,reply)
       return true
     } catch(error) {
       if(!error.noReply) throw error
@@ -278,9 +329,14 @@ export const expiry={
       notify(args[1]==='preview')
     })
   },
-  renew:()=>confirmed('renew',sent=>{renewedAt=sent}),
+  /** `onLost` gets the commands that never reached the desk. */
+  renew:onLost=>confirmed('renew',(at,reply)=>{
+    renewedAt=at
+    const lost=lostCommands(reply,at)
+    if(lost.length) onLost?.(lost)
+  }),
   // Every layer off in one desk step, the full-intensity base first. Repeating it is harmless.
-  black:()=>confirmed('black'),
+  black(){ sent.clear(); return confirmed('black') },
   async stop(){
     const id=currentLease
     currentLease=null
@@ -291,13 +347,13 @@ export const expiry={
     await new Promise(resolve=>setTimeout(resolve,1100))
     await deskRequest(`DPLease.check('${id}')`,{current:()=>socket===client.getStatus().connectionId})
   },
-  wrap(command,until){
+  wrap(command,until,action){
     const no=command.match(/^\w+ Sequence (\d+)/)?.[1]
     const master=command.match(/^Master 3\.(\d+) At BPM /)?.[1]
     if(!no && !master) return command
     if(!currentLease) throw Error('Playback lease unavailable')
     const duration=until ? (until-Date.now())/1000 : 0
     if(until && !(duration>0)) throw Error('Timed effect expired in transit')
-    return `Lua "DPLease.run('${currentLease}',${no||-master},${literal(command)},${duration})"`
+    return `Lua "DPLease.run('${currentLease}',${no||-master},${literal(command)},${duration},${record(command,no,master,until,action)})"`
   },
 }

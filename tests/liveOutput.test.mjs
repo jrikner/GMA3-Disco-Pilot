@@ -738,3 +738,18 @@ test('interrupted blackout lists the first dequeued release and the remaining sh
     assert.equal(storage.getItem(), marker, cause)
   }
 })
+
+test('lost commands are repeated only while armed and with nothing newer waiting', () => {
+  const r = rig()
+  const lost = [{ command: 'Goto Sequence 901 Cue 2', action: 'colour:red' }]
+  r.output.resend(lost); r.drain()
+  assert.deepEqual(r.sent, [])
+  r.arm()
+  r.output.enqueue('Goto Sequence 901 Cue 3', 'colour:blue')
+  r.output.resend(lost); r.drain()
+  assert.deepEqual(r.sent, ['Goto Sequence 901 Cue 3'])
+  r.output.resend(lost); r.drain()
+  assert.equal(r.sent.at(-1), lost[0].command)
+  r.output.disarm(); r.output.resend(lost); r.drain()
+  assert.equal(r.sent.filter(c => c === lost[0].command).length, 1)
+})

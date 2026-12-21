@@ -112,7 +112,7 @@ export function simulateDesk({session,fixture}) {
         else return invalid('Unknown lease operation')
         reply('/dp/result',id,'true','OK')
       }
-      const play=cmd.match(/^Lua "DPLease\.run\('(\w+)',(-?\d+),'([^']+)',([\d.]+)\)"$/)
+      const play=cmd.match(/^Lua "DPLease\.run\('(\w+)',(-?\d+),'([^']+)',([\d.]+),(\d+)\)"$/)
       if(play) {
         if(closed || play[1]!==lease) return invalid('Stale lease')
         window.events.push(play[3])
