@@ -64,6 +64,9 @@ try {
   assert.equal(await page.evaluate(() => window.opened.length), count)
   console.log('Backup input passed')
 
+  // A packaged app keeps its own Dante bridge, blocked in isolated mode, so this part needs the plain browser.
+  if (process.argv[2]) { console.log('Dante part skipped in the packaged app'); await close(); process.exit(0) }
+
   // The same with a Dante transmitter as the main input. The app looks for it with muted checks and never leaves one open.
   const route = { kind: 'unicast', address: '10.0.0.3', source: '10.0.0.9', device: 'Desk', name: 'House', channel: 1, sampleRate: 48000, bits: 24, channels: 2, port: 4440, fpp: [16, 2] }
   await page.addInitScript(route => {
