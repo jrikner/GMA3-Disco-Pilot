@@ -64,3 +64,12 @@ export function selectLink(devices, choice, mixerPair, previous, now) {
   const live = winner && {...winner,ambiguous:!!ambiguous}
   return { mixer, channels:effective, live, blocked, conflicts }
 }
+
+/** The deck the "Next deck" key moves to: the next player by number that is on air with beats, never the current one. */
+export function nextDeck(devices, channels, current, now) {
+  const players = devices.filter(d => d.role === 'player')
+  const ready = players.filter(d => fresh(d, now) && (!channels || channels[d.number - 1]) &&
+    (!current || endpoint(d) !== endpoint(current)) && !players.some(other => other !== d && other.number === d.number))
+    .sort((a, b) => a.number - b.number)
+  return ready.find(d => d.number > (current?.number ?? 0)) || ready[0] || null
+}

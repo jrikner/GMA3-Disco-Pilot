@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { liveDeck } from '../src/djlink/liveDeck.js'
+import { liveDeck, nextDeck } from '../src/djlink/liveDeck.js'
 import { createReader, interfaces } from '../electron/djLink.cjs'
 import { buildBeat, buildKeepAlive, buildOnAir } from '../electron/djLinkPackets.cjs'
 const one = { number: 1, bpm: 120, multiplier: 1, count: 1, at: 0 }
@@ -62,4 +62,14 @@ test('two decks playing for a minute, with or without mixer data, never swap the
     assert.equal(swaps, 0)
     assert.equal(liveDeck([...decks.values()], [false, true], live, 60000).number, 2)
   }
+})
+test('the next deck is another player on air, in number order, and never a duplicate number', () => {
+  const deck = (number, at = 0, address = 'a') => ({ ...one, role: 'player', number, at, address })
+  const all = [deck(3), deck(1), deck(2), { ...deck(4), role: 'mixer' }]
+  assert.equal(nextDeck(all, null, deck(1), 10).number, 2)
+  assert.equal(nextDeck(all, null, deck(3), 10).number, 1)
+  assert.equal(nextDeck(all, null, null, 10).number, 1)
+  assert.equal(nextDeck(all, [true, false, true], deck(1), 10).number, 3)
+  assert.equal(nextDeck([deck(1), deck(2, -5000)], null, deck(1), 10), null)
+  assert.equal(nextDeck([deck(1), deck(2), deck(2, 0, 'b')], null, deck(1), 10), null)
 })

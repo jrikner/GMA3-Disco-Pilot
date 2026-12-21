@@ -35,6 +35,7 @@ import { Icon } from '../WorkspaceBar.jsx'
 import { buildRecipePlan, colourEntryColors } from '../ma3/showPlan.js'
 import { COLOUR_POOL, MOVEMENT_POOL } from '../engine/looks.js'
 import { configureShow, engine, forgetOutputTrust, onShowEvent, output } from '../engine/show.js'
+import { identity, nextDeck } from '../djlink/liveDeck.js'
 import { liveChanges } from './liveChanges.js'
 import { acceptsShortcut } from '../engine/liveOutput.js'
 import { expiry } from '../ma3/deskExpiry.js'
@@ -108,7 +109,7 @@ export default function Dashboard() {
   }
   const hint=action=>keyLabel(action,bindings) && <kbd aria-hidden="true">{keyLabel(action,bindings)}</kbd>
   const {
-    live, osc, djState,
+    live, osc, djState, djAddress, djChoice, chooseDj,
     overrides, setLockedGenre, clearLockedGenre,
     setManualBpm, clearManualBpm, togglePhaser, setBlackout, setHoldFreeze,
     setScreen, setWizardStep, session, updateSession, exitExample,
@@ -285,6 +286,21 @@ export default function Dashboard() {
     }
   }
 
+  // The operator decides when tempo moves in a long blend, instead of the automatic choice.
+  const deckLock = typeof djChoice === 'object' ? djChoice : null
+  const deck = djState.live
+  const deckAfter = djAddress && !djState.blocked ? nextDeck(djState.devices, djState.channels, deckLock ?? deck, Date.now()) : null
+  const toggleDeckLock = () => {
+    if (!deckLock && !deck) return
+    chooseDj(deckLock ? 'auto' : identity(deck))
+    recordEvent({ type: 'decision', reason: deckLock ? 'Tempo follows the mix again' : 'Tempo locked to player ' + deck.number })
+  }
+  const moveDeck = () => {
+    if (!deckAfter) return
+    chooseDj(identity(deckAfter))
+    recordEvent({ type: 'decision', reason: 'Tempo moved to player ' + deckAfter.number })
+  }
+
   // The usual tempo mistake is exactly half or double.
   const tempoNow = overrides.manualBpm ?? live.bpm
   const scaled = factor => { const bpm = Math.round(tempoNow * factor); return bpm >= 40 && bpm <= 250 ? bpm : null }
@@ -416,6 +432,8 @@ export default function Dashboard() {
     else if (key === 'g') engine.downbeat()
     else if (key === 'a') engine.armDrop()
     else if (key === 'e') { if (!stage.active.hit) engine.triggerAccent() }
+    else if (key === 'l') toggleDeckLock()
+    else if (key === 'k') moveDeck()
     else if (key === 'h') toggleHold()
     else if (key === 'w') {
       if (!whiteOn) whiteKey.current = { key: event.key.toLowerCase(), at: Date.now() }
@@ -617,6 +635,13 @@ export default function Dashboard() {
             DJ Link <b>{djState.status}</b><Icon name="right" size={13}/>
           </button>}
         </div>
+        {djAddress && (deck || deckLock || deckAfter) && <div className={styles.decks}>
+          <button className={styles.btnSmall} aria-pressed={Boolean(deckLock)} disabled={!deck && !deckLock} onClick={toggleDeckLock}
+            title={deckLock ? 'Release: follow the on-air player again' : 'Keep taking tempo from this player only'}>
+            {deckLock ? `Locked to P${deckLock.number}` : deck ? `Lock to P${deck.number}` : 'Lock to deck'}{hint('l')}</button>
+          <button className={styles.btnSmall} disabled={!deckAfter} onClick={moveDeck}
+            title="Take tempo from the next player that is on air, and stay there">{deckAfter ? `Next deck P${deckAfter.number}` : 'Next deck'}{hint('k')}</button>
+        </div>}
         {stage.performance.type === 'dj' && !overrides.manualBpm && live.source !== 'link' && live.bpm > 0 &&
           stage.bpmSent > 0 && Math.abs(stage.bpmSent - live.bpm) > 3 &&
           <div className={styles.footnote} style={{color:'var(--orange)'}}>

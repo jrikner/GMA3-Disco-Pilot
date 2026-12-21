@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { createReader } from '../../electron/djLink.cjs'
 import { buildBeat, buildKeepAlive, buildOnAir } from '../../electron/djLinkPackets.cjs'
 
-const server = await preview({preview:{port:0,host:'127.0.0.1'},logLevel:'error'})
+const server = await preview({build:{outDir:process.env.E2E_DIST||'dist'},preview:{port:0,host:'127.0.0.1'},logLevel:'error'})
 const browser = await chromium.launch({args:['--use-fake-device-for-media-stream',
   '--use-fake-ui-for-media-stream','--disable-webgl','--mute-audio']})
 let timer
@@ -123,6 +123,25 @@ try {
   await click('Open Pro DJ Link')
   await click('Pair Player 2 at 10.0.0.2')
   await tempo(136)
+  // FEAT-006: the playback screen moves and locks tempo without opening the dialog.
+  await click('Close')
+  const lit = name => page.locator('button[aria-pressed=true]',{hasText:name}).waitFor()
+  await lit('Locked to P2')
+  const { assertPlaybackFits } = await import('./playbackFit.mjs')
+  await assertPlaybackFits(page)
+  await shot('decks')
+  await page.keyboard.press('k')
+  await tempo(128)
+  await lit('Locked to P1')
+  await click('Next deck P2')
+  await tempo(136)
+  await page.keyboard.press('l')
+  await page.locator('button[aria-pressed=false]',{hasText:'Lock to P2'}).waitFor()
+  await page.waitForTimeout(700)
+  await tempo(136)
+  await click('Lock to P2')
+  await lit('Locked to P2')
+  await click('Open Pro DJ Link')
   clearInterval(timer)
   await send({devices:last.devices.filter(d=>d.number!==2), listening:true})
   await page.getByText(/Disconnected · waiting/).waitFor()
