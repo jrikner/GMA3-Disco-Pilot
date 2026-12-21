@@ -531,8 +531,18 @@ function safeDelete(value) {
   }
 }
 
+// Room noise in a pause has no genre, and the model is scaled up to hear it. While silent nothing is collected
+// or decided. After a longer silence the next music starts from an empty window.
+const SILENCE_RESET_MS = 10000
+let silentSince = null
+export function setGenreSilent(silent, nowMs = Date.now()) {
+  if (!silent) { silentSince = null; return }
+  silentSince ??= nowMs
+  if (audioRingLength && nowMs - silentSince >= SILENCE_RESET_MS) resetStreamingState()
+}
+
 function appendAudioChunk(chunk) {
-  if (!chunk?.length || !audioRingBuffer || audioRingCapacity <= 0) return
+  if (silentSince != null || !chunk?.length || !audioRingBuffer || audioRingCapacity <= 0) return
 
   let offset = 0
   while (offset < chunk.length) {
@@ -727,7 +737,7 @@ function report(genre, selection, provisional) {
 }
 
 async function runAnalysis() {
-  if (isAnalysisRunning || !['ready', 'retrying'].includes(detectorStatus.reason)) return
+  if (silentSince != null || isAnalysisRunning || !['ready', 'retrying'].includes(detectorStatus.reason)) return
 
   // Before the window is full, the audio so far is looped to fill it and the
   // verdict is marked provisional; the first full window replaces it.
@@ -747,7 +757,7 @@ async function runAnalysis() {
       ? loopToLength(getRecentAudioSamples(audioRingLength), audioRingCapacity)
       : getRecentAudioSamples(audioRingCapacity)
     const logits = await predictWindow(windowSamples)
-    if (generation !== streamGeneration) return
+    if (generation !== streamGeneration || silentSince != null) return
     logitsTap?.(logits)
     const aggregatedScores = aggregateDiscogsScores(logits)
     const selection = selectGenre(aggregatedScores)
@@ -806,6 +816,7 @@ export function setContextWeights(contextGenres) {
 
 export async function startGenreDetector(audioContext, cb) {
   callback = cb
+  silentSince = null
   currentSampleRate = audioContext?.sampleRate || currentSampleRate
   resetStreamingState()
 

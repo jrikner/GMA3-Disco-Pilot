@@ -153,3 +153,27 @@ test('a genre scores the sum of its labels, so many labels do not count against 
     g.stopGenreDetector()
   }
 })
+
+test('silence is never given a genre, and a long one empties the window', async () => {
+  const g = await import('../src/audio/genreDetector.js')
+  let calls = 0
+  g.useGenreModelForTest({ labels: ['Electronic---Techno', 'Pop---Vocal'], predict: async () => { calls += 1; return [0.9, 0.1] } })
+  const { tick, feed, results } = await startDetector(g)
+  feed(30); await tick(); feed(5); await tick()
+  assert.equal(results.at(-1).genre, 'techno')
+  const before = calls, told = results.length
+  let now = 0
+  for (; now < 60000; now += 5000) { g.setGenreSilent(true, now); feed(5); await tick() }
+  assert.equal(calls, before); assert.equal(results.length, told)
+  g.setGenreSilent(false, now)
+  await tick()
+  assert.equal(calls, before, 'nothing left from before the pause')
+  feed(30); await tick()
+  assert.equal(calls, before + 1)
+
+  // A short pause keeps what was heard.
+  g.setGenreSilent(true, now); g.setGenreSilent(true, now + 5000); g.setGenreSilent(false, now + 6000)
+  await tick()
+  assert.equal(calls, before + 2)
+  g.stopGenreDetector()
+})

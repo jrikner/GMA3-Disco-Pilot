@@ -16,7 +16,7 @@ import {
 } from '../audio/capture.js'
 import { startBPMDetector, stopBPMDetector } from '../audio/bpmDetector.js'
 import {
-  initGenreDetector, startGenreDetector, stopGenreDetector, getGenreDetectorStatus,
+  initGenreDetector, startGenreDetector, setGenreSilent, stopGenreDetector, getGenreDetectorStatus,
 } from '../audio/genreDetector.js'
 import { createGenrePipeline } from '../audio/genreHeuristics.js'
 import { currentGuidance } from './useTracks.js'
@@ -146,6 +146,7 @@ export default function useAudioPipeline() {
     const frame = mergeFrame(audio, link.current)
     recordFrame(frame)
     const state = useStore.getState()
+    setGenreSilent(Boolean((frame.audioFrame ?? frame).isSilent))
     const locked = state.overrides.lockedGenre
     const bpm = frame.bpm
 
