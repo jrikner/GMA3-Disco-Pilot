@@ -1,10 +1,14 @@
 export const DEVICE_TIMEOUT = 10000
 export const MIXER_TIMEOUT = 7000
 
+// A beat holds for two beats at its own tempo, but a braked platter reports almost none: below this is no tempo.
+const MIN_BPM = 40
+const BEAT_VALID_MS = 2000
+
 export function fresh(deck, now) {
   const bpm = deck?.bpm * deck?.multiplier
-  return Number.isFinite(bpm) && bpm > 0 && deck.bpm < 655.35 &&
-    now >= deck.at && now - deck.at < 120000 / bpm
+  return Number.isFinite(bpm) && bpm >= MIN_BPM && deck.bpm < 655.35 &&
+    now >= deck.at && now - deck.at < Math.min(BEAT_VALID_MS, 120000 / bpm)
 }
 
 export function endpoint(device) {

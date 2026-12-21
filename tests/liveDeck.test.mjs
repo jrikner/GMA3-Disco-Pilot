@@ -14,6 +14,13 @@ test('most recent audible deck, excluding mixer and silent decks', () => {
   assert.equal(liveDeck(decks, null, null, 1020), null)
   assert.equal(liveDeck([one, { ...two, multiplier: 0 }], null, null, 50).number, 1)
 })
+test('a braked platter neither sets a crawl nor stays valid', () => {
+  assert.equal(liveDeck([{ ...one, multiplier: 0.05 }], null, null, 10), null)
+  assert.equal(liveDeck([{ ...one, multiplier: 0.02 }, two], null, null, 30).number, 2)
+  const slow = { ...one, bpm: 60, multiplier: 0.75 }
+  assert.equal(liveDeck([slow], null, null, 1999).number, 1)
+  assert.equal(liveDeck([slow], null, null, 2001), null)
+})
 test('keep the chosen deck until it is off air or stale', () => {
   const selected = liveDeck([one], null, null, 0)
   const decks = [{ ...one, count: 8, at: 3500 }, { ...two, at: 3510 }]
