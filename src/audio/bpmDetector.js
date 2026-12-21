@@ -309,10 +309,11 @@ export function stopBPMDetector() {
 
 function processChunk(chunk) {
   if (!chunk?.length) return
-  if (decimate) chunk = decimate(chunk)
+  if (decimate) chunk = decimate(chunk.every(Number.isFinite) ? chunk : chunk.map(v => Number.isFinite(v) ? v : 0))
 
   for (let i = 0; i < chunk.length; i++) {
-    const sample = chunk[i]
+    // One NaN would stay in every running average until a restart.
+    const sample = Number.isFinite(chunk[i]) ? chunk[i] : 0
     hopEnergySum += sample * sample
     hopLowpassState = hopLowpassAlpha * hopLowpassState + (1 - hopLowpassAlpha) * sample
     hopLowSum += hopLowpassState * hopLowpassState
