@@ -60,6 +60,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
   exportPlugin: (opts) => ipcRenderer.invoke('plugin:export', opts),
   fileSave: (opts) => ipcRenderer.invoke('file:save', opts),
 
+  // Show log
+  logAppend: (opts) => ipcRenderer.invoke('log:append', opts),
+  logReveal: () => ipcRenderer.invoke('log:reveal'),
+
   // Profile persistence
   setArmed: on => ipcRenderer.send('output:armed', on),
   onRelease: callback => {

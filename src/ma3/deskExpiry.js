@@ -1,6 +1,7 @@
 import { contentLua, IMPORT_PORT } from './reader.js'
 import { deskRequest,literal } from './deskRequest.js'
 import * as client from '../osc/client.js'
+import { logLine } from '../showLog.js'
 
 export const LEASE_SECONDS=6.5
 const ARM_TIMEOUT_MS=7000 // the proof reads every object of the build in slices
@@ -266,7 +267,7 @@ function record(command,no,master,until,action) {
   return serial
 }
 // What the desk itself has confirmed, for the header: a send that left this Mac proves nothing.
-let health=null
+let health=null, loggedAt=-Infinity
 const parseSeen=reply=>/^seen\b/.test(reply||'') ? new Map(reply.split(' ').slice(1).map(p=>p.split(':')).map(([k,s])=>[k,+s])) : null
 export function lostCommands(reply,renewSentAt) {
   const seen=parseSeen(reply)
@@ -316,11 +317,15 @@ async function confirmed(call,done=()=>{}) {
     const at=clock()
     try {
       const reply=await deskRequest(`return DPLease.${call}('${id}')`,{timeoutMs:RENEW_TIMEOUT_MS,current:()=>id===currentLease})
-      health={...health,ms:Math.round(clock()-at),ok:true}
+      const ms=Math.round(clock()-at)
+      // Once a minute, and every slow one.
+      if(ms>300 || at-loggedAt>=60000){ loggedAt=at; logLine(`Desk replied in ${ms} ms`) }
+      health={...health,ms,ok:true}
       done(at,reply)
       return true
     } catch(error) {
       if(!error.noReply) throw error
+      logLine('Desk did not answer a check')
       health={...health,ok:false,missed:(health?.missed||0)+1}
       if(clock()-renewedAt>=LEASE_SECONDS*1000) throw error
     }

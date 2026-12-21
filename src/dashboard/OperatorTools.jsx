@@ -175,7 +175,11 @@ function Timeline() {
     </select>
     <button onClick={() => latest()}>Refresh snapshot</button>
     <button disabled={!event} onClick={() => { if (!play && index === data.events.length - 1) seek(0); run(!play) }}>{play ? 'Pause' : 'Replay'}</button>
-    <button onClick={save}>Export JSON</button> {status}
+    <button onClick={save}>Export JSON</button>
+    {window.electronAPI?.logReveal && <button title="One text file per day with every command, decision and reply time" onClick={async () => {
+      const result = await window.electronAPI.logReveal()
+      report(result.success ? '' : result.error)
+    }}>Show log file</button>} {status}
     {event ? <>
       <input type="range" aria-label="Review event" min="0" max={data.events.length - 1} value={index} onChange={e => { run(false); seek(Number(e.target.value)) }}/>
       <p>{frame && event.at - frame.at < 1000 ? [frame.source, frame.bpm ? frame.bpm.toFixed(2) + ' BPM' : 'no tempo', 'energy ' + (frame.energy?.toFixed(2) ?? '—')].join(' · ') : 'No nearby meter sample'}</p>

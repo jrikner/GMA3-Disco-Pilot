@@ -42,8 +42,10 @@ function validateAction(channel,options={}) {
         return true
       } catch { return false }
     }
+    case 'log:append':return Array.isArray(options.lines) && options.lines.length>0 && options.lines.length<=1000 &&
+      options.lines.every(line=>typeof line==='string' && line.length<=500 && !/[\r\n\0]/.test(line))
     case 'profile:load':return typeof options.name==='string'
-    case 'osc:disconnect':case 'profile:list':case 'plugin:export':return true
+    case 'osc:disconnect':case 'log:reveal':case 'profile:list':case 'plugin:export':return true
     default:return false
   }
 }

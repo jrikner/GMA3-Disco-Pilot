@@ -1,3 +1,5 @@
+import { logLine } from '../showLog.js'
+
 // A rolling, local review buffer. Select individual fields so analyser samples
 // and future packet payloads cannot accidentally end up in the export.
 let frames = [], events = [], sequence = 0
@@ -19,7 +21,9 @@ export function recordFrame(frame, at = Date.now()) {
 export function recordEvent(event, at = Date.now()) {
   if (paused || event.type === 'buildProgress') return
   const { type, mode, action, command, genre, reason, section, auto, bpm, on, target } = event
-  append(events, { id: ++sequence, at, type, mode, action, command, genre, reason, section, auto, bpm, on, target })
+  const entry = { id: ++sequence, at, type, mode, action, command, genre, reason, section, auto, bpm, on, target }
+  append(events, entry)
+  logLine(describe(entry), at)
 }
 export const snapshot = () => ({ version: 1, frames: frames.slice(), events: events.slice() })
 export function clearRecording() { frames = []; events = [] }

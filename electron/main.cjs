@@ -470,6 +470,16 @@ handle('file:save', async (_, { defaultName, content, fileType }) => {
   return { success: true, filePath: result.filePath }
 })
 
+// ── Show log ─────────────────────────────────────────────────────────────────
+
+const showLog = require('./showLog.cjs').createShowLog({ dir: path.join(app.getPath('userData'), 'logs') })
+handle('log:append', async (_, { lines }) => { await showLog.append(lines); return { success: true } })
+handle('log:reveal', () => {
+  if (!showLog.file()) return { success: false, error: 'Nothing logged since the app opened.' }
+  require('electron').shell.showItemInFolder(showLog.file())
+  return { success: true }
+})
+
 // ── Session Profile Persistence ──────────────────────────────────────────────
 
 function atomicSave(file,content) {
