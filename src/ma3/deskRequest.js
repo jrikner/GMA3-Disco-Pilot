@@ -15,18 +15,28 @@ export function luaChunks(source,id) {
   return lines
 }
 
+function oneLine(source) {
+  source=source.trim().replace(/\s*\n\s*/g,' ')
+  if(/["\\]|--/.test(source)) throw Error('Unsafe desk script')
+  const line=`Lua "${source}"`
+  return new TextEncoder().encode(line).length<=1200?line:null
+}
+
 // Correlate acknowledgments with this socket and request. A local send is never a receipt.
-export async function deskRequest(source,{current=()=>true,timeoutMs=3200}={}) {
+export async function deskRequest(source,{current=()=>true,timeoutMs=3200,action='build'}={}) {
   const result=await ask({address:'/dp/result',timeoutMs,
     send(host,token){
       if(!/^\d+(?:\.\d+){3}$/.test(host)) throw Error('Check reply route.')
       const script=`local ok,msg=pcall(function() ${source} end)
         local u=require('socket').udp() local function p(s) return s..string.rep(string.char(0),4-#s%4) end
         u:sendto(p('/dp/result')..p(',sss')..p('${token}')..p(tostring(ok))..p(tostring(msg or 'OK'):sub(1,1050)),'${host}',${IMPORT_PORT}) u:close()`
+      // One packet when it fits: a request split over several is lost if any one of them is.
+      const line=oneLine(script)
+      if(line) return current()?client.sendCmd(line,{action}):{success:false,error:'Setup changed. Check the original console.'}
       return client.runScript(luaChunks(script,token),{intervalMs:35,shouldStop:()=>!current()})
     },
     onMessage:([,ok,message])=>ok==='true'?{success:true,message}:{success:false,error:message},
     onTimeout:()=> 'Desk did not confirm the action. Inspect the console before retrying.'})
-  if(!result.success || !current()) throw Error(result.error||'Setup changed. Check the original console.')
+  if(!result.success || !current()) throw Object.assign(Error(result.error||'Setup changed. Check the original console.'),{noReply:Boolean(result.timedOut)})
   return result.message
 }

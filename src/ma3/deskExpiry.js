@@ -2,6 +2,10 @@ import { contentLua } from './reader.js'
 import { deskRequest,literal } from './deskRequest.js'
 import * as client from '../osc/client.js'
 
+export const LEASE_SECONDS=6.5
+const RENEW_TRIES=3
+const RENEW_TIMEOUT_MS=600
+
 // A recurring desk timer exists only while a lease is in force. Each sequence
 // must still be the handle captured during ARM. Timed events have a separate
 // deadline, independent of the heartbeat and any future packets.
@@ -18,7 +22,7 @@ export function leaseSource(id,numbers,show,proof='') {
     local movement,dimmer=nil,nil
     ${proof}
     local key='${id}'
-    local deadline=clock()+6.5
+    local deadline=clock()+${LEASE_SECONDS}
     local lease={}
     local function own(n) return valid() and targets[n] and pool.Sequences[n]==targets[n] end
     local pending={}
@@ -81,7 +85,7 @@ export function leaseSource(id,numbers,show,proof='') {
     end
     function lease.renew(k)
       assert(k==key and not lease.closed and clock()<deadline and valid(),'Playback expired')
-      deadline=clock()+6.5
+      deadline=clock()+${LEASE_SECONDS}
     end
     function lease.run(k,n,c,d)
       if k~=key or lease.closed or clock()>=deadline or not valid() then return end
@@ -112,6 +116,8 @@ export function leaseSource(id,numbers,show,proof='') {
 }
 
 let currentLease
+let renewedAt=0 // when the last confirmed renewal was sent: the desk deadline is never earlier than this + LEASE_SECONDS
+const clock=()=>performance.now()
 export function playbackProof(inventory,plan) {
   const {sequences,speedMasters}=inventory.targets
   const masters=[...speedMasters,...(inventory.masterBindings||[])]
@@ -144,11 +150,29 @@ export function playbackProof(inventory,plan) {
 export async function prepareLease(numbers,show,current,proof) {
   const id=crypto.randomUUID().replaceAll('-','')
   await deskRequest(leaseSource(id,numbers,show,proof),{current})
+  // The desk clock started when the script ran, before its reply. The first renewal follows within one heartbeat.
+  renewedAt=clock()
   currentLease=id
 }
 
 export const expiry={
-  renew:()=>deskRequest(`DPLease.renew('${currentLease}')`,{timeoutMs:1200}),
+  // Lost packets are retried. It throws only when the desk refuses, or when no renewal has been
+  // confirmed for the whole lease, so the desk has released by itself. False means unconfirmed so far.
+  async renew(){
+    const id=currentLease
+    for(let i=0;i<RENEW_TRIES;i++){
+      const sent=clock()
+      try {
+        await deskRequest(`DPLease.renew('${id}')`,{timeoutMs:RENEW_TIMEOUT_MS,current:()=>id===currentLease})
+        renewedAt=sent
+        return true
+      } catch(error) {
+        if(!error.noReply) throw error
+        if(clock()-renewedAt>=LEASE_SECONDS*1000) throw error
+      }
+    }
+    return false
+  },
   async stop(){
     const id=currentLease
     currentLease=null

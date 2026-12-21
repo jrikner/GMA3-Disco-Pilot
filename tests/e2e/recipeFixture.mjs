@@ -85,11 +85,12 @@ export function simulateDesk({session,fixture}) {
       const piece=cmd.match(/^Lua "DP_(t\w+)\[(\d+)\]=\[==\[(.*)\]==\]"$/)
       if(piece) pending[piece[1]][+piece[2]-1]=piece[3]
       const done=cmd.match(/^Lua "local t=DP_(t\w+) .*rawlen\(t\)==(\d+)/)
-      if(done) {
-        const id=done[1],parts=pending[id]
+      const single=cmd.match(/^Lua "(local ok,msg=pcall\(.*p\('(t\w+)'\).*)"$/)
+      if(done || single) {
+        const id=done?done[1]:single[2],parts=done?pending[id]:[single[1]]
         const source=parts.join('')
         delete pending[id]
-        if(parts.filter(Boolean).length!==+done[2]||!source.includes("p('/dp/result')..p(',sss')..p('"+id+"')")) return invalid('Incomplete request')
+        if(done && parts.filter(Boolean).length!==+done[2]||!source.includes("p('/dp/result')..p(',sss')..p('"+id+"')")) return invalid('Incomplete request')
         const key=source.match(/local key='(\w+)'/)
         const op=source.match(/DPLease\.(renew|check)\('(\w+)'\)/)
         if (fixture.reviewCount && source.includes("return 'Reviewed '..#rows") &&
