@@ -72,3 +72,12 @@ test('BUG-047: damaged member fields are refused, and every member read from a d
   assert.throws(() => readProfile(setup(good, { hazardReason: {} })), /Invalid setup/)
   assert.throws(() => readProfile(setup(good, { detected: { attributes: [] } })), /Invalid setup/)
 })
+test('BUG-055: replacing a setup lists at most 15 changes and says how many more there are', async () => {
+  const { changeText } = await import('../src/store/compareSetups.js')
+  const rows = Array.from({ length: 40 }, (_, i) => ['Row ' + i, 'a'.repeat(500), 'b'])
+  const lines = changeText(rows).split('\n')
+  assert.equal(lines.length, 16)
+  assert.equal(lines.at(-1), '… and 25 more changes')
+  assert.ok(lines[0].length < 80)
+  assert.equal(changeText([['Name', 'A', 'B']]), 'Name · A → B')
+})

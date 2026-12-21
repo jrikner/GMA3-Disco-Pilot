@@ -53,3 +53,11 @@ export function compareSetups(a, b) {
   if (JSON.stringify(a.actions)!==JSON.stringify(b.actions)) rows.push(['Legacy actions','Review required','Will be removed on load'])
   return rows.length ? rows : [['No changes', 'Same', 'Same']]
 }
+
+/** For a system dialog: never so tall that its buttons leave the screen. */
+export function changeText(rows, limit = 15) {
+  const short = value => value.length > 60 ? value.slice(0, 59) + '…' : value
+  const lines = rows.slice(0, limit).map(([key, before, after]) => short(key) + ' · ' + short(before) + ' → ' + short(after))
+  if (rows.length > limit) lines.push('… and ' + (rows.length - limit) + ' more changes')
+  return lines.join('\n')
+}
