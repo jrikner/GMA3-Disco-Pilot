@@ -37,6 +37,7 @@ const AUTO_GAIN_LOUD_PEAK_P95 = 0.92
 const AUTO_GAIN_LOUD_RMS_P95 = 0.1
 const AUTO_GAIN_MAX_BOOST = 2
 const AUTO_MIC_RETRY_MS = 2500
+const STALLED_MS = 2000 // frames arrive about 11 times a second; none for this long and the input has stalled
 const NO_SIGNAL_MS = 5000 // this long below the silence level and the input is called out
 
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value))
@@ -76,7 +77,8 @@ export default function useAudioPipeline() {
   const shouldRunRef = useRef(true)
   const retryTimerRef = useRef(null)
   const reconnectingRef = useRef(false) // a running unicast input dropped out: reconnect it without a click
-  const lastFrameAtRef = useRef(0)
+  const lastFrameAtRef = useRef(-Infinity)
+  const inputLostRef = useRef(null) // the running input's recovery path
   const genrePipelineRef = useRef(createGenrePipeline())
   const frameMemoRef = useRef({ locked: null }) // frameStep's memory between frames
   const lastSignalAtRef = useRef(0)
@@ -118,8 +120,19 @@ export default function useAudioPipeline() {
 
   // Deck tempo normally rides on audio frames. Without them it still drives the speed masters.
   useEffect(() => {
+    let ticked = performance.now()
     const timer = window.setInterval(() => {
-      if (Date.now() - lastFrameAtRef.current < 500) return
+      const now = performance.now()
+      // After sleep this timer may run before the first new frame: give the audio its time again.
+      if (now - ticked > 1000) lastFrameAtRef.current = now
+      ticked = now
+      const age = now - lastFrameAtRef.current
+      if (age < 500) return
+      // Silence and "no signal" are read from frames, so only this notices that frames stopped.
+      if (age >= STALLED_MS && inputLostRef.current) {
+        lastFrameAtRef.current = now
+        void inputLostRef.current('Audio stalled: no data from the input. Restarting it…')
+      }
       const beat = mergeFrame({}, link.current)
       if (beat.source !== 'link') return
       engine.onLinkTempo(beat)
@@ -129,7 +142,7 @@ export default function useAudioPipeline() {
   }, [link, updateLive])
 
   const handleBpmFrame = useCallback((audio) => {
-    lastFrameAtRef.current = Date.now()
+    lastFrameAtRef.current = performance.now()
     const frame = mergeFrame(audio, link.current)
     recordFrame(frame)
     const state = useStore.getState()
@@ -188,6 +201,7 @@ export default function useAudioPipeline() {
 
   const detachInput = useRef(null)
   const teardown = async () => {
+    inputLostRef.current = null
     detachInput.current?.()
     detachInput.current = null
     engine.clearLinkTiming()
@@ -266,6 +280,8 @@ export default function useAudioPipeline() {
       if (stale()) return
 
       // Show tempo and levels while the heavier genre model is loading.
+      lastFrameAtRef.current = performance.now()
+      inputLostRef.current = ended
       updateLive({ isCapturing: true, audioError: null })
       await initGenreDetector(useStore.getState().session.tonightContexts || [])
       if (stale() || !audioContext || audioContext.state === 'closed') return

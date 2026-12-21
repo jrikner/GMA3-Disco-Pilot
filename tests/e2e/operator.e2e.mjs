@@ -65,6 +65,24 @@ try {
   assert.equal(await button('Band').getAttribute('aria-pressed'), 'true')
   console.log('BUG-014 run choices passed')
 
+  // BUG-017: frames stop without the stream ending. The worklet port goes quiet; the app must notice.
+  await page.locator('button', { hasText: /^(Stop Listening|Cancel start|Stop retry)$/ }).click()
+  await page.evaluate(() => {
+    const real = Object.getOwnPropertyDescriptor(MessagePort.prototype, 'onmessage')
+    Object.defineProperty(MessagePort.prototype, 'onmessage', { configurable: true, get: real.get,
+      set(fn) { real.set.call(this, fn && (e => { if (!window.stalled) fn(e) })) } })
+  })
+  await button('Start Listening').click()
+  await button('Stop Listening').waitFor()
+  await page.waitForTimeout(2500)
+  assert.equal(await page.getByText(/Audio stalled/).count(), 0, 'no false alarm while frames arrive')
+  await page.evaluate(() => { window.stalled = true })
+  await page.getByText(/Audio stalled/).waitFor()
+  await page.evaluate(() => { window.stalled = false })
+  await button('Stop Listening').waitFor()
+  await page.getByText(/Audio stalled/).waitFor({ state: 'detached' })
+  console.log('BUG-017 stalled audio passed')
+
   // BUG-013: a drawing error while armed must not release the lights.
   const arm = async () => {
     await button('Verify Console').click()
@@ -98,4 +116,4 @@ try {
   await button('Reload').click()
   await button('Rehearse Operator').waitFor()
   console.log('BUG-013 crash screen passed')
-} finally { await close() }
+} catch (error) { console.log((await page.locator('body').innerText()).slice(0, 1500)); throw error } finally { await close() }
