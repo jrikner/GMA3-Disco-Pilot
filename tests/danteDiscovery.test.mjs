@@ -201,3 +201,9 @@ test('Dante transmitter IP resolves only via the local SRV host, with unsupporte
   assert.equal(right.disabled,true)
   assert.equal(jobs.length,5)
 })
+test('BUG-054: macOS is told about every Dante service the scan asks for', async () => {
+  const { readFileSync } = await import('node:fs')
+  const asked = new Set(readFileSync('electron/danteDiscovery.cjs', 'utf8').match(/_netaudio-\w+\._udp/g))
+  const listed = JSON.parse(readFileSync('package.json', 'utf8')).build.mac.extendInfo.NSBonjourServices
+  assert.deepEqual([...asked].filter(name => !listed.includes(name)), [])
+})
