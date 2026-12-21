@@ -12,16 +12,16 @@ const { execFile } = require('child_process')
 const isDev = !app.isPackaged
 
 let mainWindow
-let oscClient = null
 let oscServer = null
 let oscServerPort = null
 
 // Closing a socket twice throws "Not running", and on macOS the app outlives
 // its window, so every close goes through here and forgets the handle.
-function closeOscClient() {
-  try { oscClient?.close() } catch { /* already closed */ }
-  oscClient = null
-}
+const osc = require('./oscConnect.cjs').createConnector({
+  resolve: (host, port) => routeTo(host, port),
+  open: (peer, port) => new Client(peer, port),
+  probe: peer => probeOscHost(peer),
+})
 function closeOscServer() {
   try { oscServer?.close() } catch { /* already closed */ }
   oscServer = null
@@ -362,24 +362,14 @@ handle('osc:connect', async (_, { host, port } = {}) => {
     if (!Number.isInteger(targetPort) || targetPort < 1 || targetPort > 65535) {
       return { success: false, error: 'Port must be 1–65535.' }
     }
-    closeOscClient()
-    const route=await routeTo(target,targetPort)
-    oscClient = new Client(route.peer, targetPort)
-
-    const probe = await probeOscHost(route.peer)
-    return {
-      ...route,
-      success: true,
-      reachable: probe.reachable,
-      warning: probe.warning || null,
-      localAddresses: localAddresses(),
-    }
+    return { ...await osc.connect(target, targetPort), localAddresses: localAddresses() }
   } catch (err) {
     return { success: false, error: err.message }
   }
 })
 
 handle('osc:send', (_, { address, args = [] } = {}) => {
+  const oscClient = osc.client()
   if (!oscClient) return { success: false, error: 'Not connected' }
   if (typeof address !== 'string' || !address.startsWith('/')) {
     return { success: false, error: 'Invalid OSC address' }
@@ -396,7 +386,7 @@ handle('osc:send', (_, { address, args = [] } = {}) => {
 })
 
 handle('osc:disconnect', () => {
-  closeOscClient()
+  osc.close()
   return { success: true }
 })
 
@@ -537,7 +527,7 @@ if (ownsProfile) app.whenReady().then(async () => {
 })
 
 app.on('window-all-closed', () => {
-  closeOscClient()
+  osc.close()
   closeOscServer()
   if (process.platform !== 'darwin') app.quit()
 })
