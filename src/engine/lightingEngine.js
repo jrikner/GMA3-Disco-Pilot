@@ -70,7 +70,7 @@ const SECTION_LOOK_MIN_BARS = 1
 // One real track can trip several song signals (the tempo jumps, then the genre detector catches
 // up): after a new song identity, automatic song changes wait this long. Next Look always works.
 const SONG_SETTLE_MS = 20000
-const SPEED_MASTER_MAX_BPM = 225 // speed masters accept 0–225 BPM (commands.js)
+export const SPEED_MASTER_MAX_BPM = 225 // speed masters accept 0–225 BPM (commands.js)
 // The owner's rule: silent, or far below the song's running level (QUIET_LEVEL), for QUIET_TO_BREAKDOWN_MS
 // is a breakdown. ponytail: the running level is a slow EMA of rms (~20 s), so a whole song 20 dB quieter
 // than the last reads as quiet until the EMA catches up (about a minute); a per-song reference if that bites.

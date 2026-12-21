@@ -84,8 +84,21 @@ try {
   await page.locator('button:enabled', { hasText: 'Flash Accent' }).waitFor()
   console.log('IMP-009 keys passed')
 
+  // BUG-050: eighth notes at 128 BPM read as 128, not as a speed the desk cannot reach.
+  await page.evaluate(() => {
+    const now = Date.now
+    let at = now()
+    Date.now = () => at
+    const pad = document.querySelector('[title="Tap at least three times to set tempo"]')
+    for (let i = 0; i < 6; i++) { setTimeout(() => pad.click(), i * 60); setTimeout(() => { at += 234.375 }, i * 60 + 30) }
+    setTimeout(() => { Date.now = now }, 420)
+  })
+  await page.waitForTimeout(600)
+  assert.equal(await page.getByTestId('bpm').innerText(), '128')
+  await button('Use Auto Tempo').click()
+
   // IMP-008: a tapped tempo doubles and halves, and Auto Tempo releases it.
-  for (let i = 0; i < 4; i++) { await page.getByTitle('Tap at least three times to set tempo').click(); await page.waitForTimeout(500) }
+  for (let i = 0; i < 4; i++) { await page.getByTitle('Tap at least three times to set tempo').click(); await page.waitForTimeout(600) }
   const bpm = async () => Number(await page.getByTestId('bpm').innerText())
   const tapped = await bpm()
   await button('Double tempo').click()

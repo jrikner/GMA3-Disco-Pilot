@@ -35,6 +35,7 @@ import { Icon } from '../WorkspaceBar.jsx'
 import { buildRecipePlan, colourEntryColors } from '../ma3/showPlan.js'
 import { COLOUR_POOL, MOVEMENT_POOL } from '../engine/looks.js'
 import { configureShow, engine, forgetOutputTrust, onShowEvent, output } from '../engine/show.js'
+import { SPEED_MASTER_MAX_BPM } from '../engine/lightingEngine.js'
 import { identity, nextDeck } from '../djlink/liveDeck.js'
 import { liveChanges } from './liveChanges.js'
 import { acceptsShortcut } from '../engine/liveOutput.js'
@@ -282,7 +283,9 @@ export default function Dashboard() {
     setTapTimes(recent)
     if (recent.length >= 3) {
       const intervals = recent.slice(1).map((t, i) => t - recent[i])
-      setManualBpm(Math.round(60000 / (intervals.reduce((a, b) => a + b, 0) / intervals.length)))
+      let bpm = 60000 / (intervals.reduce((a, b) => a + b, 0) / intervals.length)
+      while (bpm > SPEED_MASTER_MAX_BPM) bpm /= 2 // tapped eighths: the desk cannot follow, so screen and desk would disagree
+      setManualBpm(Math.round(bpm))
     }
   }
 
@@ -303,7 +306,7 @@ export default function Dashboard() {
 
   // The usual tempo mistake is exactly half or double.
   const tempoNow = overrides.manualBpm ?? live.bpm
-  const scaled = factor => { const bpm = Math.round(tempoNow * factor); return bpm >= 40 && bpm <= 250 ? bpm : null }
+  const scaled = factor => { const bpm = Math.round(tempoNow * factor); return bpm >= 40 && bpm <= SPEED_MASTER_MAX_BPM ? bpm : null }
   const scaleTempo = factor => { setTapTimes([]); setManualBpm(scaled(factor)) }
 
   const undoChange = (reset) => {
