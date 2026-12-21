@@ -16,7 +16,7 @@ export function PerformanceSelector({ value, change, disabled }) {
   </div>
 }
 
-export default function PerformanceBar({ armLine, stage, control, live, starting, change, lockedGenre, manualBpm }) {
+export default function PerformanceBar({ armLine, stage, control, live, starting, change, lockedGenre, manualBpm, children }) {
   const { listening, takeOver, resumePreview, held, armed, busy } = control
   const track = useCurrentTrack()
   const showTrack = track?.playing && live.source === 'link' && live.isCapturing && !manualBpm &&
@@ -46,6 +46,7 @@ export default function PerformanceBar({ armLine, stage, control, live, starting
       <small data-warning={!!track.warning}>{track.warning || [track.state, track.label, track.upcoming].filter(Boolean).join(' · ') ||
         (track.beat ? 'Beat ' + track.beat : 'Position unavailable')}</small>
     </div>}
+    {children}
     {listening
       ? <button key="resume" data-handover className={styles.handover} disabled={held} onClick={resumePreview}>Resume Preview</button>
       : <button key="take" data-handover className={styles.handover}

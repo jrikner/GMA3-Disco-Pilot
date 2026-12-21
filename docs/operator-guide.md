@@ -161,7 +161,7 @@ Start in Rehearsal. Open **Tools → Design → Compare synthetic passage** for 
 
 ### Running the night
 
-**Next Look** and **Drop** can be triggered manually. **Lift energy** sets energy to 75% until another edit or reset. Choose the night phase with its six buttons; press the lit one again to turn it off. Each phase has editable effect level and density ceilings and a switch for automatic accents. Phase selection resets with the engine session. Explicit phrase lengths use trusted audio bar evidence, including during DJ timing. An unknown phrase does not establish a boundary.
+**Next Look** and **Drop** can be triggered manually. **Lift energy** sets energy to 75% until another edit or reset. Choose the night phase with its six buttons; press the lit one again to turn it off. Each phase has editable effect level and density ceilings and a switch for automatic accents. Phase selection resets with the engine session. **Changes** beside Take Over lists everything that differs from the saved setup, such as trims, mutes, locks and phase. Press an entry to put that one thing back. Explicit phrase lengths use trusted audio bar evidence, including during DJ timing. An unknown phrase does not establish a boundary.
 
 **Director cues** run for 16 seconds and offer Undo. A named signature uses the selected cue, requires Peak and has a two-minute cooldown. A later performance edit takes precedence over automatic restoration. Like and Dislike record explicit feedback. Enable local learning to count votes per cue. Review the highest positive score before selecting a suggestion. Export ratings separately. Reset ratings clears local scores and disables learning.
 

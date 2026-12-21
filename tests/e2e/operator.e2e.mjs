@@ -101,6 +101,19 @@ try {
   await button('Use Auto Tempo').click()
   console.log('Half and double tempo passed')
 
+  // IMP-011: the list appears with the first change and each entry puts one thing back.
+  const changes = () => page.getByRole('button', { name: /^Changes \d/ })
+  assert.equal(await changes().count(), 0)
+  await button('Lift energy').click()
+  await button('Peak').click()
+  await button('Changes 2').click()
+  if (process.env.E2E_SHOTS) await page.screenshot({ path: process.env.E2E_SHOTS + '/changes.png' })
+  await button('Reset Phase Peak').click()
+  assert.equal(await button('Peak').getAttribute('aria-pressed'), 'false')
+  await button('Reset Energy 75%').click()
+  await changes().waitFor({ state: 'detached' })
+  console.log('IMP-011 live changes passed')
+
   // BUG-014: this run's choices survive Overview, and end when another setup opens.
   await button('Band').click()
   await button('Tools').click()
@@ -125,7 +138,7 @@ try {
   await page.getByText('Director cues').first().click()
   await page.getByLabel('Director cue', { exact: true }).selectOption('Bigger')
   await button('Run 16s').click()
-  await page.getByText('Energy 85%').waitFor()
+  await page.getByText('Energy 85%', { exact: true }).first().waitFor()
   await button('Tools').click()
   await button('Design').click()
   await page.waitForTimeout(16500)

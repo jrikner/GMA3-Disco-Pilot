@@ -185,6 +185,9 @@ button.oscStatus:hover:enabled { color: var(--label); }
   background: var(--accent-soft);
 }
 .genreChip[aria-pressed=true] kbd { color: var(--accent); }
+.performanceBar .detailButton { border-top: 0; gap: 5px; white-space: nowrap; min-height: 34px; }
+.performanceBar .details { inset: 104px 12px auto auto; }
+.changes { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
 .phases { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; margin-block: 2px 6px; flex: 2.4 1 0; min-height: 62px; }
 .phases button { min-height: 0; padding: 2px 4px; font-size: 13px; }
 .historyRow { display: flex; gap: 10px; font-size: 12px; margin-bottom: 4px; }

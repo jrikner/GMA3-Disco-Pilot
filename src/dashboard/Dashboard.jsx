@@ -35,6 +35,7 @@ import { Icon } from '../WorkspaceBar.jsx'
 import { buildRecipePlan, colourEntryColors } from '../ma3/showPlan.js'
 import { COLOUR_POOL, MOVEMENT_POOL } from '../engine/looks.js'
 import { configureShow, engine, forgetOutputTrust, onShowEvent, output } from '../engine/show.js'
+import { liveChanges } from './liveChanges.js'
 import { acceptsShortcut } from '../engine/liveOutput.js'
 import { expiry } from '../ma3/deskExpiry.js'
 import { consoleHeader, recentLines } from '../ma3/sendGate.js'
@@ -289,6 +290,17 @@ export default function Dashboard() {
   const scaled = factor => { const bpm = Math.round(tempoNow * factor); return bpm >= 40 && bpm <= 250 ? bpm : null }
   const scaleTempo = factor => { setTapTimes([]); setManualBpm(scaled(factor)) }
 
+  const undoChange = (reset) => {
+    if (typeof reset === 'object' && !reset.mute) engine.setPerformance(reset)
+    else if (reset.mute) togglePhaser(reset.mute)
+    else if (reset === 'phase') engine.setPhase(null)
+    else if (reset === 'genre') clearLockedGenre()
+    else if (reset === 'tempo') { setTapTimes([]); clearManualBpm() }
+    else if (reset === 'colour') engine.setColourChoice(null)
+    else if (reset === 'drops') setDropDetection(true)
+    forceRender(n => n + 1)
+  }
+
   const lockGenre = (id) => {
     if (overrides.lockedGenre === id) clearLockedGenre()
     else setLockedGenre(id)
@@ -444,6 +456,7 @@ export default function Dashboard() {
 
   const stage = engine.getState()
   const automatic = automaticEffects(stage, dropDetection, overrides.disabledPhasers, plan.sequences.strobe != null)
+  const changes = example ? [] : liveChanges(stage, session.performance, overrides, dropDetection, EFFECTS)
   const raw = dante && live.isCapturing && !live.audioError && danteStatus?.state==='receiving' && danteLevel
   const rx = danteRoute?.receiver
   const inputName = rx
@@ -530,7 +543,17 @@ export default function Dashboard() {
         engine.setPerformance({ type })
         recordEvent({type:'decision',reason:'Performance · '+type})
         forceRender(n => n+1)
-      }}/>
+      }}>
+        {changes.length > 0 && <PlaybackDetails title="Live changes" label={<>Changes <b>{changes.length}</b></>}>
+          <p>Different from the saved setup. Press one to put it back.</p>
+          <div className={styles.changes}>
+            {changes.map(({ id, label, reset }) => <button key={id} className={styles.btnSmall} aria-label={'Reset ' + label}
+              disabled={reset === 'colour' && Boolean(stage.hold || stage.white || stage.blackout || stage.frozen || stage.performance.locks.colour)}
+              onClick={() => undoChange(reset)}>{label} <span aria-hidden="true">↺</span></button>)}
+          </div>
+          {changes.length > 1 && <button className={styles.btnSmall} onClick={() => changes.forEach(({ reset }) => undoChange(reset))}>Reset all</button>}
+        </PlaybackDetails>}
+      </PerformanceBar>
 
       {armed && outputState.deskPreview && (
         <div role="alert" className={styles.recovery}>
