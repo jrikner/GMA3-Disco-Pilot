@@ -3,6 +3,7 @@ import {shortcutFor,keyLabel,shortcutMap} from './shortcuts.js'
 import DanteInput from './DanteInput.jsx'
 import { DANTE_INPUT, channelLabel } from '../audio/dante.js'
 import { automaticEffects } from './automaticEffects.js'
+import { crash } from './CrashScreen.jsx'
 import OutputBar from './OutputBar.jsx'
 import PlaybackDetails from './PlaybackDetails.jsx'
 import WadaPlayback from './WadaPlayback.jsx'
@@ -145,6 +146,7 @@ export default function Dashboard() {
   const calibration = useMemo(() => setupCalibration(session),
     [session.calibration, session.fixtureGroups, session.buildInventory])
   const control = useOutputControl(plan, session, osc)
+  crash.live = { plan, session }
   const { state: outputState, armed, rehearsal, held, busy, listening, example } = control
 
   useEffect(() => example ? pauseRecording() : undefined, [example])
@@ -201,6 +203,8 @@ export default function Dashboard() {
     }
     window.addEventListener('beforeunload', beforeUnload)
     return () => {
+      if (crash.failed) return // CrashScreen.jsx keeps the output and offers the way out
+      crash.live = null
       window.removeEventListener('beforeunload', beforeUnload)
       off()
       clearTimeout(dropTimer)

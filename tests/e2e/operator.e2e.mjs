@@ -47,5 +47,37 @@ try {
   await page.keyboard.press('Space')
   console.log('BUG-011 shortcuts passed')
 
+  // BUG-013: a drawing error while armed must not release the lights.
+  const arm = async () => {
+    await button('Verify Console').click()
+    await page.waitForSelector('button:enabled:text-is("ARM")')
+    await button('ARM').click()
+    await button('DISARM').waitFor()
+  }
+  await arm()
   assert.deepEqual(errors, [])
+  await page.evaluate(() => {
+    const real = Number.prototype.toFixed
+    Number.prototype.toFixed = function (n) {
+      if (!document.body.innerText.includes('The screen stopped working')) throw Error('Test drawing error')
+      Number.prototype.toFixed = real
+      return real.call(this, n)
+    }
+  })
+  await page.getByText('The screen stopped working').waitFor()
+  await page.getByText('Output is still live', { exact: false }).waitFor()
+  const renewals = () => page.evaluate(() => window.events.filter(e => e === 'renew').length)
+  const before = await renewals()
+  await page.waitForTimeout(7000)
+  assert.ok(await renewals() >= before + 2, 'the desk timer is still renewed')
+  assert.ok(!(await page.evaluate(() => window.events)).includes('stop'))
+  await button('Blackout').click()
+  await page.waitForFunction(() => window.events.at(-1) === 'black' || window.events.includes('black'))
+  assert.equal(await button('Reload').isDisabled(), true)
+  await button('DISARM').click()
+  await page.waitForFunction(() => window.events.includes('stop'))
+  await page.waitForSelector('button:enabled:text-is("Reload")')
+  await button('Reload').click()
+  await button('Rehearse Operator').waitFor()
+  console.log('BUG-013 crash screen passed')
 } finally { await close() }
