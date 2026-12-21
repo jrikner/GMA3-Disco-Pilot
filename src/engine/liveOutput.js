@@ -130,6 +130,7 @@ export function createLiveOutput({
 
   function disarm(problem = '', lost = false, takingOver = false) {
     generation++
+    blackRun = null
     const dropped = state.mode !== 'disarmed' || lost ? queue.clear() : []
     const wasArmed = state.mode === 'armed'
     if (wasArmed && !lost && (now() - lastReply >= MAX_REPLY_AGE || now() < lastReply)) {
@@ -269,6 +270,34 @@ export function createLiveOutput({
     if (!accepted) disarm('The gate refused an output command.', true)
   }
 
+  // One desk step for the whole blackout, repeated until the desk confirms it or the look comes back.
+  let blackRun = null
+  function startBlack() {
+    if (!fresh()) return
+    if (!sameSocket()) { disarm('Connection changed. Check effects at the original console.', true); return }
+    if (!ownsOutput()) { disarm(LOST_OWNER, true); return }
+    const run = blackRun = {}
+    pending.set('blackout', { sending: true })
+    updatePending()
+    const current = () => run === blackRun && state.mode === 'armed'
+    void (async () => {
+      try {
+        while (current()) if (await expiry.black()) break
+        if (!current()) return
+        pending.clear()
+        active.clear()
+        updatePending()
+      } catch (error) {
+        if (current()) disarm('Blackout not confirmed. Check the console. ' + error.message, true)
+      }
+    })()
+  }
+  function endBlack() {
+    if (!blackRun) return
+    blackRun = null
+    if (pending.delete('blackout')) updatePending()
+  }
+
   const queue = createSendQueue({ send: dispatch, now, setTimer })
   // Acknowledge, DISARM and setup changes must never release the operator's latch.
   // Returning from Listen Only always goes through an explicit offline preview.
@@ -366,9 +395,13 @@ export function createLiveOutput({
       // releases or adjustments from a different event.
       shuttingDown = true
       queueMicrotask(() => { shuttingDown = false })
+      if (state.mode === 'armed' && expiry?.black) startBlack()
     },
     enqueue(command, action = 'custom', until) {
       if (state.mode === 'disarmed') return
+      // Already carried by the one blackout request: record it, send nothing more.
+      if (shuttingDown && blackRun) { event(command, action, 'armed'); return }
+      if (blackRun && !action.startsWith('off:')) endBlack()
       if (state.deskPreview && !shuttingDown && !action.startsWith('off:')) return
       let effectRelease = false
       if (state.mode === 'armed') {

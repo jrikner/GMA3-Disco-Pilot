@@ -347,7 +347,8 @@ export function createLightingEngine({
   function sendDark() {
     onShutdown()
     state.layerSent = {}
-    for (const key of ['hit', 'strobe', 'beam', 'dimmer', 'movement', 'position', 'colour', 'base']) {
+    // Base first: it holds the dimmers at full, so dropping an effect above it first would flash the rig.
+    for (const key of ['base', 'hit', 'strobe', 'beam', 'dimmer', 'movement', 'position', 'colour']) {
       setSequence(key, false, { force: true, blackout: true })
     }
     // A master still fading up could start its sequence again after the Off: set it to 0 at once. Read back

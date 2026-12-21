@@ -148,7 +148,7 @@ export default function useOutputControl(plan, session, osc) {
       if (problems.length) throw new Error(problems[0])
       requireFreshRead()
       if (arm) {
-        await prepareLease(numbers, ping.show, valid, playbackProof(session.buildInventory,plan))
+        await prepareLease(numbers, ping.show, valid, playbackProof(session.buildInventory,plan), plan.sequences.base)
         requireFreshRead()
         if (!valid()) return
       }

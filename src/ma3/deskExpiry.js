@@ -13,7 +13,7 @@ const RENEW_TIMEOUT_MS=600
 // the captured pool, sequence handles and names still identify what is playing.
 // While the desk is in Preview the command line may act on the preview playback, so nothing is
 // started and an Off waits. The captured sequence itself is taken to 0 through its object at once.
-export function leaseSource(id,numbers,show,proof='',{host}={}) {
+export function leaseSource(id,numbers,show,proof='',{host,first}={}) {
   if(!/^\w+$/.test(id)||!numbers.length||numbers.some(n=>!Number.isSafeInteger(n)||n<=0)) throw Error('Invalid playback lease')
   if(host!=null && !/^\d+(?:\.\d+){3}$/.test(host)) throw Error('Check reply route.')
   return `
@@ -116,6 +116,14 @@ export function leaseSource(id,numbers,show,proof='',{host}={}) {
       assert(k==key and not lease.closed and clock()<deadline and named(),'Playback expired')
       deadline=clock()+${LEASE_SECONDS}
     end
+    function lease.black(k)
+      assert(k==key and not lease.closed and clock()<deadline,'Playback expired')
+      for _,n in ipairs({${(first==null ? numbers : [first,...numbers.filter(n=>n!==first)]).join(',')}}) do if kept(n) then halt(n) end end
+      if live() then
+        if dimmer and kept(dimmer) then Cmd('FaderMaster Sequence '..dimmer..' At 0') end
+        if movement and kept(movement) then Cmd('FaderTemp Sequence '..movement..' At 0') end
+      end
+    end
     function lease.run(k,n,c,d)
       if k~=key or lease.closed or clock()>=deadline then return end
       if n>0 and not valid() and c:match('^Off ') then halt(n) return end
@@ -179,12 +187,30 @@ export function playbackProof(inventory,plan) {
     "for n in pairs(targets) do assert(digests[n],'Missing sequence proof') end"
   ].filter(Boolean).join(' ')
 }
-export async function prepareLease(numbers,show,current,proof) {
+export async function prepareLease(numbers,show,current,proof,first) {
   const id=crypto.randomUUID().replaceAll('-','')
-  await deskRequest(host=>leaseSource(id,numbers,show,proof,{host}),{current})
+  await deskRequest(host=>leaseSource(id,numbers,show,proof,{host,first}),{current})
   // The desk clock started when the script ran, before its reply. The first renewal follows within one heartbeat.
   renewedAt=clock()
   currentLease=id
+}
+
+// Lost packets are retried. This throws only when the desk refuses, or when no renewal has been
+// confirmed for the whole lease, so the desk has released by itself. False means unconfirmed so far.
+async function confirmed(call,done=()=>{}) {
+  const id=currentLease
+  for(let i=0;i<RENEW_TRIES;i++){
+    const sent=clock()
+    try {
+      await deskRequest(`DPLease.${call}('${id}')`,{timeoutMs:RENEW_TIMEOUT_MS,current:()=>id===currentLease})
+      done(sent)
+      return true
+    } catch(error) {
+      if(!error.noReply) throw error
+      if(clock()-renewedAt>=LEASE_SECONDS*1000) throw error
+    }
+  }
+  return false
 }
 
 export const expiry={
@@ -196,23 +222,9 @@ export const expiry={
       notify(args[1]==='preview')
     })
   },
-  // Lost packets are retried. It throws only when the desk refuses, or when no renewal has been
-  // confirmed for the whole lease, so the desk has released by itself. False means unconfirmed so far.
-  async renew(){
-    const id=currentLease
-    for(let i=0;i<RENEW_TRIES;i++){
-      const sent=clock()
-      try {
-        await deskRequest(`DPLease.renew('${id}')`,{timeoutMs:RENEW_TIMEOUT_MS,current:()=>id===currentLease})
-        renewedAt=sent
-        return true
-      } catch(error) {
-        if(!error.noReply) throw error
-        if(clock()-renewedAt>=LEASE_SECONDS*1000) throw error
-      }
-    }
-    return false
-  },
+  renew:()=>confirmed('renew',sent=>{renewedAt=sent}),
+  // Every layer off in one desk step, the full-intensity base first. Repeating it is harmless.
+  black:()=>confirmed('black'),
   async stop(){
     const id=currentLease
     currentLease=null

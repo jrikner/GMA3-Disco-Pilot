@@ -92,7 +92,7 @@ export function simulateDesk({session,fixture}) {
         delete pending[id]
         if(done && parts.filter(Boolean).length!==+done[2]||!source.includes("p('/dp/result')..p(',sss')..p('"+id+"')")) return invalid('Incomplete request')
         const key=source.match(/local key='(\w+)'/)
-        const op=source.match(/DPLease\.(renew|check)\('(\w+)'\)/)
+        const op=source.match(/DPLease\.(renew|check|black)\('(\w+)'\)/)
         if (fixture.reviewCount && source.includes("return 'Reviewed '..#rows") &&
             source.includes('if false then for _,kind') && !source.includes("return 'Cleared '")) {
           window.events.push('review')
