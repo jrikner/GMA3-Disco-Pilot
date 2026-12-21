@@ -54,8 +54,13 @@ export default function useOutputControl(plan, session, osc) {
         const renewal = getOutputState().mode === 'armed' ? expiry.renew().then(() => null, error => error) : null
         const ping = await pingConsole({ action: 'ping', timeoutMs: PING_TIMEOUT_MS })
         if (id !== generation.current || getOutputState().connection !== connection || !getOutputState().verified) return false
-        if (ping.success && (ping.show !== state.show || ping.preview)) {
-          disarm('Show changed or Preview is active. Check the original console.', true)
+        if (ping.success && ping.show !== state.show) {
+          // The desk script still knows its own sequences after Save As, so release them now.
+          disarm('Show name changed on the console. Playback released. Verify again before arming.')
+          return false
+        }
+        if (ping.success && ping.preview) {
+          disarm('Preview is active. Check the original console.', true)
           return false
         }
         const failed = await renewal

@@ -9,16 +9,20 @@ const RENEW_TIMEOUT_MS=600
 // A recurring desk timer exists only while a lease is in force. Each sequence
 // must still be the handle captured during ARM. Timed events have a separate
 // deadline, independent of the heartbeat and any future packets.
+// The show name must match to start anything. It is not needed to stop: after Save As
+// the captured pool, sequence handles and names still identify what is playing.
 export function leaseSource(id,numbers,show,proof='') {
   if(!/^\w+$/.test(id)||!numbers.length||numbers.some(n=>!Number.isSafeInteger(n)||n<=0)) throw Error('Invalid playback lease')
   return `
     local clock=require('socket').gettime
     local pool=DataPool()
-    local function valid() return DataPool()==pool and Root().ManetSocket.Showfile==${literal(show)} and Programmer():Parent().Name=='Normal' end
+    local function named() return Root().ManetSocket.Showfile==${literal(show)} end
+    local function live() return DataPool()==pool and Programmer():Parent().Name=='Normal' end
+    local function valid() return live() and named() end
     assert(valid(),'Show or programmer changed')
     assert(not DPLease or DPLease.closed and DPLease.ready(),'Another controller has playback or is still releasing')
-    local targets,active,masters,digests={},{},{},{}
-    for _,n in ipairs({${numbers.join(',')}}) do targets[n]=assert(pool.Sequences[n]) end
+    local targets,active,masters,digests,names={},{},{},{},{}
+    for _,n in ipairs({${numbers.join(',')}}) do targets[n]=assert(pool.Sequences[n]) names[n]=targets[n].Name end
     local movement,dimmer=nil,nil
     ${proof}
     local key='${id}'
@@ -26,20 +30,19 @@ export function leaseSource(id,numbers,show,proof='') {
     local lease={}
     local function own(n) return valid() and targets[n] and pool.Sequences[n]==targets[n] end
     local pending={}
-    local function original(n)
-      return DataPool()==pool and Root().ManetSocket.Showfile==${literal(show)} and pool.Sequences[n]==targets[n]
+    local function kept(n)
+      if not named() and DataPool()~=pool then return false end
+      local ok,same=pcall(function() return pool.Sequences[n]==targets[n] and targets[n].Name==names[n] end)
+      return ok and same
     end
+    local function off(n) return kept(n) and live() and Cmd('Off Sequence '..n)=='OK' end
     local function release(n,t,finish)
       if DPLease~=lease or not pending[n] then return end
-      if Root().ManetSocket.Showfile==${literal(show)} and DataPool()~=pool then
-        Timer(function() release(n,t,finish) end,0.2,1)
-        return
-      end
-      if not original(n) then
+      if not kept(n) then
         pending[n]=nil
         return
       end
-      if not valid() then
+      if not live() then
         Timer(function() release(n,t,finish) end,0.2,1)
         return
       end
@@ -48,7 +51,7 @@ export function leaseSource(id,numbers,show,proof='') {
         local f=n==movement and 'FaderTemp' or 'FaderMaster'
         Cmd(f..' Sequence '..n..' At 0 Fade '..d)
         Timer(function() release(n,t,true) end,d,1)
-      elseif Cmd('Off Sequence '..n)=='OK' then
+      elseif off(n) then
         pending[n]=nil
       else
         Timer(function() release(n,t,true) end,0.2,1)
@@ -62,23 +65,23 @@ export function leaseSource(id,numbers,show,proof='') {
     function lease.ready()
       if next(pending) then return false end
       if not next(active) then return true end
-      if not valid() then return false end
+      if not live() then return false end
       for n in pairs(active) do
-        if original(n) and targets[n]:HasActivePlayback()~=false then return false end
+        if kept(n) and targets[n]:HasActivePlayback()~=false then return false end
       end
       return true
     end
     function lease.check(k)
       assert(k==key and lease.closed,'Wrong output session')
       assert(lease.ready(),'Playback release unresolved. Check the original console.')
-      for n in pairs(active) do assert(own(n),'Replaced Sequence '..n) end
+      for n in pairs(active) do assert(kept(n),'Replaced Sequence '..n) end
     end
     local function tick()
       if lease.closed then return end
       if clock()>=deadline then lease.stop(key) return end
       for n,t in pairs(active) do
         if t>0 and clock()>=t then
-          if own(n) and Cmd('Off Sequence '..n)=='OK' then active[n]=nil end
+          if off(n) then active[n]=nil end
         end
       end
       Timer(tick,0.025,1)
@@ -88,7 +91,12 @@ export function leaseSource(id,numbers,show,proof='') {
       deadline=clock()+${LEASE_SECONDS}
     end
     function lease.run(k,n,c,d)
-      if k~=key or lease.closed or clock()>=deadline or not valid() then return end
+      if k~=key or lease.closed or clock()>=deadline then return end
+      if n>0 and not named() and c:match('^Off ') then
+        if off(n) then active[n]=nil end
+        return
+      end
+      if not valid() then return end
       if n<0 then
         local m=masters[-n]
         if m and m.obj==ShowData().Masters.Speed[-n] and m.name==m.obj.Name then Cmd(c) else lease.stop(key) end
@@ -102,7 +110,7 @@ export function leaseSource(id,numbers,show,proof='') {
         if d>0 then
           local t=active[n]
           Timer(function()
-            if not lease.closed and active[n]==t and own(n) and Cmd('Off Sequence '..n)=='OK' then active[n]=nil end
+            if not lease.closed and active[n]==t and off(n) then active[n]=nil end
           end,d,1)
         end
         local first=c:match('^On ') or c:match('^Goto ')
