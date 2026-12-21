@@ -6,6 +6,21 @@ Disco Pilot is an Electron and React app that analyses music and drives a layere
 
 **Current boundary.** Jonathan's last console instruction was “console is read only until i say were done”. Earlier permission for controlled tests does not lift that restriction. Use mocks by default. Keep the running app and operator profile intact. No desk writes, Preview changes, onPC joins, selection, transport, speed changes, effect triggers, installs, removals, new Dante subscriptions or routing changes. Avoid taking over UDP 9124. A separate Mac application can still join the live show. No hardware connection is necessary to pick up this work.
 
+## 21 December 2026: audit fixes
+
+74 findings from a second audit are fixed on branch `claude/gma3-disco-pilot-audit-20c22c`, one commit each with the ID in the subject (`git log --grep BUG-014`). 706 offline tests pass. No desk, onPC, Dante or DJ hardware was contacted, and no installer was built. Stage `PEEwvb9J` does not contain these changes.
+
+Check on a desk, in this order, once Jonathan allows it:
+
+1. ARM, Take Over and DISARM. The lease proof now runs in slices, renewals are one packet, and commands carry serial numbers so a lost one is sent again.
+2. Pull the network cable while armed, with and without "keep Base, Colour and Position on". Then **Resume show**.
+3. Downbeat: does a Goto restart a phaser that runs on a speed master?
+4. Preview on the desk while armed: nothing new may start, Off must still work.
+5. The 60 s self-test in Tools → System, then two reads of the show in a row. The second is one packet.
+6. On Dante hardware: start with a lost request (resend after 0.5 s), and the backup input.
+
+Browser tests that already failed before this work, at the same line: `app`, `output`, `djlink`, `example`, `calibration`. `genre` needs WebGL; `ui`, `rig` and `access` need a staged build. The playback benchmark still misses its three synthetic drops.
+
 ## First message for a fresh Claude Code session
 
 > Pick up Disco Pilot in the current working copy. Read CLAUDE.md and docs/handoff/README.md, verify the checkout and run the quick offline check. Keep all existing edits and leave the installed app, desk and audio alone. Tell me which build is installed, what was tested and what remains unresolved. If I include a task below, continue with it and verify the result offline.
