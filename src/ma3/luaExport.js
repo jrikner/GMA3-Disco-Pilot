@@ -8,6 +8,7 @@
  * refuses to build if anything of the operator's is in the way.
  */
 
+import { BUILD_PART_MAX, BUILD_PART_PAUSE_MS, splitParts } from './buildParts.js'
 import { PRESET_LABELS, scriptProblems, scriptTargets } from './clobber.js'
 
 function luaString(text) {
@@ -23,6 +24,10 @@ export function generateLuaPlugin(commands = []) {
   const problems = scriptProblems(commands)
   if (problems.length) throw new Error(problems.join(' '))
   const targets = scriptTargets(commands)
+  // The same Preview blocks the app sends: one block of thousands of commands is what onPC did not survive.
+  const { parts, warnings } = splitParts(commands)
+  if (warnings.length) throw new Error(`Too large to export safely. ${warnings.join(' ')} Reduce the fixture groups or library size.`)
+  const total = parts.reduce((n, part) => n + part.commands.length, 0)
   const lines = [
     '-- Disco Pilot — builds the Disco Pilot sequences in this show file.',
     `-- Generated ${new Date().toISOString()}`,
@@ -105,17 +110,38 @@ export function generateLuaPlugin(commands = []) {
     "    if command == 'EditRecipe' then editing = not editing end",
     "    if command ~= 'Preview Off' then assert(inPreview(), 'Preview did not start or ended early') end",
     '  end',
+    '  -- Between blocks the console gets time to finish. The show must still be the same one afterwards.',
+    '  local pool, showfile = DataPool(), Root().ManetSocket.Showfile',
+    '  local function rest()',
+    "    assert(not inPreview(), 'Preview still active')",
+    `    if coroutine.isyieldable() then coroutine.yield(${BUILD_PART_PAUSE_MS / 1000}) end`,
+    "    assert(not inPreview(), 'Preview was entered during the build')",
+    "    assert(DataPool() == pool and Root().ManetSocket.Showfile == showfile, 'The show changed during the build')",
+    '  end',
+    '  local parts = {}',
+    '  local inside = false',
+    ...parts.flatMap(({ commands: part }, i) => [
+      `  parts[${i + 1}] = function() -- ${part.length} commands, at most ${BUILD_PART_MAX}`,
+      ...part.map((command) => `    checkedCmd(${luaString(command)})`),
+      '  end',
+    ]),
     '  local ok, problem = pcall(function()',
-    ...commands.map((command) => `    checkedCmd(${luaString(command)})`),
+    '    for i, part in ipairs(parts) do',
+    '      if i > 1 then rest() end',
+    '      inside = true',
+    '      part()',
+    '      inside = false',
+    `      Printf('Disco Pilot: part ' .. i .. ' of ${parts.length} done')`,
+    '    end',
     "    assert(not inPreview(), 'Preview still active')",
     '  end)',
     '  if not ok then',
     "    if editing then pcall(Cmd, 'EditRecipe') end",
-    "    pcall(Cmd, 'Preview Off')",
+    "    if inside then pcall(Cmd, 'Preview Off') end",
     "    Printf('Disco Pilot stopped. Verify Preview and EditRecipe: ' .. tostring(problem))",
     '    return',
     '  end',
-    `  Printf('Disco Pilot: ${commands.length} commands sent')`,
+    `  Printf('Disco Pilot: ${total} commands sent')`,
     'end',
     '',
     'return main',
