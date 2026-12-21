@@ -36,7 +36,7 @@ const show = value => fields(value,{
   masterBindings:v=>fields(v,{beat:master,move:master}),
   beatSpeedMaster:v=>slot(v)&&v<=16, moveSpeedMaster:v=>slot(v)&&v<=16,
   positionPreset:text, groupPositions:v=>map(v,text), colorPresets:v=>map(v,text),
-  stageProgram:nullable(stage), buildPhasers:flag, liveLayout:flag, holdOnLoss:flag,
+  stageProgram:nullable(stage), buildPhasers:flag, liveLayout:flag, holdOnLoss:flag, backupInput:nullable(v=>record(v) && text(v.id) && text(v.label)),
   liveMacroStart:Number.isFinite, liveAppearanceStart:Number.isFinite, liveLayoutNumber:Number.isFinite,
   presetEvidence:nullable(v=>map(v,p=>fields(p,{coverage:rows=>list(rows,r=>Array.isArray(r)&&r.length>=3)}))),
   library:v=>['full','compact'].includes(v), colorMode:v=>['presets','rgb'].includes(v),

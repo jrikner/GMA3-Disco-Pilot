@@ -642,6 +642,7 @@ export default function Dashboard() {
             }}>
             <option value="">Input: system default</option>
             {dante && <option value={DANTE_INPUT}>{rx ? 'RX '+rx.rx+' · '+rx.device : inputName}</option>}
+            {audioDeviceId && !dante && !audioDevices.some((d) => d.deviceId === audioDeviceId) && <option value={audioDeviceId}>Chosen input · not connected</option>}
             {audioDevices.map((d) => (
               <option key={d.deviceId} value={d.deviceId}>{d.label || `Device ${d.deviceId.slice(0, 8)}`}</option>
             ))}
@@ -656,6 +657,9 @@ export default function Dashboard() {
           {danteStatus.message}
         </div>}
         {cleanupWarning && <div role="alert" className={styles.footnote}>{cleanupWarning}</div>}
+        {live.backupInput && <div role="alert" className={styles.footnote} style={{ color: 'var(--orange)', marginBottom: 6 }}>
+          Main input lost. Backup in use: {live.backupInput}. It returns by itself when stable.
+        </div>}
         {live.audioError && (
           <div className={styles.footnote} style={{ color: 'var(--red)', marginBottom: 8 }} role="alert">
             {!dante && /denied|not ?allowed/i.test(live.audioError)
@@ -666,7 +670,7 @@ export default function Dashboard() {
 
         {live.isCapturing && live.noSignal && !dante && (
           <div className={styles.footnote} style={{ color: 'var(--orange)', marginBottom: 8 }} role="status" aria-live="polite">
-            No signal from {audioDeviceId
+            No signal from {live.backupInput ? 'the backup input' : audioDeviceId
               ? (audioDevices.find((d) => d.deviceId === audioDeviceId)?.label || 'the chosen input')
               : 'the system default input'}. Choose another audio input.
             {fallbackInput && (
@@ -711,7 +715,7 @@ export default function Dashboard() {
             </label>
           </div>
 
-          {!example && <MonitorMix listening={live.isCapturing} route={danteRoute} deviceId={audioDeviceId} previewOpen={editDante}/>}
+          {!example && <MonitorMix listening={live.isCapturing && !live.backupInput} route={danteRoute} deviceId={audioDeviceId} previewOpen={editDante}/>}
 
       </section>
 

@@ -1,6 +1,7 @@
 import { createGapFilter } from '../audio/gapFilter.js'
 import {MIN_INPUT_GAIN,clampInputGain,danteGainTarget,loudGainTarget} from '../audio/inputGain.js'
-import { DANTE_INPUT } from '../audio/dante.js'
+import { DANTE_INPUT, checkDanteLevel } from '../audio/dante.js'
+import { createBackupPlan, findBackup } from '../audio/backupInput.js'
 import { phraseEvidence } from '../engine/night.js'
 /**
  * Audio pipeline for the dashboard: microphone capture → BPM + genre detectors
@@ -39,6 +40,8 @@ const AUTO_GAIN_LOUD_RMS_P95 = 0.1
 const AUTO_GAIN_MAX_BOOST = 2
 const AUTO_MIC_RETRY_MS = 2500
 const STALLED_MS = 2000 // frames arrive about 11 times a second; none for this long and the input has stalled
+const BACKUP_CHECK_MS = 5000 // pause between looks at the lost input while the backup runs
+const BACKUP_GAIN = 1.6
 const NO_SIGNAL_MS = 5000 // this long below the silence level and the input is called out
 
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value))
@@ -79,6 +82,8 @@ export default function useAudioPipeline() {
   const retryTimerRef = useRef(null)
   const reconnectingRef = useRef(false) // a running unicast input dropped out: reconnect it without a click
   const lastFrameAtRef = useRef(-Infinity)
+  const backupRef = useRef(null)
+  backupRef.current ??= createBackupPlan()
   const inputLostRef = useRef(null) // the running input's recovery path
   const genrePipelineRef = useRef(createGenrePipeline())
   const frameMemoRef = useRef({ locked: null }) // frameStep's memory between frames
@@ -215,7 +220,39 @@ export default function useAudioPipeline() {
     await stopCapture()
   }
 
-  const startAudio = useCallback(async (deviceId = useStore.getState().audioDeviceId, { userInitiated = false } = {}) => {
+  // While the backup runs, look at the lost input without opening it for analysis: a muted Dante check, or the device list.
+  const watchPrimary = async (stale) => {
+    const plan = backupRef.current
+    while (!stale()) {
+      await new Promise(resolve => window.setTimeout(resolve, BACKUP_CHECK_MS))
+      if (stale()) return
+      const { audioDeviceId: id, danteRoute } = useStore.getState()
+      let ok = false
+      try {
+        if (id === DANTE_INPUT) {
+          const level = await checkDanteLevel(danteRoute, new AbortController().signal, () => {}, 4000)
+          ok = !level.error && level.packets > 0 && !['dropout', 'incomplete'].includes(level.health)
+        } else {
+          const devices = await listAudioDevices()
+          ok = id ? devices.some(d => d.deviceId === id) : devices.length > 0
+        }
+      } catch { /* counts as not back yet */ }
+      if (stale()) return
+      if (!plan.checked(ok)) continue
+      const back = ++startTokenRef.current
+      recordEvent({ type: 'decision', reason: 'Main input is stable again. Leaving the backup input.' })
+      updateLive({ isCapturing: false, backupInput: null, noSignal: false, bpm: null, source: 'audio' })
+      await teardown()
+      if (back !== startTokenRef.current || !shouldRunRef.current) return
+      startInFlightRef.current = false
+      reconnectingRef.current = true
+      void startAudio(id)
+      return
+    }
+  }
+
+  const startAudio = useCallback(async (deviceId = useStore.getState().audioDeviceId, { userInitiated = false, backup = null } = {}) => {
+    if (userInitiated) backupRef.current.reset()
     const unicast = deviceId === DANTE_INPUT && useStore.getState().danteRoute?.kind === 'unicast'
     if (userInitiated) reconnectingRef.current = false
     if (unicast && !userInitiated && !reconnectingRef.current) {
@@ -237,9 +274,19 @@ export default function useAudioPipeline() {
       setRetrying(true)
       retryTimerRef.current = window.setTimeout(() => {
         retryTimerRef.current = null
-        if (shouldRunRef.current && !useStore.getState().live.isCapturing) startAudio()
+        if (shouldRunRef.current && !useStore.getState().live.isCapturing) void restart()
       }, AUTO_MIC_RETRY_MS)
     }
+    async function restart() {
+      const at = startTokenRef.current
+      const { audioDeviceId: main, session } = useStore.getState()
+      const choice = session.show?.backupInput
+      const input = choice && backupRef.current.due() ? findBackup(choice, await listAudioDevices().catch(() => []), main) : null
+      if (at !== startTokenRef.current || !shouldRunRef.current) return
+      if (input) startAudio(input.deviceId, { backup: input })
+      else startAudio()
+    }
+    const lost = () => backupRef.current.failed(Boolean(backup))
 
     try {
       setDanteStatus(null)
@@ -248,17 +295,19 @@ export default function useAudioPipeline() {
       const ended = async (reason) => {
         if (stale() || !shouldRunRef.current) return
         const loss = ++startTokenRef.current
-        reconnectingRef.current = unicast
+        const { audioDeviceId: main, danteRoute } = useStore.getState()
+        reconnectingRef.current = backup ? main === DANTE_INPUT && danteRoute?.kind === 'unicast' : unicast
+        lost()
         startInFlightRef.current=false
         setIsStarting(false)
-        updateLive({ isCapturing: false, noSignal: false, source: 'audio', bpm: null,
+        updateLive({ isCapturing: false, backupInput: null, noSignal: false, source: 'audio', bpm: null,
           audioError: typeof reason === 'string' ? reason : 'Audio input disconnected. Retrying the selected input…' })
         await teardown()
         if (loss === startTokenRef.current && shouldRunRef.current && !startInFlightRef.current) scheduleRetry()
       }
       const { audioContext, sourceNode, stream } = await startCapture(deviceId, {
         route:useStore.getState().danteRoute,
-        gain:Math.min(deviceId===DANTE_INPUT && useStore.getState().autoInputGain ? 32 : Infinity,useStore.getState().inputGain),
+        gain:backup ? BACKUP_GAIN : Math.min(deviceId===DANTE_INPUT && useStore.getState().autoInputGain ? 32 : Infinity,useStore.getState().inputGain),
         onGap:()=>{ if (!stale() && gapsRef.current.gap()) recordEvent({type:'decision',reason:`Gap in the Dante audio (${gapsRef.current.count} so far). Detection skipped it.`}) },
         onLevel:level=>{
           if(stale())return
@@ -288,7 +337,12 @@ export default function useAudioPipeline() {
       // Show tempo and levels while the heavier genre model is loading.
       lastFrameAtRef.current = performance.now()
       inputLostRef.current = ended
-      updateLive({ isCapturing: true, audioError: null })
+      backupRef.current.started(Boolean(backup))
+      updateLive({ isCapturing: true, audioError: null, backupInput: backup ? backup.label || 'Backup input' : null })
+      if (backup) {
+        recordEvent({ type: 'decision', reason: 'Main input lost. Backup input in use: ' + (backup.label || 'unnamed') })
+        void watchPrimary(stale)
+      }
       await initGenreDetector(useStore.getState().session.tonightContexts || [])
       if (stale() || !audioContext || audioContext.state === 'closed') return
       updateLive({ genreDetectorStatus: getGenreDetectorStatus() })
@@ -308,10 +362,13 @@ export default function useAudioPipeline() {
     } catch (err) {
       if (stale()) return
       const failure = captureFailure(err, { reconnecting: reconnectingRef.current })
-      if (!failure.retry) shouldRunRef.current = reconnectingRef.current = false
+      lost()
+      // With a backup named, a refused reconnect or a refused backup must not end the attempts.
+      const covered = backupRef.current.canUse() && useStore.getState().session.show?.backupInput
+      if (!failure.retry && !covered) shouldRunRef.current = reconnectingRef.current = false
       else console.warn('Audio input interrupted, retrying:', err)
       await teardown()
-      if (!stale()) updateLive({ isCapturing: false, bpm: null, source: 'audio', audioError: failure.message })
+      if (!stale()) updateLive({ isCapturing: false, backupInput: null, bpm: null, source: 'audio', audioError: failure.message })
     } finally {
       if (!stale()) {
         startInFlightRef.current = false
@@ -323,6 +380,7 @@ export default function useAudioPipeline() {
 
   const stopAudio = useCallback(async ({ userInitiated = false } = {}) => {
     if (userInitiated) shouldRunRef.current = false
+    backupRef.current.reset()
     reconnectingRef.current = false
     startTokenRef.current += 1
     startInFlightRef.current=false
@@ -331,7 +389,7 @@ export default function useAudioPipeline() {
     clearRetry()
     genrePipelineRef.current = createGenrePipeline()
     lastSignalAtRef.current = 0
-    updateLive({ isCapturing: false, noSignal: false, bpm: null, source: 'audio', energy: 0, rms: 0, audioError:null })
+    updateLive({ isCapturing: false, backupInput: null, noSignal: false, bpm: null, source: 'audio', energy: 0, rms: 0, audioError:null })
     await teardown()
   }, [updateLive])
 
@@ -384,6 +442,7 @@ export default function useAudioPipeline() {
     if (audioDeviceId===DANTE_INPUT) {
       rawLevels.current=[]
       autoGainIntervalRef.current=window.setInterval(()=>{
+        if(backupRef.current.active())return // the saved gain belongs to the main input
         const current=getInputGain()
         const next=danteGainTarget(rawLevels.current.splice(0),current)
         if(next!==current)setGain(next,{immediate:false})
@@ -391,6 +450,7 @@ export default function useAudioPipeline() {
       return stopLoop
     }
     const measure = () => {
+      if (backupRef.current.active()) return
       autoGainCollectingRef.current = true
       autoGainSamplesRef.current = []
       autoGainTimeoutRef.current = window.setTimeout(() => {
