@@ -81,3 +81,21 @@ test('BUG-055: replacing a setup lists at most 15 changes and says how many more
   assert.ok(lines[0].length < 80)
   assert.equal(changeText([['Name', 'A', 'B']]), 'Name · A → B')
 })
+test('BUG-047: members in the form the desk reader sends pass through the import and back from a saved file', async () => {
+  const { recommendGroups } = await import('../src/ma3/recommend.js')
+  const { readProfile } = await import('../src/store/validateSetup.js')
+  const fs = await import('node:fs')
+  const dump = JSON.parse(fs.readFileSync('tests/fixtures/show-dump.json', 'utf8'))
+  // Every fixture type of the recorded show, plus a cell without an ID, an unknown type and empty lists.
+  const member = (ti, i) => ({ sf: 100 + i, fid: String(i + 1), ti, attrs: dump.types[ti - 1]?.attrs ?? [], grid: [i, 0, 0], gridKnown: true,
+    xyz: [0, 0, 0], ancestors: i % 2 ? ['1'] : [], ancestryIncomplete: false, patch: '1.001', incomplete: false })
+  const members = dump.types.map((_, i) => member(i + 1, i))
+  members.push({ ...member(9999, 500), fid: undefined, attrs: [], ancestryIncomplete: true })
+  dump.groups = [...members.map((m, i) => ({ no: 1000 + i, name: 'One ' + i, n: 1, t: [[m.ti, 1]], members: [m] })),
+    { no: 2000, name: 'All', n: members.length, t: members.map(m => [m.ti, 1]), members }]
+  const fixtureGroups = recommendGroups(dump).map(r => ({ id: 'ma-' + r.no, fixtureType: r.fixtureType, maGroupName: r.maGroupName,
+    attributes: { dimmer: false, ...r.attributes }, evidence: r.evidence, hazard: r.hazard, hazardReason: r.hazardReason,
+    detected: { fixtureType: r.fixtureType, attributes: r.attributes } }))
+  const saved = JSON.parse(JSON.stringify({ version: 3, session: { name: 'x', fixtureGroups } }))
+  assert.equal(readProfile(saved).fixtureGroups.length, members.length + 1)
+})
