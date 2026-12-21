@@ -84,6 +84,7 @@ export default function useAudioPipeline() {
   const lastFrameAtRef = useRef(-Infinity)
   const backupRef = useRef(null)
   backupRef.current ??= createBackupPlan()
+  const probeRef = useRef(null) // the check of the lost Dante input in flight
   const inputLostRef = useRef(null) // the running input's recovery path
   const genrePipelineRef = useRef(createGenrePipeline())
   const frameMemoRef = useRef({ locked: null }) // frameStep's memory between frames
@@ -212,6 +213,7 @@ export default function useAudioPipeline() {
   const detachInput = useRef(null)
   const teardown = async () => {
     inputLostRef.current = null
+    probeRef.current?.abort()
     detachInput.current?.()
     detachInput.current = null
     engine.clearLinkTiming()
@@ -230,7 +232,8 @@ export default function useAudioPipeline() {
       let ok = false
       try {
         if (id === DANTE_INPUT) {
-          const level = await checkDanteLevel(danteRoute, new AbortController().signal, () => {}, 4000)
+          probeRef.current = new AbortController()
+          const level = await checkDanteLevel(danteRoute, probeRef.current.signal, () => {}, 4000)
           ok = !level.error && level.packets > 0 && !['dropout', 'incomplete'].includes(level.health)
         } else {
           const devices = await listAudioDevices()

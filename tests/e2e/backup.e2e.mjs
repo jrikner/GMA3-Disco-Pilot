@@ -63,6 +63,52 @@ try {
   await page.waitForTimeout(6000)
   assert.equal(await page.evaluate(() => window.opened.length), count)
   console.log('Backup input passed')
+
+  // The same with a Dante transmitter as the main input. The app looks for it with muted checks and never leaves one open.
+  const route = { kind: 'unicast', address: '10.0.0.3', source: '10.0.0.9', device: 'Desk', name: 'House', channel: 1, sampleRate: 48000, bits: 24, channels: 2, port: 4440, fpp: [16, 2] }
+  await page.addInitScript(route => {
+    const saved = JSON.parse(localStorage.getItem('disco-pilot'))
+    if (saved.state.audioDeviceId !== 'dante:multicast') { Object.assign(saved.state, { audioDeviceId: 'dante:multicast', danteRoute: route }); localStorage.setItem('disco-pilot', JSON.stringify(saved)) }
+    const callbacks = new Map(), open = window.danteOpen = new Map()
+    window.danteStarts = []
+    window.dante = { on: true, drop() { this.on = false; for (const id of open.keys()) callbacks.get(id)?.({ status: { state: 'error', message: 'No Dante audio.' } }) } }
+    Object.assign(window.simulatedDesk ?? {}, {
+      danteInterfaces: async () => [], danteOutput: async () => '',
+      onDanteInput(id, cb) { callbacks.set(id, cb); return () => callbacks.delete(id) },
+      async danteStart(id) {
+        window.danteStarts.push(id)
+        if (!window.dante.on) return { error: 'Desk is not on the Dante network.', invalid: true, missing: true }
+        callbacks.get(id)?.({ status: { state: 'receiving', message: 'Receiving' } })
+        open.set(id, setInterval(() => {
+          callbacks.get(id)?.({ level: { peak: 0.3, a: 0.3, b: 0.3, rms: 0.1, packets: 16, interval: 1, health: 'delivered' } })
+          if (!id.startsWith('meter-')) callbacks.get(id)?.({ samples: Float32Array.from({ length: 4800 }, (_, i) => Math.sin(i / 20) * 0.3), at: Date.now() })
+        }, 100))
+        return { success: true }
+      },
+      async danteStop(id) { clearInterval(open.get(id)); open.delete(id); return { confirmed: true } },
+    })
+  }, route)
+  await page.reload()
+  await button('Rehearse Backup').click()
+  await button('Start Listening').click()
+  await button('Stop Listening').waitFor()
+  assert.equal(await page.evaluate(() => window.danteOpen.size), 1)
+  await page.evaluate(() => window.dante.drop())
+  await page.getByText('Backup in use: Fake Audio Input 2').waitFor({ timeout: 20000 })
+  await page.waitForFunction(() => window.danteStarts.some(id => id.startsWith('meter-')), null, { timeout: 9000 })
+  await page.evaluate(() => { window.dante.on = true })
+  await page.getByText('Backup in use: Fake Audio Input 2').waitFor({ state: 'detached', timeout: 40000 })
+  await button('Stop Listening').waitFor()
+  await page.waitForFunction(() => window.danteOpen.size === 1 && ![...window.danteOpen.keys()][0].startsWith('meter-'))
+  console.log('Back on Dante')
+
+  await page.evaluate(() => window.dante.drop())
+  await page.getByText('Backup in use: Fake Audio Input 2').waitFor({ timeout: 20000 })
+  await page.evaluate(() => { window.dante.on = true })
+  await page.waitForFunction(() => [...window.danteOpen.keys()].some(id => id.startsWith('meter-')), null, { timeout: 9000 })
+  await button('Stop Listening').click()
+  await page.waitForFunction(() => window.danteOpen.size === 0, null, { timeout: 1500 })
+  console.log('Dante backup passed, Stop Listening ends a check in flight')
 } catch (error) {
   console.log(await page.locator('body').innerText().catch(() => ''))
   throw error
