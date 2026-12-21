@@ -1460,3 +1460,18 @@ test('an armed drop fires once like a manual Drop, survives doubt, and runs out 
     engine.armDrop(); stop(); assert.equal(engine.getState().dropArmed, false)
   }
 })
+
+test('changes made during Freeze go out at once, and Resume brings the look up to date without audio', () => {
+  const { engine, take } = rig()
+  engine.start(); engine.onGenre('edm'); engine.triggerDrop(); take()
+  engine.setFrozen(true)
+  assert.deepEqual(take(), [])
+  engine.setPerformance({ night: [{ name: 'Doors', level: 20, density: 60, effects: false }] })
+  engine.setPhase(0)
+  const night = take()
+  assert.ok(night.some(c => /^Fader(Master|Temp) Sequence/.test(c)), String(night))
+  engine.setPhase(null)
+  assert.ok(take().length)
+  engine.setFrozen(false)
+  assert.deepEqual(take(), [], 'nothing changed, nothing sent')
+})

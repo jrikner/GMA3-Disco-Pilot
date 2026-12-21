@@ -830,13 +830,13 @@ export function createLightingEngine({
 
     setPhase(index) {
       state.phase = Number.isInteger(index) && state.performance.night[index] ? index : null
-      if (!state.frozen) applyLayers()
+      applyLayers() // the operator's own changes go out during Freeze too: it pauses the music, not the desk
       onEvent({ type:'decision', reason: state.performance.night[state.phase]?.name ?? 'Night limits off' })
     },
 
     setCalibration(value) {
       state.calibration = plan ? normalizeCalibration(value) : null
-      if (plan && !state.frozen) applyLayers()
+      if (plan) applyLayers()
     },
 
     editVersions() { return {...edits} },
@@ -859,7 +859,7 @@ export function createLightingEngine({
       }
       const changed = JSON.stringify(updated)!==JSON.stringify(state.performance)
       state.performance = updated
-      if (!state.frozen) applyLayers()
+      applyLayers()
       if (changed) onEvent({type:"performance"})
       return updated
     },
@@ -1144,6 +1144,7 @@ export function createLightingEngine({
     setFrozen(frozen) {
       state.frozen = Boolean(frozen)
       if (frozen) state.program = null
+      else applyLayers() // no audio frame may ever come to bring the look up to date
     },
 
     setBlackout(on) {
