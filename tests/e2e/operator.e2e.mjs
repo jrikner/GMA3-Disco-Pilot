@@ -76,6 +76,21 @@ try {
   assert.equal(await button('Band').getAttribute('aria-pressed'), 'true')
   console.log('BUG-014 run choices passed')
 
+  // BUG-035: a cue that ended while Tools was open does not come back with Apply.
+  await button('Reset trims').click()
+  await page.getByText('Director cues').first().click()
+  await page.getByLabel('Director cue', { exact: true }).selectOption('Bigger')
+  await button('Run 16s').click()
+  await page.getByText('Energy 85%').waitFor()
+  await button('Tools').click()
+  await button('Design').click()
+  await page.waitForTimeout(16500)
+  await page.getByLabel(/^variation/).fill('70')
+  await button('Apply').click()
+  await button('Close').click()
+  await page.getByText('Energy 50%').waitFor()
+  console.log('BUG-035 cue values passed')
+
   // BUG-017: frames stop without the stream ending. The worklet port goes quiet; the app must notice.
   await page.locator('button', { hasText: /^(Stop Listening|Cancel start|Stop retry)$/ }).click()
   await page.evaluate(() => {

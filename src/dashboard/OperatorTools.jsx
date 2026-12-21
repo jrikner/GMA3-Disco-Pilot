@@ -5,9 +5,10 @@ import { PerformanceSelector } from './PerformanceBar.jsx'
 import Preflight from './Preflight.jsx'
 import StageDesign, { StagePreview } from './StageDesign.jsx'
 import DirectionEditor from './DirectionEditor.jsx'
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { engine } from '../engine/show.js'
+import { addChange, cueRun, withoutCue } from '../engine/director.js'
 import { mergePerformance, DEFAULT_PERFORMANCE } from '../engine/performance.js'
 import useStore from '../store/appState.js'
 import Calibration from './Calibration.jsx'
@@ -20,14 +21,16 @@ function Performance({ stageTab, plan, session, showLocked, armed, compact, togg
   const exposure = stage.restraintStats.exposureMs
   const [second, setSecond] = useState(false)
   const [comparison, review] = useState(null)
-  const [draft, set] = useState(() => engine.getState().performance)
+  const [changes, setChanges] = useState({})
+  const draft = useMemo(() => mergePerformance(stage.performance, changes), [stage.performance, changes])
   const [undo,setUndo]=useState(null)
   const [status, report] = useState('')
   function apply(save) {
     const before = engine.getState().performance
     const saved = session.performance
-    const applied = engine.setPerformance(draft)
-    if (save) useStore.getState().updateSession({performance:draft})
+    const applied = engine.setPerformance(changes)
+    if (save) useStore.getState().updateSession({performance:mergePerformance(withoutCue(applied, cueRun.current), changes)})
+    setChanges({})
     setUndo({before,saved,save,applied})
     report(save ? 'Applied to setup draft. Save Setup updates the file.' : 'Applied for this run')
   }
@@ -35,11 +38,11 @@ function Performance({ stageTab, plan, session, showLocked, armed, compact, togg
     if (JSON.stringify(engine.getState().performance)!==JSON.stringify(undo.applied)) return report('A newer live edit superseded this change.')
     engine.setPerformance(undo.before)
     if (undo.save) useStore.getState().updateSession({performance:undo.saved})
-    set(undo.before)
+    setChanges({})
     setUndo(null)
     report('Previous settings restored')
   }
-  function edit(patch) { set(mergePerformance(draft, patch)); report('Unapplied changes') }
+  function edit(patch) { setChanges(addChange(changes, patch)); report('Unapplied changes') }
   return <>
     <div hidden={stageTab}>
     <button className={styles.compact} aria-pressed={compact} onClick={toggle}>Compact dashboard</button>

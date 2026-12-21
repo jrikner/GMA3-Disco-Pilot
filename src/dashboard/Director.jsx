@@ -1,6 +1,6 @@
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import { engine } from '../engine/show.js'
-import { cues, ratings, signatureEligible, suggestion } from '../engine/director.js'
+import { cueRun, cues, ratings, signatureEligible, suggestion } from '../engine/director.js'
 import { recordEvent } from './recorder.js'
 import PlaybackDetails from './PlaybackDetails.jsx'
 import styles from './Dashboard.module.css'
@@ -17,13 +17,13 @@ function read() {
 export default function Director({enabled, mode, onChange}) {
   const [prefs,setPrefs] = useState(read)
   const [message,report] = useState('')
-  const [active,setActive] = useState(null)
+  const [active,setActive] = useState(cueRun.current) // still running after a visit to another screen
   const [now,tick] = useState(Date.now)
   const [name,rename] = useState('Final reveal')
   const [next,cooldown] = useState(0)
   const [choice,choose] = useState('Bigger')
   const [showSuggestion,compare] = useState(false)
-  const running = useRef(null)
+  const running = cueRun
   const stage = engine.getState()
   const best = suggestion(prefs.scores)
 
