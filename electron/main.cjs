@@ -297,7 +297,7 @@ function createWindow() {
     titleBarStyle: 'hiddenInset',
     backgroundColor: '#1c1c1e',
     webPreferences: {
-      additionalArguments: isolated ? ['--disco-isolated'] : [],
+      additionalArguments: [isolated && '--disco-isolated', trackDataQualified && '--disco-track-data'].filter(Boolean),
       // Command pacing, effect releases and the desk timer renewal run on timers in this window.
       // A covered or minimised window must keep them at full speed.
       backgroundThrottling: false,

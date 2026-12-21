@@ -73,10 +73,13 @@ export default function TrackPanel({ available, devices, selected, following }) 
   const { status, tracks, error, toggle, number, follow, reserved, retry } = useTracks()
   const dj = engine.getState().performance.type === 'dj'
   const enabled = status !== 'off'
+  // The app switches this off until it has been tested against real players (electron/main.cjs).
+  const untested = window.electronAPI?.trackData === false
   const ready = status === 'ready'
   const conflicts=useStore(s=>s.djState.conflicts || null)
   const rows = devices.filter(d=>!conflicts?.includes(d.number)).map(d => trackView(tracks[endpoint(d)], d, Date.now())).filter(Boolean)
-  const hint = !available ? 'Select the network connected to your players above.'
+  const hint = untested ? 'Not available yet. It joins the DJ network as a player and has not been tested against real players. Beats and tempo work without it.'
+    : !available ? 'Select the network connected to your players above.'
     : !enabled ? 'Passive beats only. Active reads require a reserved number and isolated conflict qualification.'
     : status === 'starting' ? 'Joining the DJ network…' : !ready ? 'Disconnecting…'
     : 'Virtual player ' + number + (rows.length ? ' · Audio confirms drops.' : ' · Waiting for a rekordbox track.')
@@ -88,14 +91,14 @@ export default function TrackPanel({ available, devices, selected, following }) 
         {error && <small role="alert" className={styles.problem}>{error}</small>}
       </div>
       <label>Reserved number
-        <select value={reserved} disabled={enabled} onChange={e=>useTracks.setState({reserved:Number(e.target.value)})}>
+        <select value={reserved} disabled={enabled || untested} onChange={e=>useTracks.setState({reserved:Number(e.target.value)})}>
           {[1,2,3,4].map(n=><option key={n} value={n}>{n}</option>)}
         </select>
       </label>
-      <button disabled={!toggle || (!enabled && !available) || status === 'stopping'}
+      <button disabled={!toggle || (!enabled && (!available || untested)) || status === 'stopping'}
         onClick={() => toggle(!enabled)}>{enabled ? 'Stop Track Data' : 'Start Track Data'}</button>
     </div>
-    {available && <div className={styles.row}>
+    {available && !untested && <div className={styles.row}>
       <div className={styles.trackDetail}>
         <strong>Phrase lighting</strong>
         <small>{!dj ? 'Select DJ on playback to follow track sections.' : follow

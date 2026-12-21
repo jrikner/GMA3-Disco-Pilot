@@ -2,6 +2,7 @@ const { contextBridge, ipcRenderer } = require('electron')
 
 contextBridge.exposeInMainWorld('electronAPI', {
   isolated: process.argv.includes('--disco-isolated'),
+  trackData: process.argv.includes('--disco-track-data'),
   requestMicrophone: () => ipcRenderer.invoke('audio:microphone'),
   danteOutput: () => ipcRenderer.invoke('dante:output'),
   danteInterfaces: () => ipcRenderer.invoke('dante:interfaces'),
