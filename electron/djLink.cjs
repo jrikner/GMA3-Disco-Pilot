@@ -74,6 +74,9 @@ function createReader(selected, emit) {
     if (flags) Object.assign(row, { channels: flags.channels, flagsAt: now })
     if (beat) Object.assign(row, { ...beat, name: beat.name || row.name, at: now, serial: ++serial,
       count: prior.count + 1, effectiveBpm: beat.bpm * beat.multiplier })
+    // The same player on a new address: its old entry would count as a second player with that number for 10 s.
+    if (mac) for (const [other, d] of devices)
+      if (other !== key && d.mac === mac && d.number === number && d.role === role) devices.delete(other)
     devices.set(key, row)
     dirty = true
     tick(now, (beat || delegated) && key)
