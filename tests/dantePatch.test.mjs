@@ -99,3 +99,18 @@ test('Muted checks release exactly their own stream on timeout and cancellation'
     }
   } finally {delete globalThis.window}
 })
+test('BUG-046: a lost patch request is asked once more', async () => {
+  const { readPatch } = await import('../electron/dantePatch.cjs')
+  const { EventEmitter } = await import('node:events')
+  const reply=Buffer.alloc(48)
+  ;[0x27ff,48,1,0x3000,1,257,1,0,0,32,35,39].forEach((v,i)=>reply.writeUInt16BE(v,2*i))
+  reply.write('23\0QL1\0Out 1\0',32)
+  let asked=0
+  const socket=Object.assign(new EventEmitter(),{
+    bind:(_,__,cb)=>cb(), close(){},
+    send(){ if(++asked===2)setImmediate(()=>socket.emit('message',reply,{address:'10.0.0.9',port:4440})) },
+  })
+  const rows=await readPatch({address:'10.0.0.3',source:'10.0.0.9'},undefined,()=>socket)
+  assert.equal(asked,2)
+  assert.equal(rows[0].txLabel,'23')
+})
