@@ -71,7 +71,7 @@ export default function Preflight({session, control, showLocked}) {
     <div>
       {test?.running
         ? <button onClick={() => { run.current++; setTest(null) }}>Stop self-test</button>
-        : <button disabled={control.example || !socket.ready} onClick={selfTest}>Run 60 s self-test</button>}
+        : <button disabled={control.example || control.armed || !socket.ready} title={control.armed ? 'Run it before ARM' : undefined} onClick={selfTest}>Run 60 s self-test</button>}
       {!test && <p>Measures lost and late replies from the desk for a minute, then combines them with the checks above. It changes nothing on the desk. Verify the console and start audio first.</p>}
       {test?.running && <p role="status">{test.sent} of {test.total} pings sent · {test.lost} lost · slowest reply {test.worstMs} ms</p>}
       {test?.reasons && <div role="status" data-self-test="">
