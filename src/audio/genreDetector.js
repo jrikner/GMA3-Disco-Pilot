@@ -511,7 +511,15 @@ async function loadDetector() {
     }
   })()
 
-  await loadPromise
+  try {
+    await loadPromise
+  } finally {
+    // One failed load must not switch genre off until a restart: the next Start tries again.
+    if (detectorStatus.reason !== 'ready') {
+      graphModel?.dispose?.()
+      loadPromise = graphModel = null
+    }
+  }
 }
 
 function safeDelete(value) {

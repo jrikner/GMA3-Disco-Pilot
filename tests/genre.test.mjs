@@ -43,6 +43,20 @@ async function startDetector(g, { sampleRate = 8000 } = {}) {
   return { tick: () => tick(), feed, results, node }
 }
 
+test('a failed model load is tried again on the next start', async t => {
+  const g = await import('../src/audio/genreDetector.js')
+  const real = globalThis.fetch
+  let requests = 0
+  globalThis.fetch = async () => { requests += 1; return { ok: false, headers: new Headers() } }
+  t.after(() => { globalThis.fetch = real })
+  await g.initGenreDetector()
+  const first = requests
+  assert.ok(first > 0)
+  assert.equal(g.getGenreDetectorStatus().mode, 'unavailable')
+  await g.initGenreDetector()
+  assert.equal(requests, 2 * first)
+})
+
 test('one failed inference does not turn genre off: it is retried and later windows are analysed', async () => {
   const g = await import('../src/audio/genreDetector.js')
   let calls = 0
