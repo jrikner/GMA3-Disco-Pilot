@@ -55,7 +55,7 @@ luaTest('R04-07/10 source, selection, show, packet loss and conflicting partial 
   assert.deepEqual(conflict[1],conflict[3])
 })
 luaTest('R04-02/03/12 lease pins route and instance, stale controls expire, restart needs handshake',()=>{
-  const rows=desk(install,hello,frame(120),'!press 17','!press 17',cmd('hello '+other+' 127.0.0.2 9124'),
+  const rows=desk(install,hello,frame(120),'!press 17','!press 18',cmd('hello '+other+' 127.0.0.2 9124'),
     frame(90,2,boot,other),frame(130,2),frame(122),'!tile 1','!press 17','!reload',frame(89,3),'!press 17',
     hello,frame(113,1,'1000000310000004'),'!press 17','!age','!press 17','!timeout','!tile 4')
   assert.match(rows[4][1],/Controller busy/)
@@ -101,9 +101,11 @@ test('R04-01/04 no legacy authority, stale or duplicate presses',()=>{
   assert.equal(c.press(press,s),'blackout')
   assert.equal(c.press(press,s),undefined)
   c.next(s)
-  assert.equal(c.press(press.replace('1 1 blackout','1 2 blackout'),s),false)
+  assert.equal(c.press(press.replace('1 1 blackout','1 2 drop'),s),false)
+  assert.equal(c.press(press.replace('1 1 blackout','1 3 blackout'),tileStates({bpm:121})),'blackout','a stale picture never refuses Blackout')
+  assert.equal(c.press(press.replace('1 1 blackout','1 4 blackout'),s,true),false,'but it cannot end one')
   assert.equal(c.ack(session+' '+boot+' 2 ok'),'ok')
-  assert.equal(c.press(press.replace('1 1 blackout','2 3 blackout'),tileStates({blackout:true})),false)
+  assert.equal(c.press(press.replace('1 1 blackout','2 5 blackout'),tileStates({blackout:true}),true),false)
   for(const action of ['blackout:', 'layer:beam:more', 'lock:pop:rock']) assert.ok(!applyPress(action,{}))
   assert.equal(TILES.length,23)
   assert.ok(allowedLayoutCommand(frame(127)))
@@ -118,6 +120,11 @@ luaTest('R04-10 failed assignment resumes after volatile receipts are lost witho
   assert.match(rows[0][1],/Assign Appearance 956/)
   assert.match(rows[1][1],/installed/)
   assert.deepEqual(rows[2].slice(2),desk(install,'!counts').at(-1).slice(2))
+})
+luaTest('a second press waits for the first, except Blackout',()=>{
+  const drop=TILES.findIndex(t=>t.action==='drop')+1,black=TILES.findIndex(t=>t.action==='blackout')+1
+  const rows=desk(install,hello,frame(120),'!press '+drop,'!press '+drop,'!press '+black)
+  assert.deepEqual(rows.filter(r=>/press/.test(r[0])).map(r=>r[1].split(' ').slice(-2).join(' ')),['1 drop','2 blackout'])
 })
 luaTest('R04-04 in-flight refresh rejects a stale press visibly and a correlated success is acknowledged',()=>{
   const rows=desk(install,hello,frame(120),'!press 17',frame(124,2),'!tile 4','!press 17',

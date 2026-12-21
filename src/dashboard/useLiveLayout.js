@@ -66,7 +66,7 @@ export default function useLiveLayout({ enabled, controls, available }) {
         return
       }
       if (address !== PRESS_ADDRESS) return
-      const action = client.press(value, picture())
+      const action = client.press(value, picture(), useStore.getState().overrides.blackout)
       if (action === undefined) return
       if (action) applyPress(action, controlsRef.current)
       else setMessage(label + ' · Stale press ignored')

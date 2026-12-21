@@ -540,7 +540,7 @@ local function Main(displayHandle,argument)
       local action = rest:match('^@TOKEN@ (.+)$')
       if action and fresh() and find() then
         if diagnostic then send('@BUILT@',diagnostic .. ' key ' .. action) return end
-        if pendingPress then return end
+        if pendingPress and action ~= 'blackout' then return end
         press = press+1
         pendingPress = press
         send('@PRESS@',session .. ' ' .. boot .. ' ' .. frame .. ' ' .. press .. ' ' .. action)
