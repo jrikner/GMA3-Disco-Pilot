@@ -88,6 +88,9 @@ Check the bottom strip before you trigger a look. It shows the destination, outp
 | G | Downbeat: press on the 1, running dimmer and movement effects restart on the next 1 |
 | F / B | Freeze or resume input / toggle blackout |
 | R | Replay the preview or resend to the console when armed |
+| W | All White: tap to latch, hold to flash |
+| H | Hold or release the look |
+| E | Flash Accent |
 
 Shortcuts ignore repeated keys and text entry. Space activates a keyboard-focused button. Close an inspector with Escape or Done before using the playback shortcuts. Blackout can still be engaged with B outside an input field.
 

@@ -300,6 +300,11 @@ export default function Dashboard() {
     forceRender(n => n + 1)
   }
 
+  const toggleHold = () => {
+    engine.setHold(!engine.getState().hold)
+    forceRender(n => n + 1)
+  }
+
   // The console layout shows the same state and presses the same buttons.
   const layout = useLiveLayout({
     enabled: armed && Boolean(session.show?.liveLayout),
@@ -388,9 +393,9 @@ export default function Dashboard() {
     if (!key) return
     if ((showConsole || document.querySelector('[aria-modal="true"]')) && (key !== 'b' || overrides.blackout)) return
     if (document.querySelector(':popover-open') && (key !== 'b' || overrides.blackout)) return
-    if ((overrides.blackout || held) && ['n','d','g','a'].includes(key)) return
+    if ((overrides.blackout || held) && ['n','d','g','a','e','w'].includes(key)) return
     if (held && key === 'r') return
-    if (!armed && !rehearsal && ['d', 'r', 'g', 'a'].includes(key)) return
+    if (!armed && !rehearsal && ['d', 'r', 'g', 'a', 'e', 'w'].includes(key)) return
     if (/^[1-8]$/.test(key)) lockGenre(TONIGHT_CONTEXTS[Number(key) - 1].id)
     else if (key === '0') clearLockedGenre()
     else if (key === ' ') tap()
@@ -398,20 +403,42 @@ export default function Dashboard() {
     else if (key === 'd') engine.triggerDrop()
     else if (key === 'g') engine.downbeat()
     else if (key === 'a') engine.armDrop()
+    else if (key === 'e') { if (!stage.active.hit) engine.triggerAccent() }
+    else if (key === 'h') toggleHold()
+    else if (key === 'w') {
+      if (!whiteOn) whiteKey.current = { key: event.key.toLowerCase(), at: Date.now() }
+      toggleWhite()
+    }
     else if (key === 'b') setBlackout(!overrides.blackout)
     else if (key === 'f') setHoldFreeze(!overrides.holdFreeze)
     else if (key === 'r') { engine.resync(); layout.refresh() }
     else return
     event.preventDefault()
   }
+  // A tap on the White key latches, a hold flashes: letting go after 0.3 s ends it. Losing the window counts as letting go.
+  const whiteKey = useRef(null)
+  function releaseWhite(event) {
+    const held = whiteKey.current
+    if (!held || (event.type === 'keyup' && event.key.toLowerCase() !== held.key)) return
+    whiteKey.current = null
+    if ((event.type === 'blur' || Date.now() - held.at > 300) && engine.getState().white) toggleWhite()
+  }
+  const releaseWhiteRef = useRef(null)
+  releaseWhiteRef.current = releaseWhite
+
   useEffect(() => {
     const handler = (event) => keyHandlerRef.current?.(event)
+    const release = (event) => releaseWhiteRef.current(event)
     // On the window: with nothing focused a key never passes through the dashboard, and Tab must count as a key too.
     window.addEventListener('keydown', releaseBeforeKey, true)
     window.addEventListener('keydown', handler)
+    window.addEventListener('keyup', release)
+    window.addEventListener('blur', release)
     return () => {
       window.removeEventListener('keydown', releaseBeforeKey, true)
       window.removeEventListener('keydown', handler)
+      window.removeEventListener('keyup', release)
+      window.removeEventListener('blur', release)
     }
   }, [])
 
@@ -674,14 +701,14 @@ export default function Dashboard() {
           <button className={styles.overrideBtn} disabled={overrides.blackout || !stage.genre || held}
             onClick={() => engine.nextLook()}>Next Look{hint('n')}</button>
           <button className={styles.overrideBtn} aria-pressed={stage.hold} title="Keep this look while the musical clock runs"
-            onClick={() => { engine.setHold(!stage.hold); forceRender(n => n+1) }}>
-            {stage.hold ? 'Release Hold' : 'Hold Look'}
+            aria-keyshortcuts={keyLabel('h',bindings)} onClick={toggleHold}>
+            {stage.hold ? 'Release Hold' : 'Hold Look'}{hint('h')}
           </button>
           <button className={styles.overrideBtn} disabled={!readyForCue}
             title="Trigger the drop now. Manual drops can include flash and strobe."
             onClick={() => engine.triggerDrop()}>Drop{hint('d')}</button>
           <button className={styles.overrideBtn} disabled={!readyForCue || whiteOn || stage.active.hit}
-            title="Flash white for one beat" onClick={() => engine.triggerAccent()}>Flash Accent</button>
+            title="Flash white for one beat" onClick={() => engine.triggerAccent()}>Flash Accent{hint('e')}</button>
           <button className={styles.overrideBtn} onClick={() => {
             engine.setPerformance({trims:{energy:75}, energy:'balanced'})
             forceRender(n => n+1)

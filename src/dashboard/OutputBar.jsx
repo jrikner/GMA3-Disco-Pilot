@@ -38,8 +38,9 @@ export default function OutputBar({ bindings,control, osc, session, layout, hasS
       </button>
       <button className={`${styles.panicBtn} ${whiteOn ? styles.panicWhiteOn : ''}`}
         disabled={!hasWhite || overrides.blackout || (!armed && !rehearsal) || held} aria-pressed={whiteOn}
-        onClick={toggleWhite} title={hasWhite?'Latch the white look until released':'Map a verified white source for all groups in Setup.'}>
-        {whiteOn ? 'End All White' : 'All White'}
+        aria-keyshortcuts={keyLabel('w',bindings)}
+        onClick={toggleWhite} title={hasWhite?'Latch the white look until released. Hold the key to flash.':'Map a verified white source for all groups in Setup.'}>
+        {whiteOn ? 'End All White' : 'All White'}{keyLabel('w',bindings) && <kbd aria-hidden="true">{keyLabel('w',bindings)}</kbd>}
       </button>
       <button className={`${styles.panicBtn} ${styles.panicBlackout}`}
         aria-keyshortcuts={keyLabel('b',bindings)} aria-pressed={overrides.blackout} onClick={() => setBlackout(!overrides.blackout)}

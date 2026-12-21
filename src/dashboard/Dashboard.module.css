@@ -158,7 +158,7 @@ button.oscStatus:hover:enabled { color: var(--label); }
 }
 
 .overrideGrid, .genreMatrix, .panicRow { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; }
-.overrideGrid { margin-bottom: 8px; grid-template-columns: repeat(2, minmax(0,1fr)); grid-template-rows: repeat(3,minmax(0,1fr)); flex: 1 1 0 !important; min-height: 136px; }
+.overrideGrid { margin-bottom: 8px; grid-template-columns: repeat(2, minmax(0,1fr)); grid-template-rows: repeat(4,minmax(0,1fr)); flex: 1 1 0 !important; min-height: 136px; }
 .overrideBtn, .genreMatrix .genreChip {
   display: flex;
   position: relative;

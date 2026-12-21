@@ -1,5 +1,5 @@
 import { TONIGHT_CONTEXTS } from '../profiles/genreProfiles.js'
-export const shortcuts={' ':'Tap tempo',b:'Blackout',d:'Drop',f:'Freeze input',n:'Next look',r:'Resend',0:'Auto genre',...Object.fromEntries(TONIGHT_CONTEXTS.map(({label},i)=>[i+1,label])),g:'Downbeat',a:'Arm next drop'}
+export const shortcuts={' ':'Tap tempo',b:'Blackout',d:'Drop',f:'Freeze input',n:'Next look',r:'Resend',0:'Auto genre',...Object.fromEntries(TONIGHT_CONTEXTS.map(({label},i)=>[i+1,label])),g:'Downbeat',a:'Arm next drop',w:'All White (hold to flash)',h:'Hold look',e:'Flash accent'}
 const key='disco-performance-keys'
 export function shortcutMap(){
   try{return JSON.parse(localStorage.getItem(key))||{}}catch{return {}}
@@ -15,6 +15,7 @@ export function shortcutFor(key,map=shortcutMap()){
 }
 
 export function keyLabel(action,map=shortcutMap()){
-  const key=map.disabled ? '' : map[action]??action
+  let key=map.disabled ? '' : map[action]??action
+  if(key && shortcutFor(key,map)!==action) key='' // an older remap already uses this key
   return key===' ' ? 'Space' : key?.toUpperCase() || undefined
 }

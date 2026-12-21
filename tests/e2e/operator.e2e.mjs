@@ -58,6 +58,31 @@ try {
   await page.locator('button', { hasText: 'Arm Next Drop' }).waitFor()
   console.log('Downbeat and Arm Next Drop passed')
 
+  // IMP-009: H holds, a White tap latches, a held White key flashes, and losing the window lets go.
+  const lit = name => page.locator('button[aria-pressed=true]', { hasText: name })
+  await page.keyboard.press('h')
+  await lit('Release Hold').waitFor()
+  await page.keyboard.press('h')
+  await page.locator('button', { hasText: 'Hold Look' }).waitFor()
+  await page.keyboard.press('w')
+  await lit('End All White').waitFor()
+  await page.keyboard.press('w')
+  await lit('End All White').waitFor({ state: 'detached' })
+  await page.keyboard.down('w')
+  await lit('End All White').waitFor()
+  await page.waitForTimeout(350)
+  await page.keyboard.up('w')
+  await lit('End All White').waitFor({ state: 'detached' })
+  await page.keyboard.down('w')
+  await lit('End All White').waitFor()
+  await page.evaluate(() => window.dispatchEvent(new Event('blur')))
+  await lit('End All White').waitFor({ state: 'detached' })
+  await page.keyboard.up('w')
+  await page.keyboard.press('e')
+  await page.locator('button:disabled', { hasText: 'Flash Accent' }).waitFor()
+  await page.locator('button:enabled', { hasText: 'Flash Accent' }).waitFor()
+  console.log('IMP-009 keys passed')
+
   // IMP-008: a tapped tempo doubles and halves, and Auto Tempo releases it.
   for (let i = 0; i < 4; i++) { await page.getByTitle('Tap at least three times to set tempo').click(); await page.waitForTimeout(500) }
   const bpm = async () => Number(await page.getByTestId('bpm').innerText())
