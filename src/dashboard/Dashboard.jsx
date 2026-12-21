@@ -36,6 +36,7 @@ import { buildRecipePlan, colourEntryColors } from '../ma3/showPlan.js'
 import { COLOUR_POOL, MOVEMENT_POOL } from '../engine/looks.js'
 import { configureShow, engine, forgetOutputTrust, onShowEvent, output } from '../engine/show.js'
 import { SPEED_MASTER_MAX_BPM } from '../engine/lightingEngine.js'
+import { linkLabel } from '../djlink/lastLink.js'
 import { identity, nextDeck } from '../djlink/liveDeck.js'
 import { liveChanges } from './liveChanges.js'
 import { acceptsShortcut } from '../engine/liveOutput.js'
@@ -107,7 +108,7 @@ export default function Dashboard() {
   }
   const hint=action=>keyLabel(action,bindings) && <kbd aria-hidden="true">{keyLabel(action,bindings)}</kbd>
   const {
-    live, osc, djState, djAddress, djChoice, chooseDj,
+    live, osc, djState, djAddress, djChoice, chooseDj, djLast, resumeDj,
     overrides, setLockedGenre, clearLockedGenre,
     setManualBpm, clearManualBpm, togglePhaser, setBlackout, setHoldFreeze,
     setScreen, setWizardStep, session, updateSession, exitExample,
@@ -635,6 +636,9 @@ export default function Dashboard() {
             DJ Link <b>{djState.status}</b><Icon name="right" size={13}/>
           </button>}
         </div>
+        {!djAddress && djLast && !example && <div className={styles.decks}>
+          <button className={styles.btnSmall} onClick={resumeDj} title="Listen on the last DJ network and pair the same devices again">Resume DJ Link · {linkLabel(djLast)}</button>
+        </div>}
         {djAddress && (deck || deckLock || deckAfter) && <div className={styles.decks}>
           <button className={styles.btnSmall} aria-pressed={Boolean(deckLock)} disabled={!deck && !deckLock} onClick={toggleDeckLock}
             title={deckLock ? 'Release: follow the on-air player again' : 'Keep taking tempo from this player only'}>

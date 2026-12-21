@@ -1,3 +1,4 @@
+import { readLink, writeLink } from '../djlink/lastLink.js'
 import { durableFields, normalizeSetup } from './validateSetup.js'
 import {clampInputGain, gainModePatch} from '../audio/inputGain.js'
 /**
@@ -149,6 +150,16 @@ const useStore = create(persist((set, get) => ({
   })),
   chooseDj: djChoice => set({ djChoice }),
   chooseMixer: djMixer => set({ djMixer }),
+  djLast: readLink(globalThis.window?.localStorage),
+  // A network this Mac no longer has under that address is looked for everywhere: the pairing goes by hardware address.
+  resumeDj: async () => {
+    const { djLast: last, djAddress } = get()
+    if (!last || djAddress) return
+    const networks = await window.electronAPI?.djInterfaces?.().catch(() => null) ?? []
+    if (get().djAddress) return
+    get().setDjAddress(networks.some(n => n.address === last.address) ? last.address : '*')
+    set({ djChoice: last.choice, djMixer: last.mixer, djScan: Date.now() })
+  },
   screen: 'home',  // 'home' | 'wizard' | 'dashboard'
   wizardStep: 0,
   setScreen: (screen) => set({ screen }),
@@ -286,5 +297,12 @@ const useStore = create(persist((set, get) => ({
     return persisted
   },
 }))
+
+useStore.subscribe((s, p) => {
+  if (!s.djAddress || s.beforeExample || (s.djAddress === p.djAddress && s.djChoice === p.djChoice && s.djMixer === p.djMixer)) return
+  const djLast = { address: s.djAddress, choice: s.djChoice, mixer: s.djMixer }
+  writeLink(globalThis.window?.localStorage, djLast)
+  useStore.setState({ djLast })
+})
 
 export default useStore
