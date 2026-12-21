@@ -441,6 +441,12 @@ export default function Dashboard() {
         forceRender(n => n+1)
       }}/>
 
+      {armed && outputState.deskPreview && (
+        <div role="alert" className={styles.recovery}>
+          Blocked by Preview on the desk. The current look holds and new looks wait. Strobe Off, Blackout and DISARM still work.
+          Leave Preview to continue.
+        </div>
+      )}
       {!armed && held && (
         <div role="alert" className={styles.recovery}>
           {outputState.draining ? 'Sending Off commands…' : <>

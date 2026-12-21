@@ -27,7 +27,8 @@ export async function deskRequest(source,{current=()=>true,timeoutMs=3200,action
   const result=await ask({address:'/dp/result',timeoutMs,
     send(host,token){
       if(!/^\d+(?:\.\d+){3}$/.test(host)) throw Error('Check reply route.')
-      const script=`local ok,msg=pcall(function() ${source} end)
+      const body=typeof source==='function'?source(host):source
+      const script=`local ok,msg=pcall(function() ${body} end)
         local u=require('socket').udp() local function p(s) return s..string.rep(string.char(0),4-#s%4) end
         u:sendto(p('/dp/result')..p(',sss')..p('${token}')..p(tostring(ok))..p(tostring(msg or 'OK'):sub(1,1050)),'${host}',${IMPORT_PORT}) u:close()`
       // One packet when it fits: a request split over several is lost if any one of them is.

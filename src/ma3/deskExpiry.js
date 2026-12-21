@@ -1,4 +1,4 @@
-import { contentLua } from './reader.js'
+import { contentLua, IMPORT_PORT } from './reader.js'
 import { deskRequest,literal } from './deskRequest.js'
 import * as client from '../osc/client.js'
 
@@ -11,8 +11,11 @@ const RENEW_TIMEOUT_MS=600
 // deadline, independent of the heartbeat and any future packets.
 // The show name must match to start anything. It is not needed to stop: after Save As
 // the captured pool, sequence handles and names still identify what is playing.
-export function leaseSource(id,numbers,show,proof='') {
+// While the desk is in Preview the command line may act on the preview playback, so nothing is
+// started and an Off waits. The captured sequence itself is taken to 0 through its object at once.
+export function leaseSource(id,numbers,show,proof='',{host}={}) {
   if(!/^\w+$/.test(id)||!numbers.length||numbers.some(n=>!Number.isSafeInteger(n)||n<=0)) throw Error('Invalid playback lease')
+  if(host!=null && !/^\d+(?:\.\d+){3}$/.test(host)) throw Error('Check reply route.')
   return `
     local clock=require('socket').gettime
     local pool=DataPool()
@@ -35,6 +38,12 @@ export function leaseSource(id,numbers,show,proof='') {
       local ok,same=pcall(function() return pool.Sequences[n]==targets[n] and targets[n].Name==names[n] end)
       return ok and same
     end
+    local shaded={}
+    local function shade(n)
+      if shaded[n] or not kept(n) then return end
+      shaded[n]=true
+      pcall(function() targets[n]:SetFader({value=0,token=n==movement and 'FaderTemp' or 'FaderMaster'}) end)
+    end
     local function off(n) return kept(n) and live() and Cmd('Off Sequence '..n)=='OK' end
     local function release(n,t,finish)
       if DPLease~=lease or not pending[n] then return end
@@ -43,6 +52,7 @@ export function leaseSource(id,numbers,show,proof='') {
         return
       end
       if not live() then
+        shade(n)
         Timer(function() release(n,t,finish) end,0.2,1)
         return
       end
@@ -76,26 +86,39 @@ export function leaseSource(id,numbers,show,proof='') {
       assert(lease.ready(),'Playback release unresolved. Check the original console.')
       for n in pairs(active) do assert(kept(n),'Replaced Sequence '..n) end
     end
+    local function halt(n)
+      if off(n) then active[n]=nil return end
+      if active[n] then active[n]=clock() end
+      shade(n)
+    end
+    local reported=true
+    local function report()
+      local now=Programmer():Parent().Name=='Normal'
+      if now==reported then return end
+      reported=now
+      ${host ? `pcall(function()
+        local u=require('socket').udp() local function p(s) return s..string.rep(string.char(0),4-#s%4) end
+        u:sendto(p('/dp/lease')..p(',ss')..p(key)..p(now and 'normal' or 'preview'),'${host}',${IMPORT_PORT}) u:close()
+      end)` : ''}
+    end
     local function tick()
       if lease.closed then return end
+      report()
       if clock()>=deadline then lease.stop(key) return end
       for n,t in pairs(active) do
         if t>0 and clock()>=t then
-          if off(n) then active[n]=nil end
+          halt(n)
         end
       end
       Timer(tick,0.025,1)
     end
     function lease.renew(k)
-      assert(k==key and not lease.closed and clock()<deadline and valid(),'Playback expired')
+      assert(k==key and not lease.closed and clock()<deadline and named(),'Playback expired')
       deadline=clock()+${LEASE_SECONDS}
     end
     function lease.run(k,n,c,d)
       if k~=key or lease.closed or clock()>=deadline then return end
-      if n>0 and not named() and c:match('^Off ') then
-        if off(n) then active[n]=nil end
-        return
-      end
+      if n>0 and not valid() and c:match('^Off ') then halt(n) return end
       if not valid() then return end
       if n<0 then
         local m=masters[-n]
@@ -107,10 +130,11 @@ export function leaseSource(id,numbers,show,proof='') {
         if Cmd(c)=='OK' then active[n]=nil end
       else
         active[n]=d>0 and clock()+d or 0
+        shaded[n]=nil
         if d>0 then
           local t=active[n]
           Timer(function()
-            if not lease.closed and active[n]==t and off(n) then active[n]=nil end
+            if not lease.closed and active[n]==t then halt(n) end
           end,d,1)
         end
         local first=c:match('^On ') or c:match('^Goto ')
@@ -157,13 +181,21 @@ export function playbackProof(inventory,plan) {
 }
 export async function prepareLease(numbers,show,current,proof) {
   const id=crypto.randomUUID().replaceAll('-','')
-  await deskRequest(leaseSource(id,numbers,show,proof),{current})
+  await deskRequest(host=>leaseSource(id,numbers,show,proof,{host}),{current})
   // The desk clock started when the script ran, before its reply. The first renewal follows within one heartbeat.
   renewedAt=clock()
   currentLease=id
 }
 
 export const expiry={
+  /** The desk script reports entering and leaving Preview at once; the ping finds out within 3 s if that is lost. */
+  onPreview(notify){
+    return window.electronAPI?.onOscReceived?.(({address,args,from})=>{
+      const peer=client.getStatus().peer
+      if(address!=='/dp/lease' || !currentLease || args?.[0]!==currentLease || peer && from?.replace(/^::ffff:/,'')!==peer) return
+      notify(args[1]==='preview')
+    })
+  },
   // Lost packets are retried. It throws only when the desk refuses, or when no renewal has been
   // confirmed for the whole lease, so the desk has released by itself. False means unconfirmed so far.
   async renew(){

@@ -44,6 +44,10 @@ export default function useOutputControl(plan, session, osc) {
     return () => window.electronAPI?.setArmed?.(false)
   }, [armed])
 
+  // Preview on the desk: keep the look and the timer, hold new looks, then send the whole look again.
+  function deskPreview(on) { if (output.setDeskPreview(Boolean(on))) engine.resync() }
+  useEffect(() => armed ? expiry.onPreview(deskPreview) : undefined, [armed])
+
   useEffect(() => {
     if (!state.verified) return
     if (blocked) return void disarm(blocked)
@@ -64,10 +68,7 @@ export default function useOutputControl(plan, session, osc) {
           disarm('Show name changed on the console. Playback released. Verify again before arming.')
           return false
         }
-        if (ping.success && ping.preview) {
-          disarm('Preview is active. Check the original console.', true)
-          return false
-        }
+        if (ping.success) deskPreview(ping.preview)
         const failed = await renewal
         if (id !== generation.current || !getOutputState().verified) return false
         if (failed) { disarm('Desk release timer not confirmed. Check playback.', true); return false }

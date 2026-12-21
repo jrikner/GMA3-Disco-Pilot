@@ -64,7 +64,7 @@ export function createLiveOutput({
   } catch { /* Older and damaged markers still require manual acknowledgement. */ }
   let state = {
     mode: 'rehearsal', listening: false, commands: [], pending: [], problem: '', interrupted: Boolean(marker),
-    show: '', connection: '', draining: false, verified: false, recovery,
+    show: '', connection: '', draining: false, verified: false, recovery, deskPreview: false,
   }
   const publish = patch => {
     state = { ...state, ...patch }
@@ -160,7 +160,7 @@ export function createLiveOutput({
     active.clear()
     onDisarm()
     publish({
-      mode: 'disarmed', listening: state.listening || takingOver, verified: false,
+      mode: 'disarmed', listening: state.listening || takingOver, verified: false, deskPreview: false,
       problem, interrupted: state.interrupted || (lost && (wasArmed || pending.size > 0)),
     })
     if (release) {
@@ -340,6 +340,13 @@ export function createLiveOutput({
       return true
     },
     disarm,
+    /** The desk ignores starts while in Preview. Returns true when it has just left it and needs the look again. */
+    setDeskPreview(on) {
+      if (state.mode !== 'armed' || state.deskPreview === on) return false
+      if (on) queue.clear()
+      publish({ deskPreview: on })
+      return !on
+    },
     takeOver() {
       if (!state.listening) disarm(state.problem, false, true)
     },
@@ -362,6 +369,7 @@ export function createLiveOutput({
     },
     enqueue(command, action = 'custom', until) {
       if (state.mode === 'disarmed') return
+      if (state.deskPreview && !shuttingDown && !action.startsWith('off:')) return
       let effectRelease = false
       if (state.mode === 'armed') {
         // Guard before enqueue so a changed release cannot replace a queued
