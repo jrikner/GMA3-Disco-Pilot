@@ -77,6 +77,7 @@ export default function DanteInput({close, listen, locked, children}) {
       if (pending.current !== id) return
       if (result.error) setError(result.error)
       else {
+        if (result.limited) setError('This network has more devices than one scan can list. Some are missing here. Saved sources still connect.')
         setFlows(result.flows)
         setReceivers(result.receivers || [])
         setFlow(previous=>{

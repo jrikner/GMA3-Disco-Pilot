@@ -84,7 +84,7 @@ function registerDante(ipc, currentFrame) {
         })
         meters={id,bank}
       }
-      return {flows,receivers}
+      return {flows,receivers,limited:Boolean(discovered.limited)}
     } catch (e) { return {error:e.message} }
     finally { if (scan === job) stopScan() }
   })
@@ -157,7 +157,7 @@ function registerDante(ipc, currentFrame) {
       // any saved TX, preview or muted check, including both sides of a mix.
       const browser = job.browser = createDanteDiscovery()
       let fresh
-      try { fresh = await browser.scan(route.address,!!receiver) } catch { fresh=[] }
+      try { fresh = await browser.scan(route.address,!!receiver,[route.device,receiver?.device]) } catch { fresh=[] }
       finally { browser.stop(); job.browser=null }
       if (sessions.get(slot)!==job) return {error:'Dante input cancelled.'}
       const verify=(channel,name)=>{

@@ -142,6 +142,31 @@ test('Dante TX batches 64 channel records into one zone lookup and one address l
   assert(jobs.every(j=>j.killed))
 })
 
+test('a large network is listed whatever the reply order, and a known source is looked up alone', async () => {
+  const names = Array.from({ length: 22 }, (_, i) => 'Unit' + i)
+  const play = (jobs, order) => {
+    for (const device of order) { jobs[1].stdout.write(txRow('01@' + device)); jobs[2].stdout.write(zone('01@' + device, 1, device + '.local.')) }
+    for (const job of jobs.filter(j => j.args.includes('-G'))) job.stdout.write(hostRow(job.args.at(-1), '169.254.10.' + (1 + names.findIndex(n => n.toLowerCase() + '.local.' === job.args.at(-1)))))
+  }
+  for (const order of [names, [...names].reverse()]) {
+    const { scan, jobs } = rig()
+    const pending = scan(address)
+    play(jobs, order)
+    const rows = await pending
+    assert.equal(rows.filter(r => !r.disabled).length, 22)
+    assert.equal(rows.limited, undefined)
+  }
+  const { scan, jobs } = rig()
+  const pending = scan(address, false, ['Unit21'])
+  play(jobs, names)
+  assert.equal(jobs.filter(j => j.args.includes('-G')).length, 1)
+  assert.deepEqual((await pending).map(r => [r.device, r.source]), [['Unit21', '169.254.10.22']])
+
+  const huge = rig(), many = huge.scan(address)
+  play(huge.jobs, Array.from({ length: 65 }, (_, i) => 'Big' + i))
+  assert.equal((await many).limited, true)
+})
+
 test('Dante TX resolves named aliases by TXT id and never guesses a source, channel or unsupported format', async () => {
   const { scan, jobs } = rig()
   const pending = scan(address)
