@@ -8,7 +8,15 @@ Disco Pilot is an Electron and React app that analyses music and drives a layere
 
 ## 21 December 2026: audit fixes
 
-74 findings from a second audit are fixed on branch `claude/gma3-disco-pilot-audit-20c22c`, one commit each with the ID in the subject (`git log --grep BUG-014`). 706 offline tests pass. No desk, onPC, Dante or DJ hardware was contacted, and no installer was built. Stage `PEEwvb9J` does not contain these changes.
+74 findings from a second audit are fixed on branch `claude/gma3-disco-pilot-audit-20c22c`, one commit each with the ID in the subject (`git log --grep BUG-014`). 707 offline tests pass. No desk, onPC, Dante or DJ hardware was contacted. Stage `PEEwvb9J` does not contain these changes.
+
+**Test build:** `release/pilot-1218/stage-BffsyJ81` in the main checkout, built from `e32d5192` as **Disco Pilot Audit Test** (`com.jrikner.discopilot.audittest1221`), signed, not notarized, not installed. It has its own settings folder, so it starts without saved setups. Installer SHA-256 `1812f5e1b92be2d62c201906b1375e22269b83321b90b4bcd4c336017560dd2d`, app.asar `a16affac9d63797b3810955bac0831de0edf8e322a4a643024617bb6d574b2de`. Twelve browser tests pass against the packaged app (`evidence/packaged`), with the simulated Dante part of `backup` skipped. Do not run it next to the installed app: both use UDP 9124 and would control the same desk.
+
+To build another from a worktree:
+
+```bash
+DISCO_ASSETS=/Users/JonathanRikner/Desktop/Projects/GMA3-Disco-Pilot DISCO_APP_NAME='Disco Pilot Audit Test' DISCO_APP_ID=com.jrikner.discopilot.audittest1221 bash scripts/stage-compact.sh dmg
+```
 
 Check on a desk, in this order, once Jonathan allows it:
 
@@ -20,7 +28,7 @@ Check on a desk, in this order, once Jonathan allows it:
 6. Import and Verify: the show reader now arrives in numbered pieces, with a count check and a 30 s clean-up timer.
 7. On Dante hardware: start with a lost request (resend after 0.5 s; a flow opened twice is given back), and the backup input. **While the backup runs, the app opens and releases a short muted Dante subscription to the lost source about every 9 s** to see whether it is back. A setup without a backup input never does this.
 
-Browser tests that already failed before this work, at the same line: `app`, `output`, `djlink`, `example`, `calibration`. `genre` needs WebGL; `ui`, `rig` and `access` need a staged build. The playback benchmark still misses its three synthetic drops.
+Browser tests that already failed before this work, at the same line: `app`, `output`, `djlink`, `example`, `calibration`. `genre` needs WebGL. `ui`, `rig` and `access` need a staged build and pass on `BffsyJ81`. The playback benchmark still misses its three synthetic drops.
 
 ## First message for a fresh Claude Code session
 
