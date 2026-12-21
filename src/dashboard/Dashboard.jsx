@@ -355,6 +355,16 @@ export default function Dashboard() {
       if (focused?.matches('button, input[type=checkbox], input[type=radio]') && (control === focused || control.contains(focused))) focused.blur()
     })
   }
+  // The same for a key that arrives before that frame: on a busy screen it would press the control again.
+  const releasedBy = useRef(null)
+  function releaseBeforeKey(event) {
+    const focused = document.activeElement
+    if (byPointer.current && focused?.matches('button, input[type=checkbox], input[type=radio]')) {
+      focused.blur()
+      releasedBy.current = event
+    }
+    byPointer.current = false
+  }
   function releaseChosen(event) {
     if (byPointer.current && event.target.tagName === 'SELECT') event.target.blur()
   }
@@ -365,7 +375,9 @@ export default function Dashboard() {
 
   const keyHandlerRef = useRef(null)
   keyHandlerRef.current = (event) => {
-    if (!acceptsShortcut(event)) return
+    const { key: pressed, repeat, isComposing, defaultPrevented, metaKey, ctrlKey, altKey } = event
+    const target = releasedBy.current === event ? document.body : event.target
+    if (!acceptsShortcut({ key: pressed, repeat, isComposing, defaultPrevented, metaKey, ctrlKey, altKey, target })) return
     const key = shortcutFor(event.key.toLowerCase())
     if (!key) return
     if ((showConsole || document.querySelector('[aria-modal="true"]')) && (key !== 'b' || overrides.blackout)) return
@@ -388,8 +400,13 @@ export default function Dashboard() {
   }
   useEffect(() => {
     const handler = (event) => keyHandlerRef.current?.(event)
+    // On the window: with nothing focused a key never passes through the dashboard, and Tab must count as a key too.
+    window.addEventListener('keydown', releaseBeforeKey, true)
     window.addEventListener('keydown', handler)
-    return () => window.removeEventListener('keydown', handler)
+    return () => {
+      window.removeEventListener('keydown', releaseBeforeKey, true)
+      window.removeEventListener('keydown', handler)
+    }
   }, [])
 
   const stage = engine.getState()
@@ -421,7 +438,7 @@ export default function Dashboard() {
   const header = listening ? { text:'Manual · Output disarmed', dot:'offline' } : rehearsal ? { text: 'Rehearsal · Offline', dot: 'offline' } : consoleHeader({ ...consoleStatus, reachable: osc.reachable, lastError: consoleStatus.lastError || osc.lastError, gateOk: armed })
 
   return (
-    <div className={styles.dashboard} data-compact={compact} onKeyDownCapture={event => { byPointer.current = false; preventRepeatedActivation(event) }}
+    <div className={styles.dashboard} data-compact={compact} onKeyDownCapture={event => { preventRepeatedActivation(event) }}
       onPointerDownCapture={() => { byPointer.current = true }} onPointerUpCapture={releaseDragged} onChangeCapture={releaseChosen} onClickCapture={releaseClicked}>
       <header className={styles.topBar}>
         {!example && <button className={styles.back} disabled={setupLocked} title="Back to Overview" aria-label="Overview"
