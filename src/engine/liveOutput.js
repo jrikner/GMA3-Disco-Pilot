@@ -136,7 +136,8 @@ export function createLiveOutput({
     onCommand({ ...entry, mode, type: 'command' })
   }
 
-  function disarm(problem = '', lost = false, takingOver = false) {
+  // `sendFailed`: still try to release, but if that fails too the connection is gone and Resume show applies.
+  function disarm(problem = '', lost = false, takingOver = false, sendFailed = false) {
     generation++
     blackRun = null
     const dropped = state.mode !== 'disarmed' || lost ? queue.clear() : []
@@ -180,7 +181,7 @@ export function createLiveOutput({
         updatePending()
       }, error => {
         pending.set('playback', { sending:false })
-        publish({interrupted:true,problem:'Release unconfirmed. Check the original console. '+error.message})
+        publish({interrupted:true,resumable:state.resumable || sendFailed,problem:'Release unconfirmed. Check the original console. '+error.message})
         updatePending()
       })
       return
@@ -271,7 +272,7 @@ export function createLiveOutput({
             updatePending()
           }
           if (run === generation && !reply?.success) {
-            disarm(reply?.error || 'Send failed. Verify the console again.')
+            disarm(reply?.error || 'Send failed. Verify the console again.', false, false, true)
           }
         })
       },

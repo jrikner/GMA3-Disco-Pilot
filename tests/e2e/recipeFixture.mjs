@@ -64,7 +64,7 @@ export function simulateDesk({session,fixture}) {
     async oscSend({address,args}) {
       const cmd=args[0]
       window.calls.push({address,cmd})
-      if(window.unplugged) return {success:true}
+      if(window.unplugged) return window.unplugged==='here' ? {success:false,error:'send EHOSTUNREACH'} : {success:true}
       function invalid(reason) {
         window.bad.push(reason)
         return {success:false,error:reason}

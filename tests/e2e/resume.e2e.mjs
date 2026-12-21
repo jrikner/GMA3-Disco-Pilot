@@ -14,8 +14,8 @@ try {
   await page.addInitScript(simulateDesk, { session, fixture })
   const button = name => page.getByRole('button', { name, exact: true })
   const reads = () => page.evaluate(() => window.calls.filter(c => /f\('[^']+',\d+,'\w+'/.test(c.cmd)).length)
-  const lose = async () => {
-    await page.evaluate(() => { window.unplugged = true })
+  const lose = async (how = true) => {
+    await page.evaluate(how => { window.unplugged = how }, how)
     await button('Resume show').waitFor({ timeout: 20000 })
     await page.waitForTimeout(400)
   }
@@ -71,6 +71,17 @@ try {
   assert.equal(await reads(), before)
   await page.waitForFunction(() => window.events.some(e => e.startsWith('Goto Sequence')))
   assert.equal(await button('Resume show').count(), 0)
+
+  // This Mac's own cable: the send itself fails, and so does the release.
+  await page.evaluate(() => { window.unplugged = 'here' })
+  await button('Next Look').click({ timeout: 1000 }).catch(() => {}) // the engine's own next command may fail first
+  await page.getByText(/Release unconfirmed/).first().waitFor()
+  await button('Resume show').waitFor()
+  await page.evaluate(() => { window.unplugged = false; window.events.length = 0 })
+  await button('Resume show').click()
+  await button('DISARM').waitFor()
+  await page.waitForFunction(() => window.events.some(e => e.startsWith('Goto Sequence')))
+  console.log('Resume after a failed send passed')
 
   // Another show on the desk: refused.
   await lose()

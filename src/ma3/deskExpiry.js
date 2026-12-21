@@ -219,6 +219,7 @@ export function leaseSource(id,numbers,show,proof='',{host,first,previous='',kee
 }
 
 let currentLease
+let unreleased=null // our last lease when its release was never confirmed: the desk may still run it, and only we may take it over
 let renewedAt=0 // when the last confirmed renewal was sent: the desk deadline is never earlier than this + LEASE_SECONDS
 const clock=()=>performance.now()
 export function playbackProof(inventory,plan) {
@@ -300,10 +301,11 @@ export function lostCommands(reply,renewSentAt) {
 
 export async function prepareLease(numbers,show,current,proof,first,keep) {
   const id=crypto.randomUUID().replaceAll('-','')
-  await deskRequest(host=>leaseSource(id,numbers,show,proof,{host,first,previous:currentLease||'',keep}),{current,sliced:true,timeoutMs:ARM_TIMEOUT_MS})
+  await deskRequest(host=>leaseSource(id,numbers,show,proof,{host,first,previous:currentLease||unreleased||'',keep}),{current,sliced:true,timeoutMs:ARM_TIMEOUT_MS})
   // The desk clock started when the script ran, before its reply. The first renewal follows within one heartbeat.
   renewedAt=clock()
   currentLease=id
+  unreleased=null
   sent.clear()
   resent.clear()
   health={ms:null,ok:true,missed:0,cue:''}
@@ -356,11 +358,13 @@ export const expiry={
     const id=currentLease
     currentLease=null
     if(!id) throw Error('Missing playback session')
+    unreleased=id
     const socket=client.getStatus().connectionId
     const result=await client.sendCmd(`Lua "DPLease.stop('${id}')"`,{action:'release'})
     if(!result.success) throw Error(result.error)
     await new Promise(resolve=>setTimeout(resolve,1100))
     await deskRequest(`DPLease.check('${id}')`,{current:()=>socket===client.getStatus().connectionId})
+    if(unreleased===id) unreleased=null
   },
   wrap(command,until,action){
     const no=command.match(/^\w+ Sequence (\d+)/)?.[1]

@@ -70,3 +70,32 @@ test('the desk drops the base first, everything in one moment', () => {
     for _,n in ipairs({1,3,7}) do assert(at('Off Sequence '..n)==1,dump()) end
     DPLease.black('abc') assert(DPLease and #events==9)`, { options: { first: 7 } })
 })
+
+test('IMP-001: a send that fails on this Mac still offers Resume show, an operator DISARM does not', async () => {
+  for (const [cause, resumable] of [['send', true], ['disarm', false], ['takeover', false]]) {
+    const device = { host: 'desk', prefix: '', port: 1, connectionId: 1, ready: true }
+    const targets = { sequences: Object.values(plan.sequences).map(no => ({ no })), speedMasters: [] }
+    const host = consoleKey(device)
+    let marker = null, up = true
+    const output = createLiveOutput({ status: () => device, getGate: () => ({ host, targets, verified: { host, key: numbersKey(targets) } }),
+      note() {}, onCommand() {},
+      expiry: { black: async () => true, stop: async () => { if (!up) throw Error('EHOSTUNREACH') } },
+      send: async () => up ? { success: true } : { success: false, error: 'EHOSTUNREACH' },
+      storage: { getItem: () => marker, setItem(_, v) { marker = v }, removeItem() { marker = null } } })
+    output.configure(plan)
+    output.disarm()
+    output.verify(connectionIdentity(device), 'show')
+    assert.equal(output.arm(), true)
+    up = false
+    if (cause === 'send') output.enqueue('Goto Sequence 902 Cue 1', 'goto:base')
+    else if (cause === 'disarm') output.disarm()
+    else output.takeOver()
+    await new Promise(resolve => setTimeout(resolve, 30))
+    const state = output.getState()
+    assert.equal(state.mode, 'disarmed')
+    assert.equal(state.interrupted, true)
+    assert.equal(state.resumable, resumable, cause)
+    output.acknowledge()
+    assert.equal(output.getState().resumable, false)
+  }
+})
