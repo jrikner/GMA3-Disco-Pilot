@@ -371,8 +371,9 @@ export const expiry={
     const master=command.match(/^Master 3\.(\d+) At BPM /)?.[1]
     if(!no && !master) return command
     if(!currentLease) throw Error('Playback lease unavailable')
-    const duration=until ? (until-Date.now())/1000 : 0
-    if(until && !(duration>0)) throw Error('Timed effect expired in transit')
+    // No limit (restraint off) is 0 on the desk: Lua reads the word Infinity as nil and never runs the command.
+    const duration=until && until!==Infinity ? (until-Date.now())/1000 : 0
+    if(until && until!==Infinity && !(duration>0)) throw Error('Timed effect expired in transit')
     return `Lua "DPLease.run('${currentLease}',${no||-master},${literal(command)},${duration},${record(command,no,master,until,action)})"`
   },
 }

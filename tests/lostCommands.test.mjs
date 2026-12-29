@@ -81,3 +81,11 @@ test('the desk reports what it ran and ignores a packet that arrives after a new
     mode='Preview' DPLease.run('abc',1,'Goto Sequence 1 Cue 5',0,9) mode='Normal'
     assert(not DPLease.renew('abc'):find('g1:9',1,true),'not run in Preview')`)
 })
+
+test('a strobe without a time limit, the default, runs on the desk and stays until its Off', async t => {
+  await desk(t)
+  const packet = expiry.wrap('On Sequence 7', Infinity, 'on:strobe').match(/^Lua "(.*)"$/)[1].replace(/run\('\w+'/, "run('abc'")
+  runLease(`${packet}
+    assert(count('^On Sequence 7$')==1,dump())
+    advance(1.5) assert(count('^Off')==0,dump())`)
+})
