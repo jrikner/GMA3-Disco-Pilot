@@ -63,7 +63,10 @@ const INIT_BARS = 2       // started mid-groove: bass present this long...
 const GROOVE_TC = 0.15    // ...with the tempo tracker this sure of a beat is verse, no jump needed
 const EMA_TREND = 0.05    // per frame: spectral flux for the build trend, ~2 s
 const RISE_S = 8          // flux trend window
-const BUILD_RISE = 1.15   // fitted: flux up this much over RISE_S turns a breakdown into a build
+// 1.10, was 1.15: on 15 reviewed tuning tracks 10 of 40 drops are confirmed instead of 7, false ones stay at 5,
+// 1.0 to 1.1 score the same and leave-one-song-out picks it every time. Re-tuning the other constants together
+// did worse on the song left out (F1 0.43 to 0.53 against 0.56), so they stay.
+const BUILD_RISE = 1.1    // fitted: flux up this much over RISE_S turns a breakdown into a build
 const BUILD_FALL = 0.95   // and down to this turns it back
 const BUILD_BARS = 8      // expected build length, for buildProgress
 const ARM_BACK = 0.9      // fitted: armed (in a breakdown or build), a raw frame over this share of the reference...
