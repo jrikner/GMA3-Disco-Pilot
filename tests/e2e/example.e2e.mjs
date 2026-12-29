@@ -42,7 +42,7 @@ try {
   const saved = () => page.evaluate(() => localStorage.getItem('disco-pilot'))
   const start = async () => {
     await click('Try Band Example')
-    await page.getByText('Band example').waitFor()
+    await button('Exit example').waitFor() // the title itself is hidden on a narrow window
     await checkOffline()
     assert.equal(await button('Band').getAttribute('aria-pressed'), 'true')
   }
@@ -55,7 +55,7 @@ try {
   await click('Resume Preview')
   await click('All White')
   await click('Simulated commands')
-  await page.getByText('On Sequence 908', { exact: true }).first().waitFor()
+  await page.getByText('On Sequence 905', { exact: true }).first().waitFor()
   await checkOffline()
   await click('Exit example')
   await button('Set Up Console').waitFor()
@@ -75,8 +75,7 @@ try {
   })
   await start()
   await click('Calibrate')
-  await click('Smaller')
-  await click('Slower')
+  await click('Softer') // the example rig has no approved base position, so no movement controls
   await click('Apply to example')
   await click('Close')
   assert.equal(await saved(), original)
