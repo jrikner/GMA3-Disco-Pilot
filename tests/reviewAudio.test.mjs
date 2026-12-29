@@ -4,6 +4,7 @@ import vm from 'node:vm'
 import fs from 'node:fs'
 import patch from '../electron/dantePatch.cjs'
 import audio from '../electron/danteAudio.cjs'
+import {captureFailure} from '../src/audio/capture.js'
 import {DANTE_INPUT, checkDanteLevel} from '../src/audio/dante.js'
 
 test('R10-06 64× manual survives Auto activation, 16× Auto adaptation and a complete store restart', async t=>{
@@ -32,10 +33,11 @@ async function simulate(t,fail=false){
   let label='House', streams=[tx,{...tx,name:'Talk',channel:2},rx]
   const stopped=[],started=[],alerts=[]
   const callback=new Map()
+  const scans=[]
   const dependencies={
     './danteMeters.cjs':{},
     './dantePatch.cjs':{...patch,readReceivers:async()=>[],readPatch:async()=>[{rx:1,label:rx.label,txDevice:'Desk',txLabel:label}]},
-    './danteDiscovery.cjs':{createDanteDiscovery:()=>({scan:async()=>streams,stop(){}})},
+    './danteDiscovery.cjs':{createDanteDiscovery:()=>({scan:async()=>{scans.push(1);return streams},stop(){}})},
     './danteAudio.cjs':{...audio,interfaces:()=>[tx],createDanteReceiver:({onLevel})=>({
       start:async r=>{started.push(r.channel);onLevel({a:.4,b:0,peak:.4,packets:16,health:'delivered'})},
       stop:async()=>{stopped.push(1);return {confirmed:!fail,reason:fail?'Release failed':'Released',source:tx.source,handle:'123456789abc'}}
@@ -51,7 +53,7 @@ async function simulate(t,fail=false){
     onDanteInput:(id,cb)=>{callback.set(id,cb);return ()=>callback.delete(id)}
   },dispatchEvent:event=>alerts.push(event.detail)}
   await ipc.scan('1',tx.address)
-  return {ipc,stopped,started,alerts,swap:()=>{streams=[{...tx,name:'Talk'},{...streams[1],name:'House'},rx]},repatch:()=>{label='Talk'}}
+  return {scans,ipc,stopped,started,alerts,swap:()=>{streams=[{...tx,name:'Talk'},{...streams[1],name:'House'},rx]},repatch:()=>{label='Talk'},unplug:()=>{const was=streams;streams=[];return ()=>{streams=was}}}
 }
 test('R10-04 receiver repatched during muted scan discards the obsolete reading',async t=>{
   const s=await simulate(t)
@@ -79,6 +81,16 @@ test('R10-01 saved label swap and receiver change abort before connecting',async
   assert.match((await s.ipc.start('analysis',tx)).error,/transmitter/i)
   assert.equal(s.started.length,0)
 })
+test('a level sweep confirms its device once, a started input always looks again',async t=>{
+  const s=await simulate(t)
+  const listed=s.scans.length
+  for(let i=0;i<5;i++) assert.ok((await s.ipc.start('meter-'+i,tx)).success)
+  assert.equal(s.scans.length-listed,1)
+  assert.ok((await s.ipc.start('analysis',tx)).success)
+  assert.equal(s.scans.length-listed,2)
+  s.repatch()
+  assert.match((await s.ipc.start('meter-rx',route)).error,/patch changed/i,'the receiver patch is still read every time')
+})
 test('R10-07 failed cleanup reports the exact stream independently of the muted result',async t=>{
   const s=await simulate(t,true)
   const result=await checkDanteLevel(route,new AbortController().signal,()=>{},5)
@@ -97,4 +109,19 @@ test('R10-07 a superseded stream retains its cleanup failure without releasing i
   assert.equal(s.stopped.length,1)
   await s.ipc.stop('new')
   assert.equal(s.stopped.length,2)
+})
+test('BUG-007 an absent transmitter is told apart from a changed one, so a reconnect may wait for it',async t=>{
+  const s=await simulate(t)
+  const plugIn=s.unplug()
+  const gone=await s.ipc.start('analysis',tx)
+  assert.equal(gone.missing,true)
+  assert.equal(s.started.length,0)
+  assert.equal(captureFailure({retry:false,missing:true,message:gone.error}).retry,false,'a first start still stops')
+  assert.equal(captureFailure({retry:false,missing:true,message:gone.error},{reconnecting:true}).retry,true)
+  plugIn()
+  assert.ok((await s.ipc.start('analysis',tx)).success)
+  s.swap()
+  const changed=await s.ipc.start('analysis',tx)
+  assert.equal(changed.missing,undefined)
+  assert.equal(captureFailure({retry:false,message:changed.error},{reconnecting:true}).retry,false)
 })

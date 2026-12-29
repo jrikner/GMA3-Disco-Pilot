@@ -18,7 +18,7 @@ import {
   GENRES, gotoCue, sequenceLevel, sequenceOff, sequenceOn, sequenceTemp, speedMasterBpm,
 } from '../ma3/commands.js'
 import {
-  BEAM_POOL, COLOUR_POOL, DIMMER_POOL, MATRICKS_POOL, MOVEMENT_POOL,
+  BEAM_POOL, COLOUR_POOL, DIMMER_POOL, MATRICKS_POOL, MOVEMENT_POOL, STROBE,
   chooseSongIdentity, effectCue, nextMatricks, poolCue, sectionRow, sectionState,
 } from './looks.js'
 import { RESTRAINT, initialRestraint, decideRestraint } from './restraint.js'
@@ -51,6 +51,12 @@ const UNSURE_JUMP_HOLD_MS = 6000
 const UNSURE_AGREE_BPM = 2
 const UNSURE_MIN_ONSETS = 6
 const DROP_PULSE_BEATS = 16
+// The drum detector needs about four hits, so a build without drums proves its drop up to a bar late.
+const DROP_WAIT_BEATS = 4
+const ARMED_DROP_BARS = 16
+// Downbeat: how much before the next "1" the restart leaves, for the send queue, the network and the desk.
+// ponytail: estimated, never measured on a console. Raise it if effects land late, lower it if early.
+const DOWNBEAT_LEAD_MS = 60
 const HIT_MIN_MS = 180
 // ponytail: a running strobe is re-checked at the frame rate by its own timer; an exact deadline timer if this ever costs
 const STROBE_CHECK_MS = 100
@@ -64,7 +70,7 @@ const SECTION_LOOK_MIN_BARS = 1
 // One real track can trip several song signals (the tempo jumps, then the genre detector catches
 // up): after a new song identity, automatic song changes wait this long. Next Look always works.
 const SONG_SETTLE_MS = 20000
-const SPEED_MASTER_MAX_BPM = 225 // speed masters accept 0–225 BPM (commands.js)
+export const SPEED_MASTER_MAX_BPM = 225 // speed masters accept 0–225 BPM (commands.js)
 // The owner's rule: silent, or far below the song's running level (QUIET_LEVEL), for QUIET_TO_BREAKDOWN_MS
 // is a breakdown. ponytail: the running level is a slow EMA of rms (~20 s), so a whole song 20 dB quieter
 // than the last reads as quiet until the EMA catches up (about a minute); a per-song reference if that bites.
@@ -114,6 +120,10 @@ export function createLightingEngine({
     restraint: initialRestraint(),
     restraintReason: '',
     dropAllowed: false,
+    downbeatAt: null, // the next "1" the running effects restart on
+    skippedDrop: null, // { at, reason }: the last drop that passed without flash or strobe
+    armedDropUntil: null, // the operator expects a drop before this
+    dropWaitUntil: null, // a detected drop waiting for its drums
     softDrop: false,
     strobeUntil: 0,
     lastMovementAt: null,
@@ -231,13 +241,19 @@ export function createLightingEngine({
     if (number == null) return
     if (!force && Boolean(state.active[key]) === on) return
     state.active[key] = on
+    const slowed = state.strobeSlowed
+    const beat = () => plan.speedMasters && emit('bpm', speedMasterBpm(plan.speedMasters.beat, beatMaster(state.lastBpmSent ?? effectiveBpm() ?? 120)))
+    // Slow the master before the strobe starts, and give it back after the strobe is off.
+    if (key === 'strobe' && on && state.performance.strobeHz) beat()
     emit(`${on ? 'on' : 'off'}:${key}`, on ? sequenceOn(number) : sequenceOff(number), on && key === 'strobe' ? state.strobeUntil : until)
     if (key === 'strobe') {
       exposure('strobe', on)
       if (!on && state.layers) state.layers.strobe = false
       watchStrobe()
+      if (!on && slowed && !blackout) beat()
     }
     if (key === 'hit' && !on) exposure('hit', false)
+    if (on && (key === 'hit' || key === 'strobe')) { state.lastDropFiredAt = now(); state.skippedDrop = null }
   }
 
   /** While the strobe runs, check its bars on a timer: frames may stop (Freeze holds them, an input may vanish). */
@@ -255,6 +271,18 @@ export function createLightingEngine({
   function markLook() {
     state.lastLookAt = now()
     state.linkBeats = 0
+  }
+
+  /**
+   * The beat master's BPM. The strobe runs on it too, so with a flash limit it is halved while the strobe runs until
+   * the strobe fits. The strobe stays on the beat, and lies above the dimmer effects that slow down with it.
+   */
+  function beatMaster(bpm) {
+    let beat = Math.round(fitRate(bpm, state.rates.beat))
+    const { strobeHz } = state.performance
+    state.strobeSlowed = false
+    while (strobeHz && state.active.strobe && beat / 60 / STROBE.measure > strobeHz && beat > 1) { beat /= 2; state.strobeSlowed = true }
+    return Math.max(1, Math.round(beat * 10) / 10)
   }
 
   function sendBpm({ force = false } = {}) {
@@ -287,7 +315,7 @@ export function createLightingEngine({
       if (since < BPM_MIN_INTERVAL_MS) return
     }
     const rates = state.rates
-    const beat = Math.round(fitRate(bpm, rates.beat))
+    const beat = beatMaster(bpm)
     // layers: one movement master beat per bar, so the section table's rates mean the same bars in every genre
     const move = Math.round(fitRate(bpm / 4, rates.move) * 10) / 10
     if (profile.bpmTracking !== false || source === 'link' || force) {
@@ -347,7 +375,8 @@ export function createLightingEngine({
   function sendDark() {
     onShutdown()
     state.layerSent = {}
-    for (const key of ['hit', 'strobe', 'beam', 'dimmer', 'movement', 'position', 'colour', 'base']) {
+    // Base first: it holds the dimmers at full, so dropping an effect above it first would flash the rig.
+    for (const key of ['base', 'hit', 'strobe', 'beam', 'dimmer', 'movement', 'position', 'colour']) {
       setSequence(key, false, { force: true, blackout: true })
     }
     // A master still fading up could start its sequence again after the Off: set it to 0 at once. Read back
@@ -447,7 +476,7 @@ export function createLightingEngine({
   }
 
   /** Send the layer commands that differ from what was sent; `force` sends them all. */
-  function applyLayers({ force = false, fade = null, startStrobe = false, manual = false } = {}) {
+  function applyLayers({ force = false, fade = null, startStrobe = false, manual = false, restart = false } = {}) {
     if (!plan || state.blackout || !state.running) return
     if (!state.identity) newSong('start')
     const seq = plan.sequences
@@ -511,8 +540,10 @@ export function createLightingEngine({
     const seconds = (beats) => Math.round((beats * beatMs()) / 100) / 10
     // onto a drop: a snap; into a breakdown: a slower fade down; otherwise a short crossfade
     const transition = entering && (section === 'drop' || section === 'breakdown') ? fades[section] : null
-    const movementFade = seconds(transition ?? fades.movement)
-    const dimmerFade = seconds(transition ?? fades.dimmer)
+    const movementFade = restart ? 0 : seconds(transition ?? fades.movement)
+    const dimmerFade = restart ? 0 : seconds(transition ?? fades.dimmer)
+    // The same cues again from their start. grandMA3 restarts a running phaser on Goto.
+    if (restart) for (const key of ['dimmer', 'movement']) if (state.active[key]) state.layerSent[key] = null
 
     // Movement runs on its temp fader, whose level is its size (owner: temp 50 swings half as far). On onPC
     // 2.5.1.1 a temp above 0 started the sequence and 0 stopped it, so the temp alone switches it on and off;
@@ -573,10 +604,13 @@ export function createLightingEngine({
       master('dimmer', s.dimmer.intensity, dimmerFade)
     }
     if (beam) layer('beam', true, `beam:${s.beam}`, goto('beam', poolCue(BEAM_POOL, s.beam), dimmerFade))
-    if (strobe) {
+    const startStrobeNow = () => {
+      if (!strobe) return
       setSequence('strobe', true)
       s.strobe = Boolean(state.active.strobe)
     }
+    const { strobeHz } = state.performance
+    if (!strobeHz) startStrobeNow()
 
     const rates = { beat: s.dimmer?.rate ?? 1, move: s.movement?.rate ?? 1 }
     // No tempo while the input is silent (a quiet breakdown): the new rate goes out with the first sound.
@@ -584,6 +618,8 @@ export function createLightingEngine({
       state.rates = rates
       if (!force) sendBpm({ force: true })
     }
+    // With a flash limit it starts last: the final tempo is known and slowed by then.
+    if (strobeHz) startStrobeNow()
   }
 
   // ── Genre / look ────────────────────────────────────────────────────────────
@@ -623,7 +659,15 @@ export function createLightingEngine({
     return now() - state.lastLookAt >= SECTION_LOOK_MIN_BARS * 4 * holdFactor() * beatMs()
   }
 
+  function skipDrop(reason) {
+    state.skippedDrop = { at: now(), reason }
+    // Restraint already reports its own decisions, once per reason.
+    if (!restrained()) onEvent({ type: 'decision', reason: 'No drop effects · ' + reason })
+  }
+
   function cancelDrop() {
+    state.armedDropUntil = null
+    state.dropWaitUntil = null
     state.dropAllowed = false
     state.dropUntil = 0
   }
@@ -635,6 +679,8 @@ export function createLightingEngine({
   function triggerDrop({ auto = false } = {}) {
     if (!plan || state.blackout || !state.running) return
     if (state.listening || (auto && state.white)) return
+    state.armedDropUntil = null
+    state.dropWaitUntil = null
     const { restraint: level, noFlash, noStrobe } = state.performance
     const bandAuto = auto && state.performance.type === 'band'
     const phaseAllows = !bandAuto && state.performance.night[state.phase]?.effects !== false
@@ -648,6 +694,7 @@ export function createLightingEngine({
       dedupeMs: DROP_DEDUPE_BEATS * beatMs(),
     })
     state.restraint = decision.next
+    state.heldBack = decision.action === 'allow' ? '' : decision.reason
     if (auto) {
       state.dropAllowed = decision.action === 'allow'
       state.softDrop = decision.action === 'soften' || (!restrained() && !state.dropConfirmed && !state.hold)
@@ -697,6 +744,27 @@ export function createLightingEngine({
     return true
   }
 
+  let downbeatTimer = null
+  function cancelDownbeat() {
+    if (downbeatTimer != null) clearTimer(downbeatTimer)
+    downbeatTimer = state.downbeatAt = null
+  }
+
+  /** Pressed on a "1": restart the running dimmer and movement effects on the next one, one bar later. */
+  function downbeat() {
+    cancelDownbeat()
+    if (!plan || !state.running || state.blackout || state.listening) return false
+    const wait = 4 * beatMs()
+    state.downbeatAt = now() + wait
+    downbeatTimer = setTimer(() => {
+      cancelDownbeat()
+      applyLayers({ restart: true })
+      onEvent({ type: 'decision', reason: 'Effects restarted on the downbeat' })
+    }, wait - DOWNBEAT_LEAD_MS)
+    onEvent({ type: 'decision', reason: 'Downbeat set. Effects restart on the next 1.' })
+    return true
+  }
+
   // ── Public API ──────────────────────────────────────────────────────────────
 
   return {
@@ -737,6 +805,7 @@ export function createLightingEngine({
 
     stop() {
       state.running = false
+      cancelDownbeat()
       state.program = state.alternateFor = state.colourChoice = null
       cancelDrop()
       // The look stays on the console, but a strobe or flash has no end once its timer is gone.
@@ -778,6 +847,7 @@ export function createLightingEngine({
       state.listening = next
       state.program = null
       if (!next) return
+      cancelDownbeat()
       cancelDrop()
       setSequence('hit', false)
       setSequence('strobe', false)
@@ -791,13 +861,13 @@ export function createLightingEngine({
 
     setPhase(index) {
       state.phase = Number.isInteger(index) && state.performance.night[index] ? index : null
-      if (!state.frozen) applyLayers()
+      applyLayers() // the operator's own changes go out during Freeze too: it pauses the music, not the desk
       onEvent({ type:'decision', reason: state.performance.night[state.phase]?.name ?? 'Night limits off' })
     },
 
     setCalibration(value) {
       state.calibration = plan ? normalizeCalibration(value) : null
-      if (plan && !state.frozen) applyLayers()
+      if (plan) applyLayers()
     },
 
     editVersions() { return {...edits} },
@@ -819,8 +889,10 @@ export function createLightingEngine({
         state.octaveSince = null
       }
       const changed = JSON.stringify(updated)!==JSON.stringify(state.performance)
+      const limit = updated.strobeHz !== state.performance.strobeHz
       state.performance = updated
-      if (!state.frozen) applyLayers()
+      applyLayers()
+      if (limit && state.active.strobe) sendBpm({ force: true })
       if (changed) onEvent({type:"performance"})
       return updated
     },
@@ -922,7 +994,8 @@ export function createLightingEngine({
       }
       onsets = onsets.filter((x) => t - x < UNSURE_JUMP_HOLD_MS)
       if (frame.isOnset) onsets.push(t)
-      if (Number.isFinite(frame.bpm) && frame.bpm > 0 && (frame.tempoConfidence ?? 1) < BPM_MIN_CONFIDENCE) unsureTempo(frame, t)
+      if (frame.tempoConfidence === 0) unsure = null // nothing heard yet: 120 is only a placeholder, keep the speed
+      else if (Number.isFinite(frame.bpm) && frame.bpm > 0 && (frame.tempoConfidence ?? 1) < BPM_MIN_CONFIDENCE) unsureTempo(frame, t)
       else if (Number.isFinite(frame.bpm) && frame.bpm > 0) {
         unsure = null
         // A median over a short window ignores wobble and one-frame outliers,
@@ -940,8 +1013,12 @@ export function createLightingEngine({
       const song = songDetector.update({ nowMs: t, bpm: state.bpm, weakPulse })
       if (song.changed && !state.blackout && !state.hold) newSong(song.reason)
 
+      if (state.armedDropUntil != null && t > state.armedDropUntil) {
+        state.armedDropUntil = null
+        onEvent({ type: 'decision', reason: `No drop within ${ARMED_DROP_BARS} bars. Arm it again.` })
+      }
       sectionDetector ??= createSections() // no genre: a genre change mid-song keeps the section
-      const detected = sectionDetector.update({ ...frame, bpm: state.manualBpm ?? state.bpm, nowMs: t })
+      const detected = sectionDetector.update({ ...frame, expectDrop: state.armedDropUntil != null, bpm: state.manualBpm ?? state.bpm, nowMs: t })
       // Far below the level for too long: breakdown whatever the detector says, until the level returns.
       const section = quietLong && detected.section !== 'breakdown'
         ? { ...detected, section: 'breakdown', dropConfirmed: false, dropStrength: 0, buildProgress: 0 }
@@ -951,6 +1028,7 @@ export function createLightingEngine({
       if (changed) state.sectionSince = t
       state.section = section.section
       if (changed) {
+        state.dropWaitUntil = null
         state.dropAllowed = false
         state.softDrop = false
       }
@@ -965,15 +1043,39 @@ export function createLightingEngine({
         onEvent({ type: 'sectionChanged', section: section.section, confidence: section.confidence,
           reason: quietLong ? 'Sustained low level' : section.section !== 'drop' ? 'Audio section change'
             : state.dropConfirmed ? 'Drop confirmed after build' : 'Unconfirmed drop, holding verse effects' })
-        if (section.section === 'drop' && !state.listening && (!state.program || (state.program.audio && !state.program.recalled) || state.dropConfirmed)) {
+        if (section.section === 'drop' && state.armedDropUntil != null && !state.white) {
+          // The operator asked for this one: it plays like a press on Drop, then holds as a confirmed drop.
+          state.dropAllowed = true
+          triggerDrop()
+        } else if (section.section === 'drop' && !state.listening && (!state.program || (state.program.audio && !state.program.recalled) || state.dropConfirmed)) {
           if (dropActs() && frame.drums === false) {
-            onEvent({type:'decision',reason:'No recent percussion. Automatic flash and strobe suppressed.'})
+            state.dropWaitUntil = t + DROP_WAIT_BEATS * beatMs()
+            onEvent({type:'decision',reason:'Drop detected. Waiting for drums before flash and strobe.'})
           } else if (dropActs()) triggerDrop({ auto: true })
           else if (!restrained() && state.dropDetection && !state.hold) {
             state.dropAllowed = state.dropConfirmed
             state.softDrop = !state.dropConfirmed
           }
         }
+        if (section.section === 'drop' && state.dropWaitUntil == null) {
+          const { performance } = state
+          if (state.lastDropFiredAt !== t && !state.listening) skipDrop(!state.dropDetection ? 'Automatic drops are switched off'
+            : !dropActs() ? 'This genre plays without drops'
+            : state.white ? 'All White was on' : state.hold ? 'The look was held'
+            : performance.type === 'band' ? 'Band plays no automatic flash or strobe'
+            : performance.night[state.phase]?.effects === false ? 'Off in this night phase'
+            : !state.dropConfirmed ? 'Unconfirmed: no build was heard before it'
+            : performance.noFlash && performance.noStrobe ? 'Automatic flash and strobe are off'
+            : state.heldBack || 'Flash and strobe are muted or not in this show')
+        }
+      }
+      if (section.missed) skipDrop(section.missed)
+      if (state.dropWaitUntil != null) {
+        if (t > state.dropWaitUntil) {
+          state.dropWaitUntil = null
+          state.skippedDrop = { at: t, reason: 'No drums within a bar of it' }
+          onEvent({type:'decision',reason:'No percussion within a bar of the drop. Automatic flash and strobe suppressed.'})
+        } else if (frame.drums === true && dropActs()) triggerDrop({ auto: true })
       }
       if (section.section === 'build' && t - state.lastBuildProgressAt >= BUILD_PROGRESS_MS) {
         state.lastBuildProgressAt = t
@@ -1003,6 +1105,16 @@ export function createLightingEngine({
       sendBpm()
     },
 
+    /** Deck tempo while no audio arrives. Sections, drops and look changes still need audio. */
+    onLinkTempo({ bpm, beatInBar = null, linkBeatId = null }) {
+      if (!state.running || state.frozen || !(bpm > 0)) return
+      if (state.linkBpm == null && state.manualBpm == null) onEvent({ type: 'decision', reason: 'DJ link acquired' })
+      state.linkBpm = bpm
+      state.linkBeatId = linkBeatId
+      state.beatInBar = beatInBar
+      if (!state.blackout) sendBpm()
+    },
+
     nextLook,
     setColourChoice(id) {
       if (!plan?.wada || (id !== null && !Object.hasOwn(plan.wada, id))) return false
@@ -1014,6 +1126,15 @@ export function createLightingEngine({
     },
     useSavedLook() { state.alternateFor = null },
     triggerDrop: () => triggerDrop(),
+    downbeat,
+    /** The next drop fires hit and strobe even when the detector is unsure. Once, within 16 bars. */
+    armDrop() {
+      const on = state.armedDropUntil == null
+      if (on && (!plan || !state.running || state.blackout || state.listening)) return false
+      state.armedDropUntil = on ? now() + ARMED_DROP_BARS * 4 * beatMs() : null
+      onEvent({ type: 'decision', reason: on ? 'Next drop armed' : 'Next drop no longer armed' })
+      return on
+    },
     triggerAccent: () => !state.listening && state.running && !state.blackout && !state.white && hitTimer == null && flashHit(),
 
     setHold(on) {
@@ -1070,6 +1191,7 @@ export function createLightingEngine({
     setFrozen(frozen) {
       state.frozen = Boolean(frozen)
       if (frozen) state.program = null
+      else applyLayers() // no audio frame may ever come to bring the look up to date
     },
 
     setBlackout(on) {
@@ -1078,6 +1200,7 @@ export function createLightingEngine({
       if (next) {
         state.blackout = true
         state.program = null
+        cancelDownbeat()
         cancelDrop()
         if (hitTimer != null) { clearTimer(hitTimer); hitTimer = null }
         if (strobeTimer != null) { clearTimer(strobeTimer); strobeTimer = null }
@@ -1098,6 +1221,9 @@ export function createLightingEngine({
         effectiveTrims: state.effectiveTrims,
         tempoSource: tempoSource(),
         beatInBar: state.beatInBar,
+        skippedDrop: state.skippedDrop,
+        dropArmed: state.armedDropUntil != null && now() <= state.armedDropUntil,
+        downbeatPending: state.downbeatAt != null,
         white: state.white,
         hold: state.hold,
         restraintReason: state.restraintReason,

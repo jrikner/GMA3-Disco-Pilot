@@ -61,7 +61,7 @@ test('ownership and dependency proof are checked in the same lease installation,
   function Root() return {ManetSocket={Showfile='Test'}} end
   function Programmer() return {Parent=function() return {Name='Normal'} end} end
   function HandleToStr() return 'changed' end function GetObject() return {} end
-  function GlobalVars() return {} end function GetVar() return 'build1|original|b456' end
+  function GlobalVars() return {} end function GetVar() return 'build2|original|b456' end
   package.preload.socket=function() return {gettime=function() return 0 end} end
   local ok,msg=pcall(function() ${source} end)
   assert(not ok and msg:match('Preset 4.12 ownership changed'),msg)

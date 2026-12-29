@@ -84,14 +84,22 @@ Check the bottom strip before you trigger a look. It shows the destination, outp
 | Space | Tap tempo |
 | 1–8 / 0 | Lock the numbered genre / return to automatic |
 | N / D | Next look / drop |
+| A | Arm the next drop: the next bass return within 16 bars fires flash and strobe once, like a press on Drop. Press again to cancel |
+| G | Downbeat: press on the 1, running dimmer and movement effects restart on the next 1 |
 | F / B | Freeze or resume input / toggle blackout |
 | R | Replay the preview or resend to the console when armed |
+| W | All White: tap to latch, hold to flash |
+| H | Hold or release the look |
+| E | Flash Accent |
+| L / K | Lock tempo to the current deck or release it / move tempo to the next on-air deck |
 
 Shortcuts ignore repeated keys and text entry. Space activates a keyboard-focused button. Close an inspector with Escape or Done before using the playback shortcuts. Blackout can still be engaged with B outside an input field.
 
 - **DISARM** stops new live output and releases tracked hit and strobe effects. Other looks may stay on stage. For darkness, use Blackout first. A successful UDP send cannot confirm the fixtures went dark.
 - ARM saves the original show name, destination and arm time locally. If the record cannot be saved, rehearsal remains available and ARM is blocked. Older records can trigger recovery without those details.
 - A pause of nine seconds or more since the last verification or matching heartbeat, or a clock reading earlier than that check, expires live permission when the app next checks it. Pending playback is discarded. A late reply cannot restore permission. Check the original desk for effects that may still be running.
+- After a dropout, **Resume show** checks the show name and every Disco Pilot object on the desk, then sends the current look again. It takes a few seconds, never happens by itself, and refuses when the show or its objects changed. **I checked the console** clears the warning without sending anything.
+- **Tools → System** has a choice for a lost app or connection. By default everything is released within about 8 seconds. The other choice keeps Base, Colour and Position on while flash, strobe, movement, dimmer effects and beams stop. A held look stays until you ARM again or turn it off on the desk.
 - After an interrupted show or failed shutdown, check the original console and clear remaining effects there before acknowledging. Recheck the show before arming again. A matching show name alone cannot identify a copied show or detect every edit.
 - The compact dashboard keeps warnings and critical controls visible. Panels scroll when space is limited.
 
@@ -101,7 +109,9 @@ Shortcuts ignore repeated keys and text entry. Space activates a keyboard-focuse
 
 **Audition** compares two combinations at the same phase without sending commands. Position and beam drawings are illustrative. Console presets and actual fixture optics determine the result on stage.
 
-**Timeline** snapshots up to 1,200 recent events and 1,200 meter samples. Refresh for new events. Filter by Decisions to hide commands, Output to review mode changes and failures, or Feedback to see marked moments. Export includes the full snapshot regardless of the filter. Select an event before marking an incorrect drop or unwanted look. Replay advances a visual cursor through the snapshot. It never issues commands or pauses a running show. Feedback stays local and does not train a model. Export JSON before leaving if you need the record. The export can include operator command text. It contains no audio.
+**Strobe limit** in Design caps the flashes per second. Above it the shared beat master runs at half or a quarter speed while the strobe is on, so dimmer effects and zoom pulses slow down with it. It covers Disco Pilot's strobe only. Check the rate at the desk against the venue's rule.
+
+**Timeline** snapshots up to 1,200 recent events and 1,200 meter samples. Refresh for new events. Filter by Decisions to hide commands, Output to review mode changes and failures, or Feedback to see marked moments. Export includes the full snapshot regardless of the filter. Select an event before marking an incorrect drop or unwanted look. Replay advances a visual cursor through the snapshot. It never issues commands or pauses a running show. Feedback stays local and does not train a model. The desktop app also writes a text file per day with every command, decision, disarm reason and slow or missing desk reply. **Show log file** opens its folder. A day stops at 20 MB and the last 60 files are kept. Export JSON before leaving if you need the record. The export can include operator command text. It contains no audio.
 
 ### Pro DJ Link
 
@@ -109,7 +119,7 @@ Open **DJ Link** beside BPM, or choose **Tools → DJ Link**. Start in rehearsal
 
 1. Click **Scan for Devices**. Starting from Off, this listens for broadcasts on local networks and leaves audio in charge. The initial scan lasts six seconds. New arrivals continue to appear. If more than one DJ network is present, choose one under **Network**. Selecting a specific adapter directly from Off starts automatic timing.
 2. Check the player numbers, model names, IP addresses, effective BPM and beat within the bar. **Pair** one player to use only that deck, or choose **Automatic** to follow the mix. A paired mixer supplies on-air channels. If two mixers report channels, pair the one feeding the room.
-3. Press **Start Listening** on playback to use deck timing. Audio remains responsible for genre, section changes and silence. Tapped tempo has priority. **Use Auto Tempo** releases it.
+3. Press **Start Listening** on playback to use deck timing. Audio remains responsible for genre, section changes and silence. After a restart, **Resume DJ Link** listens on the last network with the same pairs. It never starts by itself. A manual tempo (Tap Tempo, **½** or **2×**) has priority. **Use Auto Tempo** releases it.
 4. **Unpair** a player to return to audio. Unpairing a mixer restores automatic mixer selection. **Audio only** keeps discovery active. Set **Network** to **Off · audio only** to close the listener and clear pairings.
 
 Pairs belong to this session on this Mac. The app never sends a pairing request to a player. A missing paired deck stays selected and audio takes over after two missed beats. Reconnection requires fresh beats. If the mixer reports off-air, the player remains visible but cannot supply timing. Without mixer data a player in headphones can supply tempo. Validate the choice in rehearsal.
@@ -141,7 +151,7 @@ Start in Rehearsal. Open **Tools → Design → Compare synthetic passage** for 
 ### Choosing a picture
 
 - Off is the compatibility default. Moderate and High require confidence of 0.4 and 0.7 respectively, with a strength threshold of 0.6. A confirmed automatic strobe also needs confidence of 0.85. Peak recovery is 12 or 24 seconds, phrase hold is doubled or quadrupled and the strobe deadline is 2 or 1 seconds. These are rehearsal choices. Keep venue limits and fixture protections in place.
-- An automatic exclusion blocks new automatic starts. Manual Drop can replace White, and White can take over a timed hit. Replay restores latched White. Blackout suspends it until release. Muting the hit, stopping or taking over clears it. Use the effect switches to mute manual starts too.
+- An automatic exclusion blocks new automatic starts. Manual Drop can replace White, and White can take over a timed hit. Replay restores latched White. Blackout suspends it until release. Muting the hit, stopping or taking over clears it. Use the effect switches to mute manual starts too. **Flash and White** mutes the flash, Flash Accent and All White together, because one sequence plays them.
 - Pick a preset, edit the name and select **Keep named motif**. Duplicate, edit, then keep the copy. Recall changes the draft and Apply makes it current. Up to 32 motifs travel with a setup. Layered shows use existing colour and movement cue IDs and available symmetry variants. Cue shows retain the programmed looks.
 - Energy replaces the three-position gain when adjusted. Movement changes size. Contrast changes dimmer effect depth. Density can remove beam and dimmer layers. Variation uses the selected symmetry, available unison or a changing variant. Density and variation wait for a section or variant change. Held layers can retain their captured levels. The effect ceiling applies to automatic shaping of unlocked effects.
 - **Tools → Stage** starts as a rehearsal draft. Assign roles, place groups and adjust palette exclusions. Check the capability notes and confirm that a group does not share fixtures with held groups. A drawing position never authorizes audience use.
@@ -152,11 +162,11 @@ Start in Rehearsal. Open **Tools → Design → Compare synthetic passage** for 
 
 ### Running the night
 
-**Next Look** and **Drop** can be triggered manually. **Lift energy** sets energy to 75% until another edit or reset. Choose night phase manually. Each phase has editable effect level and density ceilings and a switch for automatic accents. Phase selection resets with the engine session. Explicit phrase lengths use trusted audio bar evidence, including during DJ timing. An unknown phrase does not establish a boundary.
+**Next Look** and **Drop** can be triggered manually. **Lift energy** sets energy to 75% until another edit or reset. Choose the night phase with its six buttons; press the lit one again to turn it off. Each phase has editable effect level and density ceilings and a switch for automatic accents. Phase selection resets with the engine session. **Changes** beside Take Over lists everything that differs from the saved setup, such as trims, mutes, locks and phase. Press an entry to put that one thing back. Explicit phrase lengths use trusted audio bar evidence, including during DJ timing. An unknown phrase does not establish a boundary.
 
 **Director cues** run for 16 seconds and offer Undo. A named signature uses the selected cue, requires Peak and has a two-minute cooldown. A later performance edit takes precedence over automatic restoration. Like and Dislike record explicit feedback. Enable local learning to count votes per cue. Review the highest positive score before selecting a suggestion. Export ratings separately. Reset ratings clears local scores and disables learning.
 
-**Tools → System** shows preflight and queue activity, including simulated dispatches in rehearsal. Lock setup disables the dashboard setup and console entry points and saving to setup. It permits performance changes. Take over at console disarms output. Ordinary looks can remain. Verify the original console separately. A healthy local queue or a saved recovery marker does not establish physical output.
+**Tools → System** shows preflight and queue activity, including simulated dispatches in rehearsal. **Backup audio input** names one ordinary input per setup. If the main input drops out while listening and one reconnect fails, the backup takes over, about 6 seconds after the loss. The app goes back when the main input has stayed good for two checks in a row, and needs more checks after each further loss. Monitoring stops and stays off while the backup runs. A first start that fails never uses the backup. **Run 60 s self-test** sends 120 harmless pings, then says GO or NO GO with every reason: lost or slow replies, Preview, audio, build and ownership checks. Verify the console and start audio first. Lock setup disables the dashboard setup and console entry points and saving to setup. It permits performance changes. Take over at console disarms output. Ordinary looks can remain. Verify the original console separately. A healthy local queue or a saved recovery marker does not establish physical output.
 
 ## Perform candidate · dinner, speeches and music
 

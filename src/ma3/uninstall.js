@@ -20,7 +20,7 @@ local function uninstall(preview)
   local self=assert(GetVar(vars,prefix..'Self'),'Uninstaller missing')
   local no,token=self:match('^(%d+):(%w+)$')
   local addr,k=address('Macro',no)
-  assert(get(addr) and GetVar(vars,k)==stamp(get(addr),token),'Uninstaller changed')
+  assert(get(addr) and owns(k,get(addr),token),'Uninstaller changed')
   local keep={}
   local count=0
   local function drop(kind,n,t)
@@ -66,7 +66,7 @@ export function macroSource(token,show,identity) {
     if self then
       local n,t=self:match('^(%d+):(%w+)$')
       local addr,k=address('Macro',n)
-      assert(get(addr) and GetVar(vars,k)==stamp(get(addr),t),'Uninstaller changed')
+      assert(get(addr) and owns(k,get(addr),t),'Uninstaller changed')
       return n
     end
     local n=dpPool.Macros:MaxCount()
@@ -111,7 +111,7 @@ export async function beginRemovalJournal(show,token,identity,shared,current){
     DPBuildJournal={id=${literal(token)},pool=dpPool}
     function DPBuildJournal.check(kind,n,o)
       local addr,k=address(kind,n)
-      assert(DataPool()==dpPool and get(addr)==o and GetVar(vars,k)==stamp(o,${literal(token)},kind),'Object changed. Stop programming.')
+      assert(DataPool()==dpPool and get(addr)==o and owns(k,o,${literal(token)},kind),'Object changed. Stop programming.')
     end
     function DPBuildJournal.save(kind,n,o,original)
       local addr=address(kind,n)
@@ -125,12 +125,12 @@ export async function checkpointRemoval(receipt) {
   await ensureUninstaller(receipt.show)
   const rows=[]
   for(const obj of receipt.targets.speedMasters||[]){
-    rows.push(`do local addr,k=address('Speed',${literal(obj.no)}) local o=assert(get(addr)) assert(o.Name==${literal(obj.name)} and GetVar(vars,k)==stamp(o,${literal(receipt.id)},'Speed'),'Master label changed') end`)
+    rows.push(`do local addr,k=address('Speed',${literal(obj.no)}) local o=assert(get(addr)) assert(o.Name==${literal(obj.name)} and owns(k,o,${literal(receipt.id)},'Speed'),'Master label changed') end`)
   }
   for(const [key,kind] of Object.entries({sequences:'Sequence',presets:'Preset',matricks:'MAtricks'})){
     for(const obj of receipt.targets[key]||[]){
       if(!obj.content) throw Error('Missing object signature.')
-      rows.push(`do local addr,k=address('${kind}',${literal(obj.no)}) local o=assert(get(addr)) assert(content(o)==${literal(obj.content)} and GetVar(vars,k)==stamp(o,${literal(receipt.id)}),'Changed or previously claimed ${kind}') end`)
+      rows.push(`do local addr,k=address('${kind}',${literal(obj.no)}) local o=assert(get(addr)) assert(content(o)==${literal(obj.content)} and owns(k,o,${literal(receipt.id)}),'Changed or previously claimed ${kind}') end`)
     }
   }
   return deskRequest(ownershipLua+` assert(ctx() and dpShow==${literal(receipt.show)}) `+rows.join(' '),

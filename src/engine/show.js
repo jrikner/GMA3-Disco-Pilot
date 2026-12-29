@@ -42,7 +42,7 @@ export const output = createLiveOutput({
   getGate: currentGate,
   expiry,
   send: (command, action, until) => allowsPlayback(command, action)
-    ? oscClient.sendCmd(expiry.wrap(command, until), { action })
+    ? oscClient.sendCmd(expiry.wrap(command, until, action), { action })
     : { success: false, error: 'Command is outside the verified recipe show. Check Setup.' },
   note: oscClient.note,
   onCommand: notify,

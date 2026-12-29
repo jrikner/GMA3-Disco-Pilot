@@ -105,7 +105,7 @@ export default function FixtureRoutes({group,session}) {
           </div>
         })}
       </details>}
-      <p className={styles.hint}>Detected capabilities · {labels(permissionKeys.filter(k=>g.detected?.attributes[k]))}</p>
+      <p className={styles.hint}>Detected capabilities · {labels(permissionKeys.filter(k=>g.detected?.attributes?.[k]))}</p>
       <p className={styles.hint}>Allow Disco Pilot to control these functions. Unchecked functions stay with the desk.</p>
       <div className={styles.capabilities}>{permissionKeys.map(k=>{
         const supported=g.attributes[requires(k)] && active.attributes[requires(k)]!==false

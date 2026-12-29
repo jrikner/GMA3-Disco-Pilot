@@ -7,6 +7,8 @@
  * preview, tests) commands are logged and dropped.
  */
 
+import { logLine } from '../showLog.js'
+
 const LOG_LIMIT = 200
 // The OSC line prefix the app, its connection screen and scripts/capture-show-dump.mjs start from.
 export const DEFAULT_OSC_PREFIX = ''
@@ -67,6 +69,7 @@ function notify() {
 }
 
 function record(entry) {
+  if (!entry.ok) logLine(`Send failed · ${entry.error} · ${entry.command}`, entry.ts)
   log.push(entry)
   if (log.length > LOG_LIMIT) log.splice(0, log.length - LOG_LIMIT)
   notify()

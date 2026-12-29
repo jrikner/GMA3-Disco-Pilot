@@ -31,6 +31,9 @@
  * owner's rule ("quiet for more than a few seconds must go to breakdown"), not fitted; QUIET_LEVEL, how far
  * below counts as quiet, was set by hand (-20 dB) and not swept either. The engine applies the same rule.
  *
+ * frame.expectDrop: the operator says a drop is coming. The bar is lower then: the next real return of the bass
+ * after it left is a confirmed drop, whatever the build, the length of the quiet stretch or the loudness.
+ *
  * Constants marked "fitted" were swept on the eval tuning set (11 tracks, 5 genres);
  * the others were set from the definitions and left alone. Fitted: BASS_AWAY, THIN, AWAY_S,
  * BASS_BACK, QUIET_BARS, HEARD_BARS, STEP_FROM, STEP_TO, BUILD_RISE, ARM_BACK, ARM_FRAMES,
@@ -68,7 +71,10 @@ const ARM_FRAMES = 2      // fitted: ...this many frames running (one frame alon
 const ARM_JUMP = 2        // ...the first of them this many times the raw bass of the PRE_S before...
 const PRE_S = 0.5
 const PRE_MAX = 0.4       // fitted: ...which was under this share of the reference (the bass was really away) is the drop
-const LOUD = 0.85         // fitted: and every drop is a loud moment: the frame's rms this share of the loudness reference
+const LOUD = 0.85         // fitted: and every drop is a loud moment: the frame's rms (out of a build, the last beat's loudest) this share of the loudness reference
+// With expectDrop one frame over ARM_BACK is enough, after this long without bass. On 67 labelled drops, armed four
+// bars ahead: 42 fired within a bar and 10 early. Without it 10 of the 67 would have fired at all.
+const EXPECT_AWAY_BARS = 1
 const DROP_FALL = 0.8     // fitted: a drop ends (verse) when the slow loudness stays under this share of that reference...
 const FALL_BARS = 2       // ...this long; or when the bass leaves (breakdown)
 // ponytail: the engine tests expect a drop to end after 16 bars; the loudness rule alone would hold
@@ -107,6 +113,7 @@ export function createSectionDetector() {
   let section = 'breakdown', heard = false, start = null, quietSince = null, since = null, awaySince = null, qMin = Infinity, presentSince = null, backSince = null, stepSince = null
   const levels = [] // [ms, flux, slow bass], the last RISE_S seconds
   const lows = [] // [ms, raw bass], the last PRE_S
+  const peaks = [] // [ms, rms], the last beat
   let run = 0, pre = Infinity, runLow = 0
   let loud = 0, risingSince = null, fallingSince = null, softSince = null, buildStart = null, progress = 0
   let dropConfirmed = false, dropStrength = 0
@@ -133,7 +140,12 @@ export function createSectionDetector() {
     const warm = now - start >= WARM_S * 1000
     ref = warm ? bassRef(slow) : (ref || slow)
     loudRef = warm ? loudnessRef(loud) : 0
-    const full = rms >= LOUD * loudRef // a loud moment (before the reference exists, anything is)
+    // A loud moment (before the reference exists, anything is). Out of a build the strongest frame of the
+    // last beat counts, since one ~90 ms frame may fall between two kicks. Elsewhere that only added false
+    // drops on 44 real tracks, so there the frame itself must be loud.
+    peaks.push([now, rms])
+    while (now - peaks[0][0] > bar / 4) peaks.shift()
+    const full = (section === 'build' ? Math.max(...peaks.map(([, level]) => level)) : rms) >= LOUD * loudRef
     since ??= now
     levels.push([now, flux, slow])
     while (levels.length > 1 && now - levels[1][0] >= RISE_S * 1000) levels.shift()
@@ -155,10 +167,14 @@ export function createSectionDetector() {
     const over = low > ARM_BACK * ref && low >= THIN * mid
     run = over ? run + 1 : 0
     if (run === 1) { let p = 0; for (const [, l] of lows) p += l; pre = lows.length ? p / lows.length : Infinity; runLow = low }
+    let just = 0
+    for (const [, l] of lows) just += l / lows.length
     lows.push([now, low])
     while (now - lows[0][0] > PRE_S * 1000) lows.shift()
     const armed = quiet && heard && now - quietSince >= QUIET_BARS * bar
-    const landed = armed && run >= ARM_FRAMES && runLow > ARM_JUMP * pre && pre < PRE_MAX * ref && full
+    const expected = Boolean(frame.expectDrop) && ref > 0 && (quiet || awaySince != null)
+    const landed = expected && now - (awaySince ?? quietSince ?? now) >= EXPECT_AWAY_BARS * bar &&
+      low > ARM_BACK * ref && low > ARM_JUMP * just && just < PRE_MAX * ref && full || armed && run >= ARM_FRAMES && runLow > ARM_JUMP * pre && pre < PRE_MAX * ref && full
     const trend = now - levels[0][0] >= (RISE_S - 0.5) * 1000 && levels[0][1] > 0
     risingSince = trend && flux > BUILD_RISE * levels[0][1] ? (risingSince ?? now) : null
     fallingSince = trend && flux < BUILD_FALL * levels[0][1] ? (fallingSince ?? now) : null
@@ -170,7 +186,7 @@ export function createSectionDetector() {
     if (landed) next = 'drop'
     else if (hushed && !quiet) next = 'breakdown' // a build that goes quiet stays a build (the pause before a drop)
     else if (quiet) {
-      if (backSince != null && now - backSince >= BACK_S * 1000) next = heard && now - quietSince >= QUIET_BARS * bar && full ? 'drop' : 'verse'
+      if (backSince != null && now - backSince >= BACK_S * 1000) next = expected || heard && now - quietSince >= QUIET_BARS * bar && full ? 'drop' : 'verse'
       else if (!heard && awaySince == null && now - presentSince >= INIT_BARS * bar && (frame.tempoConfidence ?? 0) >= GROOVE_TC) next = 'verse'
       else if (section === 'breakdown' && risingSince != null && now - risingSince >= RISE_BARS * bar) next = 'build'
       else if (section === 'build' && fallingSince != null && now - fallingSince >= RISE_BARS * bar) next = 'breakdown'
@@ -187,8 +203,10 @@ export function createSectionDetector() {
     // the first bass of a track only sets the reference: it is verse, not a drop
     if (!quiet && now - since >= HEARD_BARS * bar) heard = true
     const changed = next !== section
-    let drop
+    let drop, missed
     if (changed) {
+      // Why a return of the bass was not a drop, for the operator.
+      if (quiet && next === 'verse' && heard && backSince != null) missed = !full ? 'The bass came back, but not loud enough' : 'The break before it was too short'
       // what led to a drop: how long the bass was away and how long the build ran (the eval's histograms)
       if (next === 'drop') {
         const quietMs = quiet ? now - leftAt : 0
@@ -196,7 +214,7 @@ export function createSectionDetector() {
         // first, but half of those were a verse returning (precision 58% against 71% for builds only).
         // ponytail: dropStrength (the time the bass was away over CONFIRM_BARS) separated real from false
         // unconfirmed drops no better than chance on the tuning set; a better cue replaces it, the field stays.
-        dropConfirmed = section === 'build'
+        dropConfirmed = section === 'build' || Boolean(frame.expectDrop)
         dropStrength = dropConfirmed ? 1 : Math.min(1, quietMs / (CONFIRM_BARS * bar))
         drop = { quietMs, buildMs: quiet && buildStart != null ? now - buildStart : 0, barMs: bar, dropConfirmed, dropStrength }
       }
@@ -211,7 +229,7 @@ export function createSectionDetector() {
     const buildProgress = section === 'build' ? progress : 0
     const confidence = ref > 0 ? Math.min(1, Math.abs(slow / ref - (BASS_AWAY + BASS_BACK) / 2) * 4) : 0
     if (section !== 'drop') { dropConfirmed = false; dropStrength = 0 }
-    return { section, changed, confidence, sinceMs: now - since, buildProgress, dropConfirmed, dropStrength, drop }
+    return { section, changed, confidence, sinceMs: now - since, buildProgress, dropConfirmed, dropStrength, drop, missed }
   }
 
   return { update }

@@ -69,7 +69,7 @@ test('R01-06 R03-07 iris-only and blue-only do not offer unsupported looks',()=>
   assert.ok(p.warnings.some(w=>w.includes('distinct colour')))
   assert.ok(!recipeLines(p.script)[p.sequences.hit][1].some(l=>l.preset==='4.3'))
 })
-import {denyAll, inspectSource, whiteSource} from '../src/fixtures/routes.js'
+import {denyAll, inspectSource, whiteSource, tickCapability} from '../src/fixtures/routes.js'
 test('R06-06 effect correction never grants output, persists only across an identical patch',()=>{
  const data=dump()
  data.groups[0].name='Fire red'
@@ -159,4 +159,19 @@ test('R05-07 refuse unmapped modifiers and invalid channel coverage',()=>{
  delete part.lines[0].fade
  data.pos[0].coverage.push([1,'Tilt',null])
  assert.ok(inspectSource(data,9,6,g).error)
+})
+
+test('un-ticking and re-ticking Dimmer builds the same light, a blocked group stays blocked, and no light is said clearly',()=>{
+  const group={id:'one',maGroupName:'Heads',fixtureType:'Moving head',attributes:{dimmer:true,rgb:true,strobe:true}}
+  const plan=g=>buildRecipePlan({fixtureGroups:[g],show:{}})
+  const built=g=>Object.entries(plan(g).sequences).filter(([,no])=>no!=null).map(([k])=>k)
+  const off=tickCapability(group,'dimmer',false),on=tickCapability(off,'dimmer',true)
+  assert.deepEqual(built(on),built(group))
+  assert.ok(built(group).includes('dimmer'))
+  assert.ok(!built(off).includes('dimmer'))
+  assert.match(plan(off).warnings[0],/^No light/)
+  assert.ok(!plan(on).warnings.some(w=>/^No light/.test(w)))
+  // Setups saved by the old boxes carry the stuck block.
+  assert.deepEqual(built(tickCapability({...group,permissions:{dimmer:false}},'dimmer',true)),built(group))
+  assert.equal(tickCapability({...group,permissions:denyAll()},'dimmer',true).permissions.dimmer,false)
 })

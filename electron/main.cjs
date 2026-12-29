@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, MenuItem, ipcMain, session, systemPreferences } = require('electron')
+const { app, BrowserWindow, Menu, MenuItem, ipcMain, powerSaveBlocker, session, systemPreferences } = require('electron')
 const path = require('path')
 const { Client, Server } = require('node-osc')
 const { openReceive } = require('./oscReceive.cjs')
@@ -12,16 +12,16 @@ const { execFile } = require('child_process')
 const isDev = !app.isPackaged
 
 let mainWindow
-let oscClient = null
 let oscServer = null
 let oscServerPort = null
 
 // Closing a socket twice throws "Not running", and on macOS the app outlives
 // its window, so every close goes through here and forgets the handle.
-function closeOscClient() {
-  try { oscClient?.close() } catch { /* already closed */ }
-  oscClient = null
-}
+const osc = require('./oscConnect.cjs').createConnector({
+  resolve: (host, port) => routeTo(host, port),
+  open: (peer, port) => new Client(peer, port),
+  probe: peer => probeOscHost(peer),
+})
 function closeOscServer() {
   try { oscServer?.close() } catch { /* already closed */ }
   oscServer = null
@@ -264,6 +264,29 @@ ipcMain.on('setup:can-save', (event, enabled) => {
   if (saveSetupItem && currentFrame(event)) saveSetupItem.enabled = enabled === true
 })
 
+// While armed, keep macOS from suspending the app (App Nap) or sleeping the machine.
+let awake = null
+function stayAwake(on) {
+  if (on === (awake !== null)) return
+  if (on) awake = powerSaveBlocker.start('prevent-app-suspension')
+  else { powerSaveBlocker.stop(awake); awake = null }
+}
+let quitting = false
+const quitGuard = require('./quitGuard.cjs').createQuitGuard({
+  armed: () => awake !== null,
+  ask: live => require('electron').dialog.showMessageBoxSync(mainWindow, {
+    type: 'warning', buttons: ['Cancel', live ? 'Take Over and Quit' : 'Quit Anyway'], defaultId: 0, cancelId: 0,
+    message: live ? 'Disco Pilot is still armed.' : 'A release is not confirmed by the console.',
+    detail: live ? 'Quitting releases all Disco Pilot playback over one second. The desk keeps everything else.'
+      : 'Effects may still be running. Check the original console first.',
+  }) === 1,
+  release: () => mainWindow.webContents.send('output:release'),
+  close: quit => { if (quit) app.quit(); else mainWindow?.close() },
+})
+app.on('before-quit', () => { quitting = true })
+ipcMain.on('output:released', event => { if (currentFrame(event)) quitGuard.released() })
+ipcMain.on('output:armed', (event, on) => { if (currentFrame(event)) stayAwake(on === true) })
+
 function createWindow() {
   mainWindow = new BrowserWindow({
     show: !isolated,
@@ -274,8 +297,10 @@ function createWindow() {
     titleBarStyle: 'hiddenInset',
     backgroundColor: '#1c1c1e',
     webPreferences: {
-      additionalArguments: isolated ? ['--disco-isolated'] : [],
-      backgroundThrottling: !isolated,
+      additionalArguments: [isolated && '--disco-isolated', trackDataQualified && '--disco-track-data'].filter(Boolean),
+      // Command pacing, effect releases and the desk timer renewal run on timers in this window.
+      // A covered or minimised window must keep them at full speed.
+      backgroundThrottling: false,
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
       nodeIntegration: false,
@@ -286,6 +311,16 @@ function createWindow() {
   mainWindow.on('closed', disableSave)
   mainWindow.webContents.on('did-start-loading', disableSave)
   mainWindow.webContents.on('render-process-gone', disableSave)
+  mainWindow.webContents.on('will-prevent-unload', event => {
+    const quit = quitting
+    quitting = false
+    if (quitGuard.blocked(quit)) event.preventDefault()
+  })
+  mainWindow.on('closed', quitGuard.reset)
+  const sleepAgain = () => stayAwake(false)
+  mainWindow.on('closed', sleepAgain)
+  mainWindow.webContents.on('did-start-loading', sleepAgain)
+  mainWindow.webContents.on('render-process-gone', sleepAgain)
   mainWindow.on('closed', stopDante)
   mainWindow.webContents.on('did-start-loading', stopDante)
   mainWindow.webContents.on('render-process-gone', stopDante)
@@ -293,7 +328,10 @@ function createWindow() {
   mainWindow.webContents.on('did-start-loading', stopListening)
   mainWindow.webContents.on('render-process-gone', stopListening)
   mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
-  mainWindow.webContents.on('will-navigate', event => event.preventDefault())
+  // The crash screen reloads this page. Nothing may leave it.
+  mainWindow.webContents.on('will-navigate', event => {
+    if (event.url !== mainWindow.webContents.getURL()) event.preventDefault()
+  })
   mainWindow.webContents.on('did-finish-load', () => {
     sendMicrophonePermissionState()
   })
@@ -347,24 +385,14 @@ handle('osc:connect', async (_, { host, port } = {}) => {
     if (!Number.isInteger(targetPort) || targetPort < 1 || targetPort > 65535) {
       return { success: false, error: 'Port must be 1–65535.' }
     }
-    closeOscClient()
-    const route=await routeTo(target,targetPort)
-    oscClient = new Client(route.peer, targetPort)
-
-    const probe = await probeOscHost(route.peer)
-    return {
-      ...route,
-      success: true,
-      reachable: probe.reachable,
-      warning: probe.warning || null,
-      localAddresses: localAddresses(),
-    }
+    return { ...await osc.connect(target, targetPort), localAddresses: localAddresses() }
   } catch (err) {
     return { success: false, error: err.message }
   }
 })
 
 handle('osc:send', (_, { address, args = [] } = {}) => {
+  const oscClient = osc.client()
   if (!oscClient) return { success: false, error: 'Not connected' }
   if (typeof address !== 'string' || !address.startsWith('/')) {
     return { success: false, error: 'Invalid OSC address' }
@@ -381,7 +409,7 @@ handle('osc:send', (_, { address, args = [] } = {}) => {
 })
 
 handle('osc:disconnect', () => {
-  closeOscClient()
+  osc.close()
   return { success: true }
 })
 
@@ -393,7 +421,10 @@ async function startReceive(port) {
   if (oscServer && oscServerPort === port) return { success: true }
   closeOscServer()
   oscServerPort = null
-  const opened = await openReceive(port, { createServer: (p) => new Server(p, '0.0.0.0') })
+  const opened = await openReceive(port, {
+    createServer: (p) => new Server(p, '0.0.0.0'),
+    onBad: (n, err) => { if (n === 1 || n % 1000 === 0) console.warn(`Ignored ${n} unreadable packet(s) on reply port ${port}: ${err?.message}`) },
+  })
   if (!opened.success) return opened
   oscServer = opened.server
   oscServerPort = port
@@ -440,6 +471,16 @@ handle('file:save', async (_, { defaultName, content, fileType }) => {
   if (result.canceled) return {success:false,canceled:true}
   atomicSave(result.filePath,content)
   return { success: true, filePath: result.filePath }
+})
+
+// ── Show log ─────────────────────────────────────────────────────────────────
+
+const showLog = require('./showLog.cjs').createShowLog({ dir: path.join(app.getPath('userData'), 'logs') })
+handle('log:append', async (_, { lines }) => { await showLog.append(lines); return { success: true } })
+handle('log:reveal', () => {
+  if (!showLog.file()) return { success: false, error: 'Nothing logged since the app opened.' }
+  require('electron').shell.showItemInFolder(showLog.file())
+  return { success: true }
 })
 
 // ── Session Profile Persistence ──────────────────────────────────────────────
@@ -519,7 +560,7 @@ if (ownsProfile) app.whenReady().then(async () => {
 })
 
 app.on('window-all-closed', () => {
-  closeOscClient()
+  osc.close()
   closeOscServer()
   if (process.platform !== 'darwin') app.quit()
 })

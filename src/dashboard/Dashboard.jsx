@@ -1,8 +1,10 @@
+import {armSummary} from './automaticEffects.js'
 import {liveConfig} from '../ma3/liveLayout.js'
 import {shortcutFor,keyLabel,shortcutMap} from './shortcuts.js'
 import DanteInput from './DanteInput.jsx'
 import { DANTE_INPUT, channelLabel } from '../audio/dante.js'
 import { automaticEffects } from './automaticEffects.js'
+import { crash } from './CrashScreen.jsx'
 import OutputBar from './OutputBar.jsx'
 import PlaybackDetails from './PlaybackDetails.jsx'
 import WadaPlayback from './WadaPlayback.jsx'
@@ -33,7 +35,12 @@ import { Icon } from '../WorkspaceBar.jsx'
 import { buildRecipePlan, colourEntryColors } from '../ma3/showPlan.js'
 import { COLOUR_POOL, MOVEMENT_POOL } from '../engine/looks.js'
 import { configureShow, engine, forgetOutputTrust, onShowEvent, output } from '../engine/show.js'
+import { SPEED_MASTER_MAX_BPM } from '../engine/lightingEngine.js'
+import { linkLabel } from '../djlink/lastLink.js'
+import { identity, nextDeck } from '../djlink/liveDeck.js'
+import { liveChanges } from './liveChanges.js'
 import { acceptsShortcut } from '../engine/liveOutput.js'
+import { expiry } from '../ma3/deskExpiry.js'
 import { consoleHeader, recentLines } from '../ma3/sendGate.js'
 import useOutputControl from './useOutputControl.js'
 import * as oscClient from '../osc/client.js'
@@ -51,10 +58,7 @@ const EFFECTS = [
   { key: 'dimmer', label: 'Dimmer effect' },
   { key: 'strobe', label: 'Strobe' },
   { key: 'beam', label: 'Beam' },
-  { key: 'pulse', label: 'Dimmer pulse' },
-  { key: 'circle', label: 'Movers: circle' },
-  { key: 'pan', label: 'Movers: pan' },
-  { key: 'tilt', label: 'Movers: tilt' },
+  { key: 'hit', label: 'Flash and White' }, // one sequence does both
 ]
 
 const genreColors = {
@@ -104,7 +108,7 @@ export default function Dashboard() {
   }
   const hint=action=>keyLabel(action,bindings) && <kbd aria-hidden="true">{keyLabel(action,bindings)}</kbd>
   const {
-    live, osc, djState,
+    live, osc, djState, djAddress, djChoice, chooseDj, djLast, resumeDj,
     overrides, setLockedGenre, clearLockedGenre,
     setManualBpm, clearManualBpm, togglePhaser, setBlackout, setHoldFreeze,
     setScreen, setWizardStep, session, updateSession, exitExample,
@@ -135,7 +139,11 @@ export default function Dashboard() {
   const [genreFlash, setGenreFlash] = useState(false)
   const [showConsole, setShowConsole] = useState(false)
   const whiteOn = Boolean(engine.getState().white)
-  const [dropDetection, setDropDetection] = useState(true)
+  const [run] = useState(() => useStore.getState().run) // this run's choices from before a visit elsewhere
+  const kept = useRef(run)
+  const [dropDetection, setDropDetection] = useState(run?.dropDetection ?? true)
+  const dropsRef = useRef(dropDetection)
+  dropsRef.current = dropDetection
   const [, forceRender] = useState(0)
 
   // The library size the show was built with, so the engine never picks a cue that was not stored.
@@ -145,6 +153,7 @@ export default function Dashboard() {
   const calibration = useMemo(() => setupCalibration(session),
     [session.calibration, session.fixtureGroups, session.buildInventory])
   const control = useOutputControl(plan, session, osc)
+  crash.live = { plan, session }
   const { state: outputState, armed, rehearsal, held, busy, listening, example } = control
 
   useEffect(() => example ? pauseRecording() : undefined, [example])
@@ -166,7 +175,8 @@ export default function Dashboard() {
   }, [plan, calibration])
 
   useEffect(() => {
-    engine.setPerformance(mergePerformance(DEFAULT_PERFORMANCE, session.performance))
+    engine.setPerformance(kept.current?.performance ?? mergePerformance(DEFAULT_PERFORMANCE, session.performance))
+    kept.current = null
     forceRender(n=>n+1)
   }, [plan, session.performance])
 
@@ -191,6 +201,7 @@ export default function Dashboard() {
       forceRender(n => n + 1)
     })
     engine.setListening(output.getState().listening)
+    if (run) engine.setPhase(run.phase)
     engine.start()
     const beforeUnload = event => {
       const current = output.getState()
@@ -200,11 +211,27 @@ export default function Dashboard() {
       }
     }
     window.addEventListener('beforeunload', beforeUnload)
+    // Quit chosen while live: release like Take Over, and say when the desk has confirmed it.
+    let leaving = false
+    const settled = () => { if (leaving && !output.getState().pending.length) window.electronAPI?.released?.() }
+    const stopWatching = output.subscribe(settled)
+    const stopRelease = window.electronAPI?.onRelease?.(() => {
+      leaving = true
+      output.takeOver()
+      engine.setListening(true)
+      settled()
+    })
     return () => {
+      if (crash.failed) return // CrashScreen.jsx keeps the output and offers the way out
+      crash.live = null
       window.removeEventListener('beforeunload', beforeUnload)
+      stopWatching()
+      stopRelease?.()
       off()
       clearTimeout(dropTimer)
       clearTimeout(genreTimer)
+      const { performance, phase } = engine.getState()
+      useStore.getState().setRun({ performance, phase, dropDetection: dropsRef.current })
       output.disarm()
       engine.stop()
       engine.resetSession()
@@ -254,8 +281,41 @@ export default function Dashboard() {
     setTapTimes(recent)
     if (recent.length >= 3) {
       const intervals = recent.slice(1).map((t, i) => t - recent[i])
-      setManualBpm(Math.round(60000 / (intervals.reduce((a, b) => a + b, 0) / intervals.length)))
+      let bpm = 60000 / (intervals.reduce((a, b) => a + b, 0) / intervals.length)
+      while (bpm > SPEED_MASTER_MAX_BPM) bpm /= 2 // tapped eighths: the desk cannot follow, so screen and desk would disagree
+      setManualBpm(Math.round(bpm))
     }
+  }
+
+  // The operator decides when tempo moves in a long blend, instead of the automatic choice.
+  const deckLock = typeof djChoice === 'object' ? djChoice : null
+  const deck = djState.live
+  const deckAfter = djAddress && !djState.blocked ? nextDeck(djState.devices, djState.channels, deckLock ?? deck, Date.now()) : null
+  const toggleDeckLock = () => {
+    if (!deckLock && !deck) return
+    chooseDj(deckLock ? 'auto' : identity(deck))
+    recordEvent({ type: 'decision', reason: deckLock ? 'Tempo follows the mix again' : 'Tempo locked to player ' + deck.number })
+  }
+  const moveDeck = () => {
+    if (!deckAfter) return
+    chooseDj(identity(deckAfter))
+    recordEvent({ type: 'decision', reason: 'Tempo moved to player ' + deckAfter.number })
+  }
+
+  // The usual tempo mistake is exactly half or double.
+  const tempoNow = overrides.manualBpm ?? live.bpm
+  const scaled = factor => { const bpm = Math.round(tempoNow * factor); return bpm >= 40 && bpm <= SPEED_MASTER_MAX_BPM ? bpm : null }
+  const scaleTempo = factor => { setTapTimes([]); setManualBpm(scaled(factor)) }
+
+  const undoChange = (reset) => {
+    if (typeof reset === 'object' && !reset.mute) engine.setPerformance(reset)
+    else if (reset.mute) togglePhaser(reset.mute)
+    else if (reset === 'phase') engine.setPhase(null)
+    else if (reset === 'genre') clearLockedGenre()
+    else if (reset === 'tempo') { setTapTimes([]); clearManualBpm() }
+    else if (reset === 'colour') engine.setColourChoice(null)
+    else if (reset === 'drops') setDropDetection(true)
+    forceRender(n => n + 1)
   }
 
   const lockGenre = (id) => {
@@ -266,6 +326,11 @@ export default function Dashboard() {
   const toggleWhite = () => {
     if(!plan.hasWhite) return
     engine.setHit(!engine.getState().white)
+    forceRender(n => n + 1)
+  }
+
+  const toggleHold = () => {
+    engine.setHold(!engine.getState().hold)
     forceRender(n => n + 1)
   }
 
@@ -319,43 +384,98 @@ export default function Dashboard() {
     }
   }
 
-  // A mouse click on a pad must not make the next tempo tap fire the pad
-  // again. Keep the normal Space and Enter behaviour for Tab navigation.
-  function releaseClickedPad(event) {
+  // After a mouse click, drop focus so the next Space is a tempo tap and never repeats
+  // that click. Keep the normal Space and Enter behaviour for Tab navigation.
+  const byPointer = useRef(false)
+  function releaseClicked(event) {
     if (!event.detail) return
-    const pad = event.target.closest('button')
-    if (pad?.matches('[data-pad], [data-pads] button')) pad.blur()
+    const control = event.target.closest('button, label')
+    if (control) requestAnimationFrame(() => {
+      const focused = document.activeElement
+      if (focused?.matches('button, input[type=checkbox], input[type=radio]') && (control === focused || control.contains(focused))) focused.blur()
+    })
+  }
+  // The same for a key that arrives before that frame: on a busy screen it would press the control again.
+  const releasedBy = useRef(null)
+  function releaseBeforeKey(event) {
+    const focused = document.activeElement
+    if (byPointer.current && focused?.matches('button, input[type=checkbox], input[type=radio]')) {
+      focused.blur()
+      releasedBy.current = event
+    }
+    byPointer.current = false
+  }
+  function releaseChosen(event) {
+    if (byPointer.current && event.target.tagName === 'SELECT') event.target.blur()
+  }
+  function releaseDragged() {
+    const focused = document.activeElement
+    if (byPointer.current && focused?.matches('input[type=range]')) focused.blur()
   }
 
   const keyHandlerRef = useRef(null)
   keyHandlerRef.current = (event) => {
-    if (!acceptsShortcut(event)) return
+    const { key: pressed, repeat, isComposing, defaultPrevented, metaKey, ctrlKey, altKey } = event
+    const target = releasedBy.current === event ? document.body : event.target
+    if (!acceptsShortcut({ key: pressed, repeat, isComposing, defaultPrevented, metaKey, ctrlKey, altKey, target })) return
     const key = shortcutFor(event.key.toLowerCase())
     if (!key) return
     if ((showConsole || document.querySelector('[aria-modal="true"]')) && (key !== 'b' || overrides.blackout)) return
     if (document.querySelector(':popover-open') && (key !== 'b' || overrides.blackout)) return
-    if ((overrides.blackout || held) && ['n','d'].includes(key)) return
+    if ((overrides.blackout || held) && ['n','d','g','a','e','w'].includes(key)) return
     if (held && key === 'r') return
-    if (!armed && !rehearsal && ['d', 'r'].includes(key)) return
+    if (!armed && !rehearsal && ['d', 'r', 'g', 'a', 'e', 'w'].includes(key)) return
     if (/^[1-8]$/.test(key)) lockGenre(TONIGHT_CONTEXTS[Number(key) - 1].id)
     else if (key === '0') clearLockedGenre()
     else if (key === ' ') tap()
     else if (key === 'n') engine.nextLook()
     else if (key === 'd') engine.triggerDrop()
+    else if (key === 'g') engine.downbeat()
+    else if (key === 'a') engine.armDrop()
+    else if (key === 'e') { if (!stage.active.hit) engine.triggerAccent() }
+    else if (key === 'l') toggleDeckLock()
+    else if (key === 'k') moveDeck()
+    else if (key === 'h') toggleHold()
+    else if (key === 'w') {
+      if (!whiteOn) whiteKey.current = { key: event.key.toLowerCase(), at: Date.now() }
+      toggleWhite()
+    }
     else if (key === 'b') setBlackout(!overrides.blackout)
     else if (key === 'f') setHoldFreeze(!overrides.holdFreeze)
     else if (key === 'r') { engine.resync(); layout.refresh() }
     else return
     event.preventDefault()
   }
+  // A tap on the White key latches, a hold flashes: letting go after 0.3 s ends it. Losing the window counts as letting go.
+  const whiteKey = useRef(null)
+  function releaseWhite(event) {
+    const held = whiteKey.current
+    if (!held || (event.type === 'keyup' && event.key.toLowerCase() !== held.key)) return
+    whiteKey.current = null
+    if ((event.type === 'blur' || Date.now() - held.at > 300) && engine.getState().white) toggleWhite()
+  }
+  const releaseWhiteRef = useRef(null)
+  releaseWhiteRef.current = releaseWhite
+
   useEffect(() => {
     const handler = (event) => keyHandlerRef.current?.(event)
+    const release = (event) => releaseWhiteRef.current(event)
+    // On the window: with nothing focused a key never passes through the dashboard, and Tab must count as a key too.
+    window.addEventListener('keydown', releaseBeforeKey, true)
     window.addEventListener('keydown', handler)
-    return () => window.removeEventListener('keydown', handler)
+    window.addEventListener('keyup', release)
+    window.addEventListener('blur', release)
+    return () => {
+      window.removeEventListener('keydown', releaseBeforeKey, true)
+      window.removeEventListener('keydown', handler)
+      window.removeEventListener('keyup', release)
+      window.removeEventListener('blur', release)
+    }
   }, [])
 
   const stage = engine.getState()
   const automatic = automaticEffects(stage, dropDetection, overrides.disabledPhasers, plan.sequences.strobe != null)
+  const changes = example ? [] : liveChanges(stage, session.performance, overrides, dropDetection, EFFECTS)
   const raw = dante && live.isCapturing && !live.audioError && danteStatus?.state==='receiving' && danteLevel
   const rx = danteRoute?.receiver
   const inputName = rx
@@ -380,10 +500,11 @@ export default function Dashboard() {
   const movement = stage.active.movement && stage.layers?.movement
   const dimmer = stage.active.dimmer && stage.layers?.dimmer
   const sectionName = stage.inDrop ? 'drop' : stage.program?.name ? stage.program.name : stage.section === 'drop' && !stage.dropConfirmed ? 'possible drop' : stage.section
-  const header = listening ? { text:'Manual · Output disarmed', dot:'offline' } : rehearsal ? { text: 'Rehearsal · Offline', dot: 'offline' } : consoleHeader({ ...consoleStatus, reachable: osc.reachable, lastError: consoleStatus.lastError || osc.lastError, gateOk: armed })
+  const header = listening ? { text:'Manual · Output disarmed', dot:'offline' } : rehearsal ? { text: 'Rehearsal · Offline', dot: 'offline' } : consoleHeader({ ...consoleStatus, reachable: osc.reachable, lastError: consoleStatus.lastError || osc.lastError, gateOk: armed, desk: armed ? expiry.health() : null, preview: outputState.deskPreview })
 
   return (
-    <div className={styles.dashboard} data-compact={compact} onKeyDownCapture={preventRepeatedActivation} onClickCapture={releaseClickedPad}>
+    <div className={styles.dashboard} data-compact={compact} onKeyDownCapture={event => { preventRepeatedActivation(event) }}
+      onPointerDownCapture={() => { byPointer.current = true }} onPointerUpCapture={releaseDragged} onChangeCapture={releaseChosen} onClickCapture={releaseClicked}>
       <header className={styles.topBar}>
         {!example && <button className={styles.back} disabled={setupLocked} title="Back to Overview" aria-label="Overview"
           onClick={() => setScreen('home')}><Icon name="right" /></button>}
@@ -435,12 +556,30 @@ export default function Dashboard() {
           </>}
         </div>
       </header>
-      <PerformanceBar starting={isStarting} lockedGenre={overrides.lockedGenre} manualBpm={overrides.manualBpm} stage={stage} live={live} control={control} change={type => {
+      <PerformanceBar armLine={!armed && control.canArm && armSummary(stage, automatic, stage.identity && [stageProfile.label,
+        wada ? wadaLabel(wada.number) : poolLabel(COLOUR_POOL, stage.layers?.colour ?? stage.identity.colour),
+        movement ? poolLabel(MOVEMENT_POOL, movement.form) : 'Stationary'].join(', '))} starting={isStarting} lockedGenre={overrides.lockedGenre} manualBpm={overrides.manualBpm} stage={stage} live={live} control={control} change={type => {
         engine.setPerformance({ type })
         recordEvent({type:'decision',reason:'Performance · '+type})
         forceRender(n => n+1)
-      }}/>
+      }}>
+        {changes.length > 0 && <PlaybackDetails title="Live changes" label={<>Changes <b>{changes.length}</b></>}>
+          <p>Different from the saved setup. Press one to put it back.</p>
+          <div className={styles.changes}>
+            {changes.map(({ id, label, reset }) => <button key={id} className={styles.btnSmall} aria-label={'Reset ' + label}
+              disabled={reset === 'colour' && Boolean(stage.hold || stage.white || stage.blackout || stage.frozen || stage.performance.locks.colour)}
+              onClick={() => undoChange(reset)}>{label} <span aria-hidden="true">↺</span></button>)}
+          </div>
+          {changes.length > 1 && <button className={styles.btnSmall} onClick={() => changes.forEach(({ reset }) => undoChange(reset))}>Reset all</button>}
+        </PlaybackDetails>}
+      </PerformanceBar>
 
+      {armed && outputState.deskPreview && (
+        <div role="alert" className={styles.recovery}>
+          Blocked by Preview on the desk. The current look holds and new looks wait. Strobe Off, Blackout and DISARM still work.
+          Leave Preview to continue.
+        </div>
+      )}
       {!armed && held && (
         <div role="alert" className={styles.recovery}>
           {outputState.draining ? 'Sending Off commands…' : <>
@@ -449,8 +588,11 @@ export default function Dashboard() {
             </div>}
             {outputState.problem && <div>{outputState.problem}</div>}
             Output interrupted. Check the original console and turn off any remaining effects manually.
+            {outputState.resumable && session.show?.holdOnLoss && ' Base, Colour and Position stay on until you resume or turn them off on the desk.'}
             {outputState.pending.length > 0 && <strong> Check {outputState.pending.join(', ')}.</strong>}
-            <button className={styles.btnSmall} onClick={() => output.acknowledge()}>I checked the console</button>
+            {control.canResume && <button className={`${styles.btnSmall} ${styles.btnAccent}`} disabled={busy} onClick={control.resume}
+              title="Check the show and its objects again, then send the current look">{busy ? 'Checking console…' : 'Resume show'}</button>}
+            <button className={styles.btnSmall} disabled={busy} onClick={() => output.acknowledge()}>I checked the console</button>
           </>}
         </div>
       )}
@@ -470,11 +612,15 @@ export default function Dashboard() {
           {overrides.manualBpm ?? live.bpm
             ? <div data-testid="bpm" className={styles.bpmDisplay}>{overrides.manualBpm ?? live.bpm}</div>
             : <div className={`${styles.bpmDisplay} ${styles.bpmEmpty}`} role="img" aria-label="no tempo yet">No tempo yet</div>}
-          {(overrides.manualBpm ?? live.bpm) ? <div className={styles.bpmLabel}>BPM{overrides.manualBpm ? ' · tapped' : ''}</div> : null}
+          {(overrides.manualBpm ?? live.bpm) ? <div className={styles.bpmLabel}>BPM{overrides.manualBpm ? ' · manual' : ''}</div> : null}
           <div className={styles.tempoActions}>
             <button className={styles.tap} aria-keyshortcuts={keyLabel(' ',bindings)} onClick={tap} title="Tap at least three times to set tempo">
               {tapTimes.length && tapTimes.length < 3 ? `Tap ${tapTimes.length} of 3` : 'Tap Tempo'} {hint(' ')}
             </button>
+            {tempoNow ? <div className={styles.scaleTempo}>
+              {[[0.5,'½','Half tempo'],[2,'2×','Double tempo']].map(([factor,text,label]) => <button key={text} className={styles.btnSmall}
+                aria-label={label} title={label} disabled={!scaled(factor)} onClick={() => scaleTempo(factor)}>{text}</button>)}
+            </div> : null}
             {overrides.manualBpm && <button className={styles.link} onClick={() => {
               setTapTimes([])
               clearManualBpm()
@@ -490,6 +636,16 @@ export default function Dashboard() {
             DJ Link <b>{djState.status}</b><Icon name="right" size={13}/>
           </button>}
         </div>
+        {!djAddress && djLast && !example && <div className={styles.decks}>
+          <button className={styles.btnSmall} onClick={resumeDj} title="Listen on the last DJ network and pair the same devices again">Resume DJ Link · {linkLabel(djLast)}</button>
+        </div>}
+        {djAddress && (deck || deckLock || deckAfter) && <div className={styles.decks}>
+          <button className={styles.btnSmall} aria-pressed={Boolean(deckLock)} disabled={!deck && !deckLock} onClick={toggleDeckLock}
+            title={deckLock ? 'Release: follow the on-air player again' : 'Keep taking tempo from this player only'}>
+            {deckLock ? `Locked to P${deckLock.number}` : deck ? `Lock to P${deck.number}` : 'Lock to deck'}{hint('l')}</button>
+          <button className={styles.btnSmall} disabled={!deckAfter} onClick={moveDeck}
+            title="Take tempo from the next player that is on air, and stay there">{deckAfter ? `Next deck P${deckAfter.number}` : 'Next deck'}{hint('k')}</button>
+        </div>}
         {stage.performance.type === 'dj' && !overrides.manualBpm && live.source !== 'link' && live.bpm > 0 &&
           stage.bpmSent > 0 && Math.abs(stage.bpmSent - live.bpm) > 3 &&
           <div className={styles.footnote} style={{color:'var(--orange)'}}>
@@ -515,6 +671,7 @@ export default function Dashboard() {
             }}>
             <option value="">Input: system default</option>
             {dante && <option value={DANTE_INPUT}>{rx ? 'RX '+rx.rx+' · '+rx.device : inputName}</option>}
+            {audioDeviceId && !dante && !audioDevices.some((d) => d.deviceId === audioDeviceId) && <option value={audioDeviceId}>Chosen input · not connected</option>}
             {audioDevices.map((d) => (
               <option key={d.deviceId} value={d.deviceId}>{d.label || `Device ${d.deviceId.slice(0, 8)}`}</option>
             ))}
@@ -529,6 +686,9 @@ export default function Dashboard() {
           {danteStatus.message}
         </div>}
         {cleanupWarning && <div role="alert" className={styles.footnote}>{cleanupWarning}</div>}
+        {live.backupInput && <div role="alert" className={styles.footnote} style={{ color: 'var(--orange)', marginBottom: 6 }}>
+          Main input lost. Backup in use: {live.backupInput}. It returns by itself when stable.
+        </div>}
         {live.audioError && (
           <div className={styles.footnote} style={{ color: 'var(--red)', marginBottom: 8 }} role="alert">
             {!dante && /denied|not ?allowed/i.test(live.audioError)
@@ -539,7 +699,7 @@ export default function Dashboard() {
 
         {live.isCapturing && live.noSignal && !dante && (
           <div className={styles.footnote} style={{ color: 'var(--orange)', marginBottom: 8 }} role="status" aria-live="polite">
-            No signal from {audioDeviceId
+            No signal from {live.backupInput ? 'the backup input' : audioDeviceId
               ? (audioDevices.find((d) => d.deviceId === audioDeviceId)?.label || 'the chosen input')
               : 'the system default input'}. Choose another audio input.
             {fallbackInput && (
@@ -584,7 +744,7 @@ export default function Dashboard() {
             </label>
           </div>
 
-          {!example && <MonitorMix listening={live.isCapturing} route={danteRoute} deviceId={audioDeviceId} previewOpen={editDante}/>}
+          {!example && <MonitorMix listening={live.isCapturing && !live.backupInput} route={danteRoute} deviceId={audioDeviceId} previewOpen={editDante}/>}
 
       </section>
 
@@ -597,14 +757,14 @@ export default function Dashboard() {
           <button className={styles.overrideBtn} disabled={overrides.blackout || !stage.genre || held}
             onClick={() => engine.nextLook()}>Next Look{hint('n')}</button>
           <button className={styles.overrideBtn} aria-pressed={stage.hold} title="Keep this look while the musical clock runs"
-            onClick={() => { engine.setHold(!stage.hold); forceRender(n => n+1) }}>
-            {stage.hold ? 'Release Hold' : 'Hold Look'}
+            aria-keyshortcuts={keyLabel('h',bindings)} onClick={toggleHold}>
+            {stage.hold ? 'Release Hold' : 'Hold Look'}{hint('h')}
           </button>
           <button className={styles.overrideBtn} disabled={!readyForCue}
             title="Trigger the drop now. Manual drops can include flash and strobe."
             onClick={() => engine.triggerDrop()}>Drop{hint('d')}</button>
-          <button className={styles.overrideBtn} disabled={!readyForCue || whiteOn || stage.active.hit}
-            title="Flash white for one beat" onClick={() => engine.triggerAccent()}>Flash Accent</button>
+          <button className={styles.overrideBtn} disabled={!readyForCue || whiteOn || stage.active.hit || overrides.disabledPhasers.hit}
+            title={overrides.disabledPhasers.hit ? 'Flash and White is muted under Effects' : 'Flash white for one beat'} onClick={() => engine.triggerAccent()}>Flash Accent{hint('e')}</button>
           <button className={styles.overrideBtn} onClick={() => {
             engine.setPerformance({trims:{energy:75}, energy:'balanced'})
             forceRender(n => n+1)
@@ -614,6 +774,12 @@ export default function Dashboard() {
             engine.setPerformance({energy:saved.energy, trims:saved.trims, direction:saved.direction})
             forceRender(n => n+1)
           }} title="Restore saved energy, trims and direction">Reset trims</button>
+          <button className={styles.overrideBtn} disabled={!readyForCue} aria-pressed={stage.dropArmed}
+            title="The next time the bass returns, fire the drop with flash and strobe even if it is uncertain. Once, within 16 bars."
+            onClick={() => engine.armDrop()}>{stage.dropArmed ? 'Drop armed' : 'Arm Next Drop'}{hint('a')}</button>
+          <button className={styles.overrideBtn} disabled={!readyForCue} aria-pressed={stage.downbeatPending}
+            title="Press on the 1. Running dimmer and movement effects restart on the next 1."
+            onClick={() => engine.downbeat()}>{stage.downbeatPending ? 'On the next 1' : 'Downbeat'}{hint('g')}</button>
         </div>
         <button data-pad="" className={styles.replay} disabled={(!armed && !rehearsal) || held}
           onClick={() => { engine.resync(); layout.refresh() }}>
@@ -721,15 +887,19 @@ export default function Dashboard() {
           <span>{listening ? 'These settings apply when you resume preview. The desk controls effects.' :
             overrides.blackout ? 'Blackout active. Drop and All White are blocked.' :
             whiteOn ? 'End All White to restore the look.' : !readyForCue ? 'Manual triggers are unavailable while output is held.' : 'Manual triggers enabled.'}</span>
+          {!listening && stage.skippedDrop && <span>Last drop skipped {new Date(stage.skippedDrop.at).toLocaleTimeString()} · {stage.skippedDrop.reason}</span>}
         </p>
       </section>
 
       <section className={`${styles.panel} ${styles.optionsPanel}`}>
-        <div className={styles.panelHead}><h2 className={styles.panelTitle}>Show controls</h2></div>
-        <label className={styles.phase}>Night phase <select value={stage.phase ?? ''} onChange={e => {
-          engine.setPhase(e.target.value === '' ? null : Number(e.target.value))
-          forceRender(n => n+1)
-        }}><option value="">Off</option>{stage.performance.night.map((p,i) => <option key={p.name} value={i}>{p.name}</option>)}</select></label>
+        <div className={styles.panelHead}><h2 className={styles.panelTitle}>Show controls</h2>
+          <span className={styles.footnote}>{stage.phase == null ? 'Night phase off'
+            : [stage.performance.night[stage.phase].name, stage.performance.night[stage.phase+1] && 'next ' + stage.performance.night[stage.phase+1].name].filter(Boolean).join(' · ')}</span></div>
+        <div className={styles.phases} role="group" aria-label="Night phase">
+          {stage.performance.night.map((p,i) => <button key={p.name} className={styles.overrideBtn} aria-pressed={stage.phase === i}
+            title={stage.phase === i ? 'Press again to turn the phase off' : `Effects up to ${p.level}%, density up to ${p.density}%${p.effects ? '' : ', no automatic flash or strobe'}`}
+            onClick={() => { engine.setPhase(stage.phase === i ? null : i); forceRender(n => n+1) }}>{p.name}</button>)}
+        </div>
         {plan.wada && <WadaPlayback slots={plan.wada} choice={stage.colourChoice}
           disabled={!readyForCue || stage.hold || stage.white || stage.frozen || stage.listening || stage.performance.locks.colour}
           choose={id=>{ engine.setColourChoice(id); forceRender(n=>n+1) }}/>}

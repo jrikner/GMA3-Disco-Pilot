@@ -2,7 +2,7 @@ import {keyLabel} from './shortcuts.js'
 import React from 'react'
 import styles from './Dashboard.module.css'
 import { cmdAddress } from '../osc/client.js'
-import { Icon } from '../WorkspaceBar.jsx'
+import { Icon, SaveNotice } from '../WorkspaceBar.jsx'
 
 export default function OutputBar({ bindings,control, osc, session, layout, hasShow, setupLocked, openSetup, overrides,
   hasWhite, whiteOn, toggleWhite, setBlackout, setHoldFreeze }) {
@@ -24,6 +24,7 @@ export default function OutputBar({ bindings,control, osc, session, layout, hasS
         {!example && <span title={target}>{state.verified && state.show ? state.show + ' · ' : ''}{target}</span>}
       </div>
       <div role="status" className={state.problem || held ? styles.warning : undefined}>{message}</div>
+      {!example && <SaveNotice className={styles.warning}/>}
       {!example && session.show?.liveLayout && <div>{armed ? layout.message : 'Layout paused while disarmed'}</div>}
     </div>
     {showAction && <button className={styles.link} disabled={setupLocked} onClick={() => openSetup(hasShow ? 4 : 1)}>
@@ -36,9 +37,10 @@ export default function OutputBar({ bindings,control, osc, session, layout, hasS
         {overrides.holdFreeze ? 'Resume Input' : 'Freeze Input'}{keyLabel('f',bindings) && <kbd aria-hidden="true">{keyLabel('f',bindings)}</kbd>}
       </button>
       <button className={`${styles.panicBtn} ${whiteOn ? styles.panicWhiteOn : ''}`}
-        disabled={!hasWhite || overrides.blackout || (!armed && !rehearsal) || held} aria-pressed={whiteOn}
-        onClick={toggleWhite} title={hasWhite?'Latch the white look until released':'Map a verified white source for all groups in Setup.'}>
-        {whiteOn ? 'End All White' : 'All White'}
+        disabled={!hasWhite || overrides.disabledPhasers.hit || overrides.blackout || (!armed && !rehearsal) || held} aria-pressed={whiteOn}
+        aria-keyshortcuts={keyLabel('w',bindings)}
+        onClick={toggleWhite} title={overrides.disabledPhasers.hit?'Flash and White is muted under Effects':hasWhite?'Latch the white look until released. Hold the key to flash.':'Map a verified white source for all groups in Setup.'}>
+        {whiteOn ? 'End All White' : 'All White'}{keyLabel('w',bindings) && <kbd aria-hidden="true">{keyLabel('w',bindings)}</kbd>}
       </button>
       <button className={`${styles.panicBtn} ${styles.panicBlackout}`}
         aria-keyshortcuts={keyLabel('b',bindings)} aria-pressed={overrides.blackout} onClick={() => setBlackout(!overrides.blackout)}

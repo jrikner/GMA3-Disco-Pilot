@@ -2,6 +2,7 @@ const { contextBridge, ipcRenderer } = require('electron')
 
 contextBridge.exposeInMainWorld('electronAPI', {
   isolated: process.argv.includes('--disco-isolated'),
+  trackData: process.argv.includes('--disco-track-data'),
   requestMicrophone: () => ipcRenderer.invoke('audio:microphone'),
   danteOutput: () => ipcRenderer.invoke('dante:output'),
   danteInterfaces: () => ipcRenderer.invoke('dante:interfaces'),
@@ -59,7 +60,18 @@ contextBridge.exposeInMainWorld('electronAPI', {
   exportPlugin: (opts) => ipcRenderer.invoke('plugin:export', opts),
   fileSave: (opts) => ipcRenderer.invoke('file:save', opts),
 
+  // Show log
+  logAppend: (opts) => ipcRenderer.invoke('log:append', opts),
+  logReveal: () => ipcRenderer.invoke('log:reveal'),
+
   // Profile persistence
+  setArmed: on => ipcRenderer.send('output:armed', on),
+  onRelease: callback => {
+    const listener = () => callback()
+    ipcRenderer.on('output:release', listener)
+    return () => ipcRenderer.removeListener('output:release', listener)
+  },
+  released: () => ipcRenderer.send('output:released'),
   setSaveEnabled: enabled => ipcRenderer.send('setup:can-save', enabled),
   onSaveSetup: callback => {
     const listener = () => callback()

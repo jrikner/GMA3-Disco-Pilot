@@ -1,4 +1,4 @@
-import { denyAll } from '../fixtures/routes.js'
+import { denyAll, tickCapability } from '../fixtures/routes.js'
 import FixtureRoutes from './FixtureRoutes.jsx'
 import React, { useRef, useState } from 'react'
 import useStore from '../store/appState.js'
@@ -90,7 +90,7 @@ export default function FixtureGroupGrid() {
     updateSession({
       fixtureGroups: groups.map(g =>
         g.id === id
-          ? { ...g, attributesCustomized: true, permissions:{...g.permissions,[attrKey]:false}, attributes: { ...g.attributes, [attrKey]: value } }
+          ? tickCapability(g, attrKey, value)
           : g
       ),
     })

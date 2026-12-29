@@ -29,3 +29,9 @@ console.log(JSON.stringify({detector:'playback · audio frame to lighting engine
 assert.ok(frames.length>100 && commands.length>0 && expectedDropTimesSec.length>=3)
 assert.equal(manual.length,0)
 assert.equal(remaining.length,0)
+// The labelled drops the section detector is known to miss in this one track. A change either way
+// fails: more misses are a regression, fewer mean this number is out of date. Never tune to this track alone.
+const KNOWN_MISSED=3
+const recall=`Recall ${matches.length-missed} of ${matches.length} labelled drops`
+if(missed!==KNOWN_MISSED){console.error(`${recall}. Expected ${KNOWN_MISSED} known misses, found ${missed}.`);process.exit(1)}
+console.warn(`${recall}. KNOWN FAILURE: the section detector misses ${missed}.`)

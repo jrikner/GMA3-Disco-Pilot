@@ -97,7 +97,8 @@ test('Lua reader distinguishes nil, empty, own, shared, foreign-pool and unreada
     add(908,function() return {false} end)
     add(909,function() return 'unreadable' end)
     for i=910,940 do add(i,empty) end
-    package.loaded.socket={udp=function() return {
+    local ticks=0 function Timer(f,dt) if dt>1 then return end slices=(slices or 0)+1 f() end
+package.loaded.socket={gettime=function() ticks=ticks+0.03 return ticks end,udp=function() return {
       sendto=function(_,packet)
         local i,n,body=string.unpack('>i4i4z',packet,25)
         print(i,n,body)
@@ -159,4 +160,46 @@ test('exported Lua blocks a shared or unknown overwrite and accepts an ordinary 
     print(count)
   `)
   assert.deepEqual(output.trim().split('\n').map(Number), [0, 0, 0, 0, 0, 0, 0, script.length])
+})
+
+test('swapped packets are harmless, a lost one is reported and nothing stays behind', { skip: !hasLua }, async () => {
+  const { buildReaderCommands, READER_INCOMPLETE } = await import('../src/ma3/reader.js')
+  const [head, ...rest] = buildReaderCommands({ host: '127.0.0.1', token: 'one' })
+  const run = commands => lua(desk + `
+    add(901,empty)
+    local ticks=0 local late={} function Timer(f,dt) if dt>1 then late[rawlen(late)+1]=f else f() end end
+    package.loaded.socket={gettime=function() ticks=ticks+0.001 return ticks end,udp=function() return {
+      sendto=function(_,packet) print(packet:find('${READER_INCOMPLETE}',1,true) and 'incomplete' or 'data') end, close=function() end } end}
+    ${commands.map(c => c.slice(5, -1)).join('\n')}
+    for _,f in ipairs(late) do f() end
+    assert(DP_SRC_one==nil)
+  `).trim().split('\n').at(-1) || 'nothing'
+  assert.equal(run([head, rest[1], rest[0], ...rest.slice(2)]), 'data')
+  assert.equal(run([head, rest[0], ...rest.slice(2)]), 'incomplete')
+  assert.equal(run([head, ...rest.slice(0, -1)]), 'nothing')
+})
+
+test('the reader stays on the desk for the next read, is one packet then, and says so when it is gone', { skip: !hasLua }, async () => {
+  const { buildReaderCommands, READER_MISSING } = await import('../src/ma3/reader.js')
+  const first = buildReaderCommands({ host: '127.0.0.1', token: 'one', keepAs: 'r1' })
+  const next = buildReaderCommands({ host: '127.0.0.1', token: 'two', keepAs: 'r1', installed: true })
+  assert.equal(next.length, 1)
+  assert.ok(next[0].length <= 1200, String(next[0].length))
+  assert.ok(!/["\\]|--/.test(next[0].slice(5, -1)))
+  const run = commands => commands.map(c => c.slice(5, -1)).join('\n')
+  const out = lua(desk + `
+    add(901,empty)
+    local ticks=0 local late={} function Timer(f,dt) if dt>1 then late[rawlen(late)+1]=f else f() end end
+    package.loaded.socket={gettime=function() ticks=ticks+0.001 return ticks end,udp=function() return {
+      sendto=function(_,packet) local token,i,n,body=string.unpack('>zxxi4i4z',packet,21) print(packet:match('one') or packet:match('two'),packet:find('${READER_MISSING}',1,true) and 'missing' or 'data') end,
+      close=function() end } end}
+    ${run(first)}
+    print('---')
+    ${run(next)}
+    print('---')
+    local real=os.time os.time=function() return real()+700 end
+    for _,f in ipairs(late) do f() end assert(DPReader==nil)
+    ${run(next)}
+  `).trim().split('---').map(part => [...new Set(part.trim().split('\n'))])
+  assert.deepEqual(out, [['one\tdata'], ['two\tdata'], ['two\tmissing']])
 })

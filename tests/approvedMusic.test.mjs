@@ -71,7 +71,7 @@ test('zero phase excludes breakdown motion, automatic Rock retires in blackout, 
   assert.equal(z.get().genre,'rock')
   z.engine.setBlackout(true)
   z.commands.length=0
-  proc(false)
+  for(let i=0;i<270;i++)proc(false)
   assert.deepEqual(z.commands,[])
   z.engine.setBlackout(false)
   assert.notEqual(z.get().genre,'rock')

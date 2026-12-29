@@ -66,7 +66,7 @@ export function replacementLua(dump, rows, preview) {
       local addr,k=address(r[1],r[2])
       local o=assert(get(addr),addr..' missing')
       assert(not checked[addr] and index():find(r[1]..':'..r[2]..':'..r[3]..',',1,true)
-        and content(o)==r[4] and GetVar(vars,k)==stamp(o,r[3],r[1]),addr..' changed or ownership unknown')
+        and content(o)==r[4] and owns(k,o,r[3],r[1]),addr..' changed or ownership unknown')
       checked[addr]=o
       if r[1]=='Sequence' then
         local ok,msg=DPRemove(r[1],r[2],r[3],true)

@@ -30,6 +30,7 @@ const BEAT_HISTORY_MAX = 90         // Increased from 60 for more stable estimat
 const SILENCE_THRESHOLD = 0.005     // RMS below this = silence
 const BPM_RESYNC_WINDOW_MS = 12000  // Increased from 10s for more history
 const MIN_ONSET_INTERVAL_MS = 220
+const MAX_ANALYSIS_RATE = 48000     // windows below are counted in samples and frames, tuned at 44.1 and 48 kHz
 
 // Spectral flux onset detection thresholds
 const FLUX_STDDEV_MULTIPLIER = 1.45  // Adaptive threshold on spectral-flux-like onset strength
@@ -51,9 +52,12 @@ let smoothedEnergy = 0
 let smoothedCentroid = 0
 let smoothedLowBand = 0            // EMA of low-band energy
 let silenceFrames = 0
+let relearnFrames = 0
 let previousAmplitudeSpectrum = null // Prior spectrum for manual spectral flux calculation
 let fluxHistory = []                 // recent onset-strength values for adaptive thresholding
 const SILENCE_FRAMES_THRESHOLD = 30 // ~3 seconds of silence
+const FORGET_TEMPO_S = 5 // this much silence ends a song
+const RELEARN_TEMPO_S = 10 // and the tracker needs this long to move to the next one
 
 let callback = null
 let processorNode = null
@@ -62,6 +66,7 @@ let previousFrame = null
 let pendingSamples = []
 let connectedSourceNode = null
 let currentSampleRate = DEFAULT_SAMPLE_RATE
+let decimate = null
 const loadedWorkletContexts = new WeakSet()
 
 // Hop-rate tempo tracker state (sample clock)
@@ -163,10 +168,41 @@ function finishHop() {
   }
 }
 
+/** Bring 88.2 to 192 kHz audio down to 44.1 or 48 kHz: a windowed-sinc low-pass, then every nth sample. */
+export function createDecimator(factor) {
+  const half = 8 * factor
+  const taps = Float32Array.from({ length: 2 * half + 1 }, (_, i) => {
+    const x = i - half, cut = 0.9 / factor
+    const sinc = x ? Math.sin(Math.PI * cut * x) / (Math.PI * x) : cut
+    return sinc * (0.54 + 0.46 * Math.cos(Math.PI * x / half))
+  })
+  const gain = taps.reduce((a, b) => a + b, 0)
+  taps.forEach((_, i) => { taps[i] /= gain })
+  const line = new Float32Array(taps.length)
+  let at = 0, phase = 0
+  return samples => {
+    const out = new Float32Array(Math.floor((phase + samples.length) / factor))
+    let n = 0
+    for (const sample of samples) {
+      line[at] = sample
+      at = (at + 1) % line.length
+      if (++phase < factor) continue
+      phase = 0
+      let sum = 0
+      for (let i = 0, j = at; i < taps.length; i++) { sum += taps[i] * line[j]; if (++j === line.length) j = 0 }
+      out[n++] = sum
+    }
+    return out
+  }
+}
+
 function resetDetectorState(sampleRate, cb) {
+  const factor = sampleRate > MAX_ANALYSIS_RATE ? Math.ceil(sampleRate / MAX_ANALYSIS_RATE) : 1
+  decimate = factor > 1 ? createDecimator(factor) : null
+  sampleRate /= factor
   callback = cb
   onsetHistory = []
-  silenceFrames = 0
+  silenceFrames = relearnFrames = 0
   lastOnsetTime = 0
   smoothedEnergy = 0
   smoothedCentroid = 0
@@ -270,14 +306,17 @@ export function stopBPMDetector() {
   pendingSamples = []
   connectedSourceNode = null
   currentSampleRate = DEFAULT_SAMPLE_RATE
+  decimate = null
   callback = null
 }
 
 function processChunk(chunk) {
   if (!chunk?.length) return
+  if (decimate) chunk = decimate(chunk.every(Number.isFinite) ? chunk : chunk.map(v => Number.isFinite(v) ? v : 0))
 
   for (let i = 0; i < chunk.length; i++) {
-    const sample = chunk[i]
+    // One NaN would stay in every running average until a restart.
+    const sample = Number.isFinite(chunk[i]) ? chunk[i] : 0
     hopEnergySum += sample * sample
     hopLowpassState = hopLowpassAlpha * hopLowpassState + (1 - hopLowpassAlpha) * sample
     hopLowSum += hopLowpassState * hopLowpassState
@@ -396,6 +435,10 @@ function handleFrame(features, frameSamples = null) {
   }
 
   const isSilent = silenceFrames > SILENCE_FRAMES_THRESHOLD
+  // After a long silence the old tempo proves nothing about the next song: unknown until that has been heard a while.
+  // The tracker itself carries on. Restarting it cost a correct tempo on real tracks with a pause in them.
+  if (silenceFrames * BUFFER_SIZE / currentSampleRate >= FORGET_TEMPO_S) relearnFrames = Math.ceil(RELEARN_TEMPO_S * currentSampleRate / BUFFER_SIZE)
+  else if (relearnFrames && !isSilent) relearnFrames--
 
   // Smooth features (exponential moving average)
   smoothedEnergy = smoothedEnergy * 0.85 + (rms || 0) * 0.15
@@ -438,7 +481,7 @@ function handleFrame(features, frameSamples = null) {
     onsetThreshold: fluxThreshold,
     beatLockStrength,
     drums: !isSilent && drums.present,
-    tempoConfidence: tempoTracker.confidence,
+    tempoConfidence: relearnFrames ? 0 : tempoTracker.confidence,
     // Beat, bar and phrase (barTracker.js). Times are on the sample clock, in ms from the start.
     beatPhase: barTracker.beatPhase,
     beatInBar: barPosition?.beatInBar ?? null,

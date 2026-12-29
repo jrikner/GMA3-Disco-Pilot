@@ -8,7 +8,7 @@ export const DEFAULT_PERFORMANCE = Object.freeze({
   night: normalizeNight(), phrase: 0,
   motifs: Object.freeze([]),
   stage: null, direction: null, trims: neutral,
-  restraint: 'off', noFlash: false, noStrobe: false,
+  restraint: 'off', noFlash: false, noStrobe: false, strobeHz: 0,
   energy: 'balanced',
   locks: Object.freeze({ colour: false, position: false, movement: false, dimmer: false, beam: false }),
   fades: Object.freeze({
@@ -39,6 +39,7 @@ export function mergePerformance(current, patch) {
     direction: patch?.direction === undefined ? current.direction : normalizeDirection(patch.direction),
     restraint: ['off', 'moderate', 'high'].includes(patch?.restraint) ? patch.restraint : current.restraint,
     noFlash: typeof patch?.noFlash === 'boolean' ? patch.noFlash : current.noFlash,
+    strobeHz: Number.isFinite(patch?.strobeHz) ? Math.min(20, Math.max(0, patch.strobeHz)) : current.strobeHz ?? 0,
     noStrobe: typeof patch?.noStrobe === 'boolean' ? patch.noStrobe : current.noStrobe,
     energy: ['restrained', 'balanced', 'aggressive'].includes(patch?.energy) ? patch.energy : current.energy,
     avoidRepeats: typeof patch?.avoidRepeats === 'boolean' ? patch.avoidRepeats : current.avoidRepeats,

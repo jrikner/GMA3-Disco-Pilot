@@ -511,7 +511,15 @@ async function loadDetector() {
     }
   })()
 
-  await loadPromise
+  try {
+    await loadPromise
+  } finally {
+    // One failed load must not switch genre off until a restart: the next Start tries again.
+    if (detectorStatus.reason !== 'ready') {
+      graphModel?.dispose?.()
+      loadPromise = graphModel = null
+    }
+  }
 }
 
 function safeDelete(value) {
@@ -523,8 +531,18 @@ function safeDelete(value) {
   }
 }
 
+// Room noise in a pause has no genre, and the model is scaled up to hear it. While silent nothing is collected
+// or decided. After a longer silence the next music starts from an empty window.
+const SILENCE_RESET_MS = 10000
+let silentSince = null
+export function setGenreSilent(silent, nowMs = Date.now()) {
+  if (!silent) { silentSince = null; return }
+  silentSince ??= nowMs
+  if (audioRingLength && nowMs - silentSince >= SILENCE_RESET_MS) resetStreamingState()
+}
+
 function appendAudioChunk(chunk) {
-  if (!chunk?.length || !audioRingBuffer || audioRingCapacity <= 0) return
+  if (silentSince != null || !chunk?.length || !audioRingBuffer || audioRingCapacity <= 0) return
 
   let offset = 0
   while (offset < chunk.length) {
@@ -719,7 +737,7 @@ function report(genre, selection, provisional) {
 }
 
 async function runAnalysis() {
-  if (isAnalysisRunning || !['ready', 'retrying'].includes(detectorStatus.reason)) return
+  if (silentSince != null || isAnalysisRunning || !['ready', 'retrying'].includes(detectorStatus.reason)) return
 
   // Before the window is full, the audio so far is looped to fill it and the
   // verdict is marked provisional; the first full window replaces it.
@@ -739,7 +757,7 @@ async function runAnalysis() {
       ? loopToLength(getRecentAudioSamples(audioRingLength), audioRingCapacity)
       : getRecentAudioSamples(audioRingCapacity)
     const logits = await predictWindow(windowSamples)
-    if (generation !== streamGeneration) return
+    if (generation !== streamGeneration || silentSince != null) return
     logitsTap?.(logits)
     const aggregatedScores = aggregateDiscogsScores(logits)
     const selection = selectGenre(aggregatedScores)
@@ -798,6 +816,7 @@ export function setContextWeights(contextGenres) {
 
 export async function startGenreDetector(audioContext, cb) {
   callback = cb
+  silentSince = null
   currentSampleRate = audioContext?.sampleRate || currentSampleRate
   resetStreamingState()
 
@@ -809,7 +828,10 @@ export async function startGenreDetector(audioContext, cb) {
     }
   }
 
-  if (detectorStatus.reason !== 'ready') {
+  // Every start has its own callback. If audio was stopped or restarted during a wait, this one is over:
+  // going on would add a second analysis timer that nothing stops.
+  const over = () => callback !== cb
+  if (over() || detectorStatus.reason !== 'ready') {
     return null
   }
 
@@ -821,6 +843,7 @@ export async function startGenreDetector(audioContext, cb) {
     await audioContext.audioWorklet.addModule(GENRE_BUFFER_WORKLET_URL)
     loadedWorkletContexts.add(audioContext)
   }
+  if (over()) return null
 
   const processor = new AudioWorkletNode(audioContext, 'genre-buffer-processor', {
     numberOfInputs: 1,

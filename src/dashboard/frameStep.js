@@ -17,7 +17,7 @@ export function frameStep(frame, { frozen, locked, memo = {}, pipeline, applyGen
   // A manual lock, capture restart or Hold can outlast the change notification.
   // Reconcile on release, even before the first verdict from a new input.
   const stage = !locked && !audio.drums && engine.getState?.()
-  const retireRock = stage?.genre === 'rock' && !stage.hold
+  const retireRock = stage?.genre === 'rock' && !stage.hold && genre !== 'rock'
   if (retireRock && (genre === 'unknown' || pipeline.rockBlocked)) {
     applyGenre('corporate', 0, { rockBlocked: true })
   } else if (!locked && (retireRock || genre !== before || (unlocked && genre !== 'unknown'))) {

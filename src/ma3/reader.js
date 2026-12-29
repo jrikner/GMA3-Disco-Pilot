@@ -19,7 +19,8 @@
  *
  * The answer comes back as OSC messages sent with LuaSocket straight to the
  * app (`/dp/import  token, index, total, jsonPiece`), so the console needs no
- * OSC output line. The reader never stores, deletes, assigns or selects.
+ * OSC output line. It works in slices of about 20 ms with a timer between them, so a
+ * large show does not hold up the console's Lua task. The reader never stores, deletes, assigns or selects.
  */
 
 export const IMPORT_ADDRESS = '/dp/import'
@@ -57,8 +58,9 @@ end
 // Shared by readback, live validation, and the standalone removal macro.
 // Use property names, stable object addresses, children and actual phasers.
 // The digest detects edits. It is not proof of ownership without the receipt.
+// `rest`, if given, is called between properties so a caller in a coroutine can spread the work.
 export const contentLua = String.raw`
-local function content(o)
+local function content(o,rest)
   local a,b=2166136261,5381
   local function feed(v)
     local s=type(v)..':'..(type(v)=='number' and string.format('%.17g',v) or tostring(v))..string.char(0)
@@ -90,6 +92,7 @@ local function content(o)
       if not volatile[key] or key=='appearance' and o:GetClass()=='Layout' then
         feed(k) add(h:Get(k))
       end
+      if rest then rest() end
     end
     if class=='Preset' or class=='Part' then add(assert(GetPresetData(h,false,false))) end
     local children=h:Children()
@@ -179,6 +182,7 @@ local function recipeEvidence(s)
   local pool=DataPool()
   local data,sources={},{}
   for _,c in ipairs(s:Children()) do
+    rest()
     if c:GetClass()=='Cue' then
       local no=c.No
       assert(type(no)=='number' or no==nil and c:Index()==1)
@@ -235,6 +239,8 @@ local host, port, token, seqFrom, seqTo = ...
 local seqLo, seqHi = math.min(901, seqFrom or 901), math.max(1200, seqTo or 1200)
 local socket = require('socket')
 local udp = socket.udp()
+local sliced = 0
+local function rest() if socket.gettime() - sliced > 0.02 then coroutine.yield() end end
 local NUL, BS, QT = string.char(0), string.char(92), string.char(34)
 local function pad(s) return s..string.rep(NUL, 4 - s:len() % 4) end
 local function send(i, n, payload)
@@ -274,9 +280,10 @@ local function enc(v)
 end
 ${fixturesOnly ? '' : SEQUENCE_LUA}
 local function read()
+  local pool0, show0 = DataPool(), Root().ManetSocket.Showfile
 ${fixturesOnly ? '' : String.raw`
   local function fingerprint(h)
-    local ok,result=pcall(content,h)
+    local ok,result=pcall(content,h,rest)
     if ok then return result end
   end
   DPProgramSnapshot=function()
@@ -379,6 +386,7 @@ ${fixturesOnly ? '' : String.raw`
       if n == 0 then return end
       local counts, list, members = {}, {}, {}
       for i = 1, n do
+        rest()
         local ti = typeOf(sd[i].sf_index)
         if ti then counts[ti] = (counts[ti] or 0) + 1 end
         local fid = fidOf(sd[i].sf_index)
@@ -441,6 +449,7 @@ ${fixturesOnly ? '' : String.raw`
   local color, pos, colorCut, posCut = {}, {}, false, false
   for i, p in ipairs(DataPool().PresetPools[4]:Children()) do
     if i > 400 then colorCut = true break end
+    rest()
     local vals, covered, mode = {}, {}, ''
     pcall(function() mode = p:Get('PresetMode', Enums.Roles.Display) end)
     pcall(function()
@@ -469,6 +478,7 @@ ${fixturesOnly ? '' : String.raw`
   end
   for i, p in ipairs(DataPool().PresetPools[2]:Children()) do
     if i > 400 then posCut = true break end
+    rest()
     local covered, reached, mode = {}, {}, ''
     pcall(function() mode = p:Get('PresetMode', Enums.Roles.Display) end)
     pcall(function()
@@ -500,6 +510,7 @@ ${fixturesOnly ? '' : String.raw`
   ${sequenceDetails ? 'local detailed={' + sequenceDetails.map(n=>'['+n+']=true').join(',') + '}' : ''}
   for i = seqLo, seqHi do
     local s = DataPool().Sequences[i]
+    rest()
     if s then
       push(seqUsed, i)
 ${fixturesOnly ? '' : String.raw`
@@ -553,6 +564,7 @@ ${fixturesOnly ? '' : String.raw`
       local pp = DataPool().PresetPools[k]
       for i = seqLo, seqHi do
         local p = pp[i]
+        rest()
         if p then
 ${fixturesOnly ? '          push(presets, { pool = k, no = i, name = p.Name })' : String.raw`
           local d,users
@@ -581,18 +593,28 @@ ${fixturesOnly ? '          push(presets, { pool = k, no = i, name = p.Name })' 
   pcall(function() preview = Programmer():Parent().Name == 'Preview' end)
   local user,profile
   pcall(function() user=CurrentUser().Name profile=CurrentProfile().Name end)
+  assert(DataPool() == pool0 and Root().ManetSocket.Showfile == show0, 'The show changed during the read')
   return { v = 1, poolNo=DataPool().No, user=user, profile=profile, show = show, preview = preview, version = Version(), types = types, groups = groups, color = color, pos = pos, colorCut = colorCut, posCut = posCut, seqUsed = seqUsed, seq = seq, seqRange = { seqLo, seqHi }, mat = mat, matSize = matSize, presets = presets, presetPools = presetPools, speed = speed }
 end
-local ok, result = pcall(read)
-if not ok then
-  send(0, 0, tostring(result))
-else
-  local json = enc(result)
-  local size = 1200
-  local n = math.ceil(json:len() / size)
-  for i = 1, n do send(i, n, json:sub((i - 1) * size + 1, i * size)) if i%24==0 then socket.sleep(0.002) end end
+local job = coroutine.create(function()
+  local ok, result = pcall(read)
+  if not ok then
+    send(0, 0, tostring(result))
+  else
+    local json = enc(result)
+    local size = 1200
+    local n = math.ceil(json:len() / size)
+    for i = 1, n do send(i, n, json:sub((i - 1) * size + 1, i * size)) if i%24==0 then coroutine.yield() end end
+  end
+  udp:close()
+end)
+local function step()
+  sliced = socket.gettime()
+  local ok, problem = coroutine.resume(job)
+  if not ok then send(0, 0, tostring(problem)) udp:close() return end
+  if coroutine.status(job) ~= 'dead' then Timer(step, 0.01, 1) end
 end
-udp:close()
+step()
 `
 
 /** The reader as one line, safe for the MA3 command line. */
@@ -605,21 +627,34 @@ export function readerSource({ fixturesOnly = false, sequenceDetails } = {}) {
 /**
  * Command-line commands that carry the reader to the console and run it.
  * `host`/`port` are where the console should send the answer (this computer).
+ * `keepAs`: leave the reader on the desk under that name, so the next read is one command (`installed`). It is
+ * removed there ten minutes after its last use, and a desk that no longer has it answers READER_MISSING.
  */
-export function buildReaderCommands({ host, port = IMPORT_PORT, token, seqFrom = 901, seqTo = 1200, fixturesOnly = false, sequenceDetails }) {
+export const READER_MISSING = 'Reader missing'
+export const READER_INCOMPLETE = 'The read request reached the desk incomplete. Read again.'
+export function buildReaderCommands({ host, port = IMPORT_PORT, token, seqFrom = 901, seqTo = 1200, fixturesOnly = false, sequenceDetails, keepAs, installed = false }) {
+  if (keepAs !== undefined && !/^\w+$/.test(keepAs)) throw new Error('Reader name must be plain text.')
   if (!/^[\w.:-]+$/.test(String(host)) || !/^\w+$/.test(String(token))) {
     throw new Error('Reply address and token must be plain text.')
   }
   // The reader always covers 901–1200, plus the exact block Build will write.
   if (![seqFrom, seqTo].every((n) => Number.isInteger(n) && n >= 1)) throw new Error('Sequence numbers must be whole numbers.')
+  const call = `f('${host}',${Number(port)},'${token}',${seqFrom},${seqTo})`
+  const tidy = `Timer(function() local r=DPReader if r and os.time()-r.at>=600 then DPReader=nil end end,601,1)`
+  const refuse = reason => `local u=require('socket').udp() local function p(s) return s..string.rep(string.char(0),4-s:len()%4) end local z=string.pack('>i4',0) `
+    + `u:sendto(p('${IMPORT_ADDRESS}')..p(',siis')..p('${token}')..z..z..p('${reason}'),'${host}',${Number(port)}) u:close()`
+  if (keepAs && installed) return [`Lua "local r=DPReader if r and r.id=='${keepAs}' then r.at=os.time() ${tidy} local f=r.run ${call} else ${refuse(READER_MISSING)} end"`]
   const source = readerSource({ fixturesOnly, sequenceDetails })
   const buffer = 'DP_SRC_' + token
-  const commands = [`Lua "${buffer}={}"`]
+  // Numbered, so swapped packets do no harm. A lost last line would leave the pieces behind: the desk drops them itself.
+  const commands = [`Lua "${buffer}={} Timer(function() ${buffer}=nil end,30,1)"`]
+  let pieces = 0
   for (let i = 0; i < source.length; i += SOURCE_PIECE) {
-    commands.push(`Lua "${buffer}[rawlen(${buffer})+1]=[==[${source.slice(i, i + SOURCE_PIECE)}]==]"`)
+    commands.push(`Lua "${buffer}[${++pieces}]=[==[${source.slice(i, i + SOURCE_PIECE)}]==]"`)
   }
   commands.push(
-    `Lua "local s=table.concat(${buffer}) ${buffer}=nil local f=assert(load(s)) f('${host}',${Number(port)},'${token}',${seqFrom},${seqTo})"`,
+    `Lua "local t=${buffer} or {} ${buffer}=nil local n=0 for _ in pairs(t) do n=n+1 end local f=n==${pieces} and load(table.concat(t)) `
+      + `if f then ${keepAs ? `DPReader={id='${keepAs}',run=f,at=os.time()} ${tidy} ` : ''}${call} else ${refuse(READER_INCOMPLETE)} end"`,
   )
   return commands
 }

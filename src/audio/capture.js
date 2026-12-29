@@ -43,7 +43,7 @@ export function silentDefaultAlternative(devices = [], chosenId = null) {
   return others.find((d) => /built-?in|internal|macbook/i.test(d.label || '')) || others[0] || null
 }
 
-export async function startCapture(deviceId = null, { route, onStatus, onLevel, gain } = {}) {
+export async function startCapture(deviceId = null, { route, onStatus, onLevel, onGap, gain } = {}) {
   if (audioContext && sourceNode && currentDeviceId !== deviceId) {
     await stopCapture()
   }
@@ -76,7 +76,7 @@ export async function startCapture(deviceId = null, { route, onStatus, onLevel, 
     ? { sampleRate:route.sampleRate } : {})
   if (context.state === 'suspended') await context.resume()
   signal.throwIfAborted()
-  const input = network ? await connectDante(context, route, onStatus, signal, false, onLevel) : context.createMediaStreamSource(stream)
+  const input = network ? await connectDante(context, route, onStatus, signal, false, onLevel, onGap) : context.createMediaStreamSource(stream)
   signal.throwIfAborted()
   sourceNode = input
   inputGainNode = audioContext.createGain()
@@ -144,7 +144,9 @@ export function getInputGain() {
   return currentInputGain
 }
 
-export function captureFailure(error) {
+/** `reconnecting`: this input was running and dropped out, so an absent device may still come back. */
+export function captureFailure(error, { reconnecting = false } = {}) {
+  if (reconnecting && error?.missing) return {retry:true, message:error.message+' Retrying…'}
   if (error?.retry === false) return {retry:false, message:error.message}
   if (error?.name === 'NotSupportedError') {
     return { retry:false, message:'Audio capture unavailable. Check your input or open the Mac app, then press Start Listening.' }

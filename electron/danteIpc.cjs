@@ -36,6 +36,9 @@ function registerDante(ipc, currentFrame) {
   // renderer sees the error. Keep that stream's release result for Stop.
   const releases = new Map()
   let catalog = [], endpoints = [], scannedAt = 0
+  // A level sweep opens many muted checks on one device. Confirm that device once per sweep, not per channel.
+  // Every check still re-reads the receiver patch, and a started input always looks again.
+  let confirmed = null
   function stopScan() {
     const old = scan
     scan = null
@@ -84,7 +87,7 @@ function registerDante(ipc, currentFrame) {
         })
         meters={id,bank}
       }
-      return {flows,receivers}
+      return {flows,receivers,limited:Boolean(discovered.limited)}
     } catch (e) { return {error:e.message} }
     finally { if (scan === job) stopScan() }
   })
@@ -155,10 +158,15 @@ function registerDante(ipc, currentFrame) {
     if (route.kind==='unicast') {
       // The picker is only a starting point. Repeat discovery before opening
       // any saved TX, preview or muted check, including both sides of a mix.
-      const browser = job.browser = createDanteDiscovery()
+      const devices = JSON.stringify([route.address,route.device,receiver?.device,scannedAt])
       let fresh
-      try { fresh = await browser.scan(route.address,!!receiver) } catch { fresh=[] }
-      finally { browser.stop(); job.browser=null }
+      if (slot==='meter' && confirmed?.devices===devices && Date.now()-confirmed.at<60000) fresh=confirmed.rows
+      else {
+        const browser = job.browser = createDanteDiscovery()
+        try { fresh = await browser.scan(route.address,!!receiver,[route.device,receiver?.device]) } catch { fresh=[] }
+        finally { browser.stop(); job.browser=null }
+        confirmed = fresh.length ? {devices,at:Date.now(),rows:fresh} : null
+      }
       if (sessions.get(slot)!==job) return {error:'Dante input cancelled.'}
       const verify=(channel,name)=>{
         const matches=fresh.filter(r=>r.kind==='unicast' && !r.disabled && r.address===route.address &&
@@ -170,6 +178,12 @@ function registerDante(ipc, currentFrame) {
       if (!verify(route.channel,input.name) || route.secondChannel && !verify(route.secondChannel,input.secondName) ||
           receiver && !fresh.some(r=>r.kind==='receiver' && r.device===receiver.device && r.source===receiver.source && r.address===receiver.address)) {
         stopAudio(slot)
+        confirmed=null
+        // Absent is not changed: during a reconnect the renderer may ask again until it is back.
+        const absent=(list,kind,want)=>want && !list.some(r=>r.kind===kind && r.device===want.device)
+        if (absent(fresh,'unicast',route) || absent(fresh,'receiver',receiver)) {
+          return {invalid:true,missing:true,error:route.device+' is not on the Dante network. Check its power and cable.'}
+        }
         return {invalid:true,error:'Transmitter or receiver changed. Scan again and reselect the source.'}
       }
       job.channels=fresh.filter(r=>r.kind==='unicast' && !r.disabled)

@@ -6,6 +6,8 @@ import { frameStep } from '../src/dashboard/frameStep.js'
 import { createLightingEngine } from '../src/engine/lightingEngine.js'
 import { buildShowPlan } from '../src/ma3/showPlan.js'
 
+// Frames without drums: 270 are 25 s, more than 12 bars from 116 BPM up.
+const bridge = (step, n = 270) => { let last; for (let i = 0; i < n; i++) last = step(); return last }
 const rock = { genre: 'rock', scores: { rock: .96, corporate: .01 } }
 
 // Drive the actual sample clock, filters, hop measurements and frame callback.
@@ -46,7 +48,12 @@ test('even a strong provisional Rock verdict needs recent audio drums and a fres
   assert(p.rockBlocked)
   assert.equal(p.onFrame(150, { drums: true }), 'corporate')
   assert.equal(p.onModel(rock), 'rock')
-  assert.equal(p.onFrame(150, { drums: false, confidence: 0 }), 'corporate')
+  // A short bridge keeps it, also when a new verdict lands inside.
+  assert.equal(bridge(() => p.onFrame(150, { drums: false }), 100), 'rock')
+  assert.equal(p.onModel(rock), 'rock')
+  p.onFrame(150, { drums: true })
+  assert.equal(bridge(() => p.onFrame(150, { drums: false }), 200), 'rock', 'counted from the last drums')
+  assert.equal(bridge(() => p.onFrame(150, { drums: false }), 20), 'corporate')
   p.onFrame(150, { drums: true })
   assert.equal(p.onModel(rock), 'rock')
   assert.equal(p.onFrame(150, { silent: true, drums: true }), 'corporate')
@@ -68,7 +75,7 @@ for (const looks of ['layers']) test(looks + ' keeps manual Rock, but context an
   applyGenre(pipeline.onModel(rock))
   assert.equal(engine.getState().genre, 'rock')
   engine.setHold(true)
-  step(false)
+  bridge(() => step(false), 400)
   assert.equal(pipeline.genre,'corporate')
   assert.equal(engine.getState().genre,'rock')
   engine.setHold(false)
@@ -115,4 +122,20 @@ test('old noisy strikes cannot qualify a later passage of bass notes', async () 
   assert.equal(detector.present, false)
   for (let t = 4800; t < 14000; t += 10) at(t)
   assert.equal(detector.present, false)
+})
+
+test('a 4 s bridge without drums in a rock song keeps the palette', () => {
+  const sent = [], events = []
+  const engine = createLightingEngine({ send: (c, a) => sent.push(a), onEvent: e => events.push(e.type) })
+  engine.configure({ plan: buildShowPlan({ show: {}, fixtureGroups: [{ maGroupName: 'Test', attributes: { rgb: true } }] }) })
+  engine.start()
+  const pipeline = createGenrePipeline(), memo = {}, applyGenre = g => engine.onGenre(g)
+  const step = drums => frameStep({ bpm: 120, rms: .2, drums, lowBandEnergy: .3 }, { pipeline, memo, applyGenre, engine })
+  step(true); applyGenre(pipeline.onModel(rock))
+  sent.length = events.length = 0
+  for (const drums of [true, false, true]) bridge(() => step(drums), 43)
+  assert.equal(engine.getState().genre, 'rock')
+  assert.ok(!sent.some(a => a.startsWith('colour:')), String(sent))
+  assert.ok(!events.includes('song'))
+  engine.stop()
 })

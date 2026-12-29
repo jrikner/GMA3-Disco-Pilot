@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react'
 import { adjustmentRange, normalizeCalibration, references, referenceValues, rigKey } from '../engine/calibration.js'
 import { DIMMER_POOL, MOVEMENT_POOL } from '../engine/looks.js'
 import { getOutputState } from '../engine/show.js'
-import useStore from '../store/appState.js'
+import useStore, { getSaveStatus } from '../store/appState.js'
 import { Stage } from './LookAudition.jsx'
 import styles from './Calibration.module.css'
 
@@ -98,7 +98,7 @@ export default function Calibration({ visible, session, plan, saved, control, sh
     try {
       useStore.getState().updateSession({calibration})
       setHistory([])
-      report(control.example ? 'Applied to example' : count ? 'Saved to current setup' : 'Defaults restored')
+      report(control.example ? 'Applied to example' : getSaveStatus().error ? 'Not saved. Applied for this run only.' : count ? 'Saved to current setup' : 'Defaults restored')
     } catch {
       report('Storage unavailable. Changes may only last this run.')
     }

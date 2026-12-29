@@ -60,3 +60,42 @@ test('named current rows need real capabilities, legacy groups stay held and typ
   for(const frostOpen of [null,{set:1,low:false}]) assert.ok(read({dimmer:true,frostOpen}))
   assert.throws(()=>read({dimmer:true},3,1.5),/Invalid layout/)
 })
+test('BUG-047: damaged member fields are refused, and every member read from a desk is accepted', async () => {
+  const { readProfile } = await import('../src/store/validateSetup.js')
+  const good = { fid: '101', sf: 101, grid: [0,0,0], ti: 1, type: 'Wash', mode: 'Mode 1', attrs: ['Dimmer'], reason: '', unknown: false, effect: false,
+    capabilities: { dimmer: true, frostOpen: { set: 2, low: true } } }
+  const setup = (member, group = {}) => ({ version: 3, session: { name: 'x', fixtureGroups: [{ id: 'a', maGroupName: 'Wash', fixtureType: 'Wash',
+    attributes: { dimmer: true }, evidence: { show: 's', pool: 1, no: 1, count: 1, members: [member] }, ...group }] } })
+  assert.equal(readProfile(setup(good)).fixtureGroups[0].evidence.members.length, 1)
+  for (const patch of [{ type: {} }, { fid: [1] }, { reason: { a: 1 } }, { capabilities: 'yes' }, { capabilities: { dimmer: 3 } }, { grid: 4 }, { attrs: null }])
+    assert.throws(() => readProfile(setup({ ...good, ...patch })), /Invalid setup/, JSON.stringify(patch))
+  assert.throws(() => readProfile(setup(good, { hazardReason: {} })), /Invalid setup/)
+  assert.throws(() => readProfile(setup(good, { detected: { attributes: [] } })), /Invalid setup/)
+})
+test('BUG-055: replacing a setup lists at most 15 changes and says how many more there are', async () => {
+  const { changeText } = await import('../src/store/compareSetups.js')
+  const rows = Array.from({ length: 40 }, (_, i) => ['Row ' + i, 'a'.repeat(500), 'b'])
+  const lines = changeText(rows).split('\n')
+  assert.equal(lines.length, 16)
+  assert.equal(lines.at(-1), '… and 25 more changes')
+  assert.ok(lines[0].length < 80)
+  assert.equal(changeText([['Name', 'A', 'B']]), 'Name · A → B')
+})
+test('BUG-047: members in the form the desk reader sends pass through the import and back from a saved file', async () => {
+  const { recommendGroups } = await import('../src/ma3/recommend.js')
+  const { readProfile } = await import('../src/store/validateSetup.js')
+  const fs = await import('node:fs')
+  const dump = JSON.parse(fs.readFileSync('tests/fixtures/show-dump.json', 'utf8'))
+  // Every fixture type of the recorded show, plus a cell without an ID, an unknown type and empty lists.
+  const member = (ti, i) => ({ sf: 100 + i, fid: String(i + 1), ti, attrs: dump.types[ti - 1]?.attrs ?? [], grid: [i, 0, 0], gridKnown: true,
+    xyz: [0, 0, 0], ancestors: i % 2 ? ['1'] : [], ancestryIncomplete: false, patch: '1.001', incomplete: false })
+  const members = dump.types.map((_, i) => member(i + 1, i))
+  members.push({ ...member(9999, 500), fid: undefined, attrs: [], ancestryIncomplete: true })
+  dump.groups = [...members.map((m, i) => ({ no: 1000 + i, name: 'One ' + i, n: 1, t: [[m.ti, 1]], members: [m] })),
+    { no: 2000, name: 'All', n: members.length, t: members.map(m => [m.ti, 1]), members }]
+  const fixtureGroups = recommendGroups(dump).map(r => ({ id: 'ma-' + r.no, fixtureType: r.fixtureType, maGroupName: r.maGroupName,
+    attributes: { dimmer: false, ...r.attributes }, evidence: r.evidence, hazard: r.hazard, hazardReason: r.hazardReason,
+    detected: { fixtureType: r.fixtureType, attributes: r.attributes } }))
+  const saved = JSON.parse(JSON.stringify({ version: 3, session: { name: 'x', fixtureGroups } }))
+  assert.equal(readProfile(saved).fixtureGroups.length, members.length + 1)
+})

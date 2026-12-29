@@ -15,15 +15,20 @@ const stage = value => fields(value, {
     position:nullable(p=>record(p)&&Number.isFinite(p.x)&&Number.isFinite(p.y))})),
   excluded: items => list(items,text),
 })
+const scalar = v => v == null || ['string','number','boolean'].includes(typeof v)
+// Shown and compared as they are in Routing: a nested object there would take the whole step down.
+const attributes = v=>record(v) && Object.entries(v).every(([k,x])=>k==='frostOpen'
+  ? x==null || x===false || (record(x) && slot(x.set) && flag(x.low)) : x===undefined || flag(x))
+const member = m => record(m) && list(m.attrs,text) && fields(m,{fid:scalar,sf:scalar,type:scalar,mode:scalar,reason:scalar,
+  unknown:scalar,effect:scalar,capabilities:nullable(attributes),grid:nullable(Array.isArray),ancestors:nullable(Array.isArray)})
 const group = value => fields(value, {
   id: id => (text(id) && Boolean(id)) || Number.isFinite(id),
   maGroupName: name => text(name) || Number.isFinite(name),
-  fixtureType:text, attributes:v=>record(v) && Object.entries(v).every(([k,x])=>k==='frostOpen'
-    ? x==null || x===false || (record(x) && slot(x.set) && flag(x.low)) : flag(x)), permissions:v=>map(v,flag),
-  protected:flag, effect:nullable(flag), hazard:flag, reviewRequired:flag,
-  profile:nullable(record), detected:record,
+  fixtureType:text, attributes, permissions:v=>map(v,flag),
+  protected:flag, effect:nullable(flag), hazard:flag, hazardReason:scalar, reviewRequired:flag,
+  profile:nullable(record), detected:v=>fields(v,{fixtureType:scalar,attributes:record}),
   memberChoices:v=>map(v,m=>fields(m,{effect:flag,protected:flag,lighting:flag,capabilities:c=>map(c,flag)})),
-  evidence:nullable(e=>record(e) && list(e.members,m=>record(m)&&list(m.attrs,text)) && Number.isInteger(e.count)),
+  evidence:nullable(e=>record(e) && list(e.members,member) && Number.isInteger(e.count)),
 })
 const master = nullable(item=>record(item) && slot(item.no) && item.no<=16 && text(item.name))
 const numberingMode = v=>v==='auto'||v==='manual'
@@ -36,13 +41,13 @@ const show = value => fields(value,{
   masterBindings:v=>fields(v,{beat:master,move:master}),
   beatSpeedMaster:v=>slot(v)&&v<=16, moveSpeedMaster:v=>slot(v)&&v<=16,
   positionPreset:text, groupPositions:v=>map(v,text), colorPresets:v=>map(v,text),
-  stageProgram:nullable(stage), buildPhasers:flag, liveLayout:flag,
+  stageProgram:nullable(stage), buildPhasers:flag, liveLayout:flag, holdOnLoss:flag, backupInput:nullable(v=>record(v) && text(v.id) && text(v.label)),
   liveMacroStart:Number.isFinite, liveAppearanceStart:Number.isFinite, liveLayoutNumber:Number.isFinite,
   presetEvidence:nullable(v=>map(v,p=>fields(p,{coverage:rows=>list(rows,r=>Array.isArray(r)&&r.length>=3)}))),
   library:v=>['full','compact'].includes(v), colorMode:v=>['presets','rgb'].includes(v),
 })
 const performance = value => fields(value, {
-  type:v=>['classic','band','dj'].includes(v), noFlash:flag, noStrobe:flag,
+  type:v=>['classic','band','dj'].includes(v), noFlash:flag, noStrobe:flag, strobeHz:Number.isFinite,
   locks:v=>map(v,flag), fades:v=>map(v,Number.isFinite), trims:v=>map(v,Number.isFinite),
   night:v=>list(v,p=>fields(p,{name:text,level:Number.isFinite,density:Number.isFinite,effects:flag})),
   direction:nullable(record), motifs:v=>list(v,record), stage:nullable(stage),

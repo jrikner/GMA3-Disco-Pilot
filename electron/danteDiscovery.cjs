@@ -4,6 +4,8 @@ const { isIPv4 } = require('node:net')
 
 const SERVICE = '_netaudio-bund._udp'
 const TX = '_netaudio-chan._udp'
+// One short dns-sd lookup per host. A network larger than this is cut, and the scan says so.
+const MAX_HOSTS = 64
 const FAILURE = 'Dante discovery failed. Check the network interface and Local Network access.'
 const rates = [44100, 48000, 88200, 96000, 176400, 192000]
 
@@ -102,7 +104,8 @@ function createDanteDiscovery({ launch = childProcess.spawn, networks = os.netwo
   let cancel
   function stop() { cancel?.() }
 
-  async function scan(address, includeReceivers = false) {
+  /** `only`: device names. Starting a known source reads nothing else, so a large network cannot crowd it out. */
+  async function scan(address, includeReceivers = false, only = null) {
     stop()
     const matches = Object.entries(networks()).filter(([name, entries]) =>
       /^[a-z][a-z0-9_.-]{0,31}$/i.test(name) && entries?.some(n => !n.internal && n.address === address))
@@ -116,7 +119,8 @@ function createDanteDiscovery({ launch = childProcess.spawn, networks = os.netwo
       const meters = new Map()
       const hosts = new Map()
       let done = false
-      let attempts = 0
+      let attempts = 0, limited = false
+      const wanted = device => !only || only.includes(device)
       const deadline = setTimeout(() => finish(), duration)
       cancel = () => finish(Object.assign(Error('Dante scan cancelled.'), { name: 'AbortError' }))
 
@@ -145,6 +149,7 @@ function createDanteDiscovery({ launch = childProcess.spawn, networks = os.netwo
             results.push({kind:'meter',device,address,source:[...ips][0],port,id})
           }
         }
+        if (limited) results.limited = true
         resolve(results)
       }
 
@@ -172,7 +177,7 @@ function createDanteDiscovery({ launch = childProcess.spawn, networks = os.netwo
         child.stdout.on('data', chunk => {
           if (!tasks.has(close)) return
           bytes += chunk.length
-          if (bytes > 256 * 1024) return finish(Error('Too many Bonjour announcements. Try scanning again.'))
+          if (bytes > 4 * 1024 * 1024) return finish(Error('Too many Bonjour announcements. Try scanning again.'))
           const lines = (buffer + chunk).split('\n')
           buffer = lines.pop()
           for (const line of lines) {
@@ -221,7 +226,8 @@ function createDanteDiscovery({ launch = childProcess.spawn, networks = os.netwo
         const key = name.toLowerCase()
         const previous = entries.get(key)
         if (match[1].toLowerCase() === 'add') {
-          if (previous || entries.size >= 48) return
+          if (only || previous) return
+          if (entries.size >= 48) { limited = true; return }
           entries.set(key, { name })
         } else if (previous) {
           previous.close?.()
@@ -238,14 +244,17 @@ function createDanteDiscovery({ launch = childProcess.spawn, networks = os.netwo
         if (separator <= 0 || separator === fullName.length - 1 || Buffer.byteLength(fullName) > 63 ||
             /[\x00-\x1f\x7f]/.test(fullName)) return
         const key = fullName.toLowerCase()
-        if (!channels.has(key) && channels.size < 512) {
+        if (!wanted(fullName.slice(separator + 1))) return
+        if (!channels.has(key) && channels.size >= MAX_HOSTS * 64) limited = true
+        else if (!channels.has(key)) {
           channels.set(key, { name: fullName.slice(0, separator), device: fullName.slice(separator + 1) })
         }
         return channels.get(key)
       }
 
       function resolveHost(host) {
-        if (done || hosts.has(host) || hosts.size >= 16) return
+        if (done || hosts.has(host)) return
+        if (hosts.size >= MAX_HOSTS) { limited = true; return }
         const ips = new Set()
         hosts.set(host, ips)
         run(['-G', 'v4', host], line => {
@@ -262,7 +271,7 @@ function createDanteDiscovery({ launch = childProcess.spawn, networks = os.netwo
         const m=/^(.+?)\._netaudio-cmc\._udp\s+(SRV|TXT)\s+(.+)$/i.exec(line)
         if (!m)return
         const device=m[1].replace(/\\(\d{3}|.)/g,(_,s)=>s.length===3 ? String.fromCharCode(Number(s)) : s)
-        if (Buffer.byteLength(device)>63 || /[\x00-\x1f\x7f]/.test(device) || (!meters.has(device) && meters.size>=16))return
+        if (Buffer.byteLength(device)>63 || /[\x00-\x1f\x7f]/.test(device) || !wanted(device) || (!meters.has(device) && meters.size>=MAX_HOSTS))return
         const item=meters.get(device)||{}
         meters.set(device,item)
         if(m[2]==='TXT'){
@@ -282,9 +291,11 @@ function createDanteDiscovery({ launch = childProcess.spawn, networks = os.netwo
       },()=>meters.clear())
       if (includeReceivers) run(['-Z','_netaudio-arc._udp','local.'],line=>{
         const match=/^(.+?)\._netaudio-arc\._udp\s+SRV\s+\d+\s+\d+\s+4440\s+([a-z0-9][a-z0-9_-]{0,62}\.local\.)(?:\s|$)/i.exec(line)
-        if (!match || receivers.size>=16) return
+        if (!match) return
+        if (receivers.size>=MAX_HOSTS) { limited=true; return }
         const device=match[1].replace(/\\(\d{3}|.)/g,(_,s)=>s.length===3 ? String.fromCharCode(Number(s)) : s)
         if (Buffer.byteLength(device)>63 || /[\x00-\x1f\x7f]/.test(device)) return
+        if (!wanted(device)) return
         const host=match[2].toLowerCase()
         if (receivers.has(device) && receivers.get(device)!==host) receivers.set(device,null)
         else receivers.set(device,host)

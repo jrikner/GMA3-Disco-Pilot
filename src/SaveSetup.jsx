@@ -1,6 +1,6 @@
 import useStore from './store/appState.js'
 import { readProfile } from './store/validateSetup.js'
-import { compareSetups } from './store/compareSetups.js'
+import { changeText, compareSetups } from './store/compareSetups.js'
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import styles from './wizard/Wizard.module.css'
 
@@ -49,7 +49,7 @@ export default function SaveSetup({ session, disabled, onSaved }) {
         const prior = await window.electronAPI.profileLoad({name})
         if (!prior?.success) throw Error('Cannot read the existing file. Save As to preserve it.')
         const changes=compareSetups(readProfile(prior.data),session)
-        const detail=changes.map(([key,before,after])=>key+' · '+before+' → '+after).join('\n')
+        const detail=changeText(changes)
         if (!window.confirm('Replace the saved setup “'+name+'”?\n'+detail)) return
       }
       if (useStore.getState().session!==session) throw Error('The draft changed. Review it and retry.')

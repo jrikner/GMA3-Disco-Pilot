@@ -55,6 +55,14 @@ export function denyAll() {
   return Object.fromEntries(permissionKeys.map(k=>[k,false]))
 }
 
+/** The capability boxes in Lights. An attribute that is off is never used, so un-ticking needs no permission
+ * change. Ticking allows the function again, except on a group that is blocked as a whole until reviewed. */
+export function tickCapability(group, key, on) {
+  const permissions = {...group.permissions}
+  if (on && !permissionKeys.every(k=>permissions[k]===false)) delete permissions[key]
+  return {...group, attributesCustomized:true, permissions, attributes:{...group.attributes,[key]:on}}
+}
+
 function missingFamily(m) {
   return !m.fid || m.ancestryIncomplete || (m.ancestors!=null &&
     (!Array.isArray(m.ancestors) || m.ancestors.some(id=>!id)))

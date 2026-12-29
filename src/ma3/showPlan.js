@@ -75,6 +75,7 @@ export const DEFAULT_SHOW_CONFIG = {
   stageProgram: null, // explicit snapshot from Build, independent of live performance edits
   // Live layout on the console (liveLayout.js)
   library: 'full', // 'full' | 'compact': every MAtricks variant, or COMPACT_MATRICKS only (layered layout)
+  holdOnLoss: false, // app or cable lost while armed: keep Base, Colour and Position on instead of releasing everything
   liveLayout: false, // keep the console layout up to date from the dashboard
   liveMacroStart: 901, // the first free block at or after these numbers is used
   liveAppearanceStart: 901,
@@ -215,6 +216,7 @@ export function buildShowPlan(session = {}, protectAll = false) {
   if (!positionCount) sequences.position = null
   if (!storesMovement || !moving.length) sequences.movement = null
   if (!dimmers.length) sequences.dimmer = null
+  if (groups.length && !dimmers.length) warnings.unshift('No light: no group lets Disco Pilot use its dimmer. The desk must hold the intensity. Check Dimmer in Lights and its permission.')
   if (!dimmers.length && !positionCount) sequences.base = null
   if (!flash.length) { sequences.hit = null; sequences.strobe = null }
   if (!config.buildPhasers) { sequences.dimmer = null; sequences.strobe = null }

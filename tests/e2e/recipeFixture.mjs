@@ -50,6 +50,7 @@ export function simulateDesk({session,fixture}) {
   const chunks=JSON.stringify(fixture.dump).match(/.{1,1200}/g)
   window.calls=[]
   window.events=[]
+  window.ran={}
   window.frames=[]
   window.bad=[]
   const pending={}
@@ -63,6 +64,7 @@ export function simulateDesk({session,fixture}) {
     async oscSend({address,args}) {
       const cmd=args[0]
       window.calls.push({address,cmd})
+      if(window.unplugged) return window.unplugged==='here' ? {success:false,error:'send EHOSTUNREACH'} : {success:true}
       function invalid(reason) {
         window.bad.push(reason)
         return {success:false,error:reason}
@@ -70,7 +72,7 @@ export function simulateDesk({session,fixture}) {
       if(address!=='/cmd'||!cmd.startsWith('Lua "')) return invalid('Unexpected message '+cmd.slice(0,90))
       const ping=cmd.match(/p\('\/dp\/ping'\)\.\.p\(',ssss'\)\.\.p\('(\w+)'\)/)
       const read=cmd.match(/f\('[^']+',\d+,'(\w+)'/)
-      if(ping) reply('/dp/ping',ping[1],'2.5.1.1','false',fixture.dump.show)
+      if(ping) reply('/dp/ping',ping[1],'2.5.1.1','false',window.otherShow||fixture.dump.show)
       if(read) {
         const response=window.changedSequence && fixture.reviewCount
           ? JSON.stringify({...fixture.dump, seq:fixture.dump.seq.map(s=>s.no===window.changedSequence ? {...s,name:'Edited elsewhere'} : s)}).match(/.{1,1200}/g)
@@ -85,13 +87,14 @@ export function simulateDesk({session,fixture}) {
       const piece=cmd.match(/^Lua "DP_(t\w+)\[(\d+)\]=\[==\[(.*)\]==\]"$/)
       if(piece) pending[piece[1]][+piece[2]-1]=piece[3]
       const done=cmd.match(/^Lua "local t=DP_(t\w+) .*rawlen\(t\)==(\d+)/)
-      if(done) {
-        const id=done[1],parts=pending[id]
+      const single=cmd.match(/^Lua "(local ok,msg=pcall\(.*p\('(t\w+)'\).*)"$/)
+      if(done || single) {
+        const id=done?done[1]:single[2],parts=done?pending[id]:[single[1]]
         const source=parts.join('')
         delete pending[id]
-        if(parts.filter(Boolean).length!==+done[2]||!source.includes("p('/dp/result')..p(',sss')..p('"+id+"')")) return invalid('Incomplete request')
+        if(done && parts.filter(Boolean).length!==+done[2]||!source.includes("p('/dp/result')..p(',sss')..p('"+id+"')")) return invalid('Incomplete request')
         const key=source.match(/local key='(\w+)'/)
-        const op=source.match(/DPLease\.(renew|check)\('(\w+)'\)/)
+        const op=source.match(/DPLease\.(renew|check|black)\('(\w+)'\)/)
         if (fixture.reviewCount && source.includes("return 'Reviewed '..#rows") &&
             source.includes('if false then for _,kind') && !source.includes("return 'Cleared '")) {
           window.events.push('review')
@@ -99,17 +102,23 @@ export function simulateDesk({session,fixture}) {
           return {success:true}
         }
         if(key && source.includes('DPLease=lease')) {
-          if(!closed || !fixture.dump.seq.every(s=>source.includes('digests['+s.no+']'))) return invalid('No recipe proof')
+          if((!closed && !source.includes("DPLease.may('"+lease+"')")) || !fixture.dump.seq.every(s=>source.includes('digests['+s.no+']'))) return invalid('No recipe proof')
+          // A desk whose lease was never confirmed in time expires by itself, so it stays closed here.
+          if(window.stallArm){ window.stallArm=false; await new Promise(resolve=>setTimeout(resolve,12300)); reply('/dp/result',id,'true','OK'); return {success:true} }
+          if(window.delayArm){ window.lateReply=()=>reply('/dp/result',id,'true','OK'); return {success:true} }
+          if(window.releasing-->0) { reply('/dp/result',id,'false','Another controller has playback or is still releasing'); return {success:true} }
           lease=key[1];closed=false
           window.events.push('armed')
         } else if(op && op[2]===lease && closed===(op[1]==='check')) window.events.push(op[1])
         else return invalid('Unknown lease operation')
-        reply('/dp/result',id,'true','OK')
+        reply('/dp/result',id,'true',op?.[1]==='renew'?['seen',...Object.entries(window.ran).map(e=>e.join(':'))].join(' '):'OK')
       }
-      const play=cmd.match(/^Lua "DPLease\.run\('(\w+)',(-?\d+),'([^']+)',([\d.]+)\)"$/)
+      const play=cmd.match(/^Lua "DPLease\.run\('(\w+)',(-?\d+),'([^']+)',([\d.]+),(\d+)\)"$/)
       if(play) {
         if(closed || play[1]!==lease) return invalid('Stale lease')
+        if(window.dropGoto && play[3].startsWith('Goto')) { window.dropGoto=0; window.dropped=play[3]; window.droppedAt=window.events.length-1; return {success:true} }
         window.events.push(play[3])
+        window.ran[({G:'g',O:'s',M:'m'}[play[3][0]]||(play[3].startsWith('FaderM')?'l':'t'))+Math.abs(play[2])]=play[5]
         if(window.delayAccent && play[3]==='Off Sequence '+fixture.hit) {
           await new Promise(resolve=>setTimeout(resolve,300))
           window.accentDone=true

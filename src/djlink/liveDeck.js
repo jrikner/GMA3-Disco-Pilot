@@ -1,10 +1,14 @@
 export const DEVICE_TIMEOUT = 10000
 export const MIXER_TIMEOUT = 7000
 
+// A beat holds for two beats at its own tempo, but a braked platter reports almost none: below this is no tempo.
+const MIN_BPM = 40
+const BEAT_VALID_MS = 2000
+
 export function fresh(deck, now) {
   const bpm = deck?.bpm * deck?.multiplier
-  return Number.isFinite(bpm) && bpm > 0 && deck.bpm < 655.35 &&
-    now >= deck.at && now - deck.at < 120000 / bpm
+  return Number.isFinite(bpm) && bpm >= MIN_BPM && deck.bpm < 655.35 &&
+    now >= deck.at && now - deck.at < Math.min(BEAT_VALID_MS, 120000 / bpm)
 }
 
 export function endpoint(device) {
@@ -33,7 +37,8 @@ export function liveDeck(devices, channels, previous, now) {
     (!previous.mac || d.mac === previous.mac) && d.count >= previous.firstCount)
   const latest = candidates.reduce((a, b) => !a || b.at > a.at ||
     (b.at === a.at && b.serial > a.serial) ? b : a, null)
-  const chosen = held && held.count - previous.firstCount < 8 ? held : latest
+  // Two decks in a mix both stay eligible: change only when this one goes off air or stops.
+  const chosen = held || latest
   if (!chosen) return null
   return { ...chosen, firstCount: chosen === held ? previous.firstCount : chosen.count }
 }
@@ -58,4 +63,13 @@ export function selectLink(devices, choice, mixerPair, previous, now) {
   const winner = blocked ? null : liveDeck(eligible,effective,previous,now)
   const live = winner && {...winner,ambiguous:!!ambiguous}
   return { mixer, channels:effective, live, blocked, conflicts }
+}
+
+/** The deck the "Next deck" key moves to: the next player by number that is on air with beats, never the current one. */
+export function nextDeck(devices, channels, current, now) {
+  const players = devices.filter(d => d.role === 'player')
+  const ready = players.filter(d => fresh(d, now) && (!channels || channels[d.number - 1]) &&
+    (!current || endpoint(d) !== endpoint(current)) && !players.some(other => other !== d && other.number === d.number))
+    .sort((a, b) => a.number - b.number)
+  return ready.find(d => d.number > (current?.number ?? 0)) || ready[0] || null
 }

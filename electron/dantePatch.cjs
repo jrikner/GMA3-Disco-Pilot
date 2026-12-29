@@ -26,20 +26,21 @@ function parsePage(packet, first) {
   return {rows,more:word(8)===0x8112 && rows.length>0}
 }
 
-function readPatch(device,signal) {
+function readPatch(device,signal,createSocket=dgram.createSocket) {
   const {address,source}=device
   if (signal?.aborted || ![address,source].every(ip=>isIPv4(ip) && +ip.split('.')[0]>0 &&
       +ip.split('.')[0]!==127 && +ip.split('.')[0]<224) || address===source) return Promise.reject(Error('Invalid receiver address.'))
   return new Promise((resolve,reject)=>{
-    const udp=dgram.createSocket('udp4')
+    const udp=createSocket('udp4')
     const rows=[]
-    let settled=false, timer
+    let settled=false, timer, again
     const cancel=()=>finish(Error('Patch read cancelled.'))
     function finish(err) {
       if(settled)return
       settled=true
       signal?.removeEventListener('abort',cancel)
       clearTimeout(timer)
+      clearTimeout(again)
       try { udp.close() } catch {}
       if(err) reject(err)
       else resolve(rows)
@@ -50,7 +51,11 @@ function readPatch(device,signal) {
       const start=rows.length+1
       const request=Buffer.alloc(16)
       ;[0x27ff,16,start,READ_RX,0,1,start,0].forEach((word,index)=>request.writeUInt16BE(word,index*2))
-      udp.send(request,PORT,source,e=>{if(e)finish(e)})
+      const ask=()=>{ if(!settled)udp.send(request,PORT,source,e=>{if(e)finish(e)}) }
+      ask()
+      // One lost packet must not fail the start. A late double reply is for a page already read and is ignored.
+      clearTimeout(again)
+      again=setTimeout(ask,500)
     }
     signal?.addEventListener('abort',cancel,{once:true})
     udp.on('error',finish)

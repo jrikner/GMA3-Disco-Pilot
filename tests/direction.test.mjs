@@ -63,7 +63,7 @@ test('night caps and phrase evidence are explicit, bounded and source-independen
   assert.equal(performance.night[3].effects,true)
 })
 
-import { cues, ratings, suggestion, signatureEligible } from '../src/engine/director.js'
+import { addChange, cues, ratings, suggestion, signatureEligible, withoutCue } from '../src/engine/director.js'
 test('suggestions require positive explicit scores and can only adjust trims', () => {
   assert.equal(suggestion(ratings()),undefined)
   assert.equal(suggestion(ratings({Bigger:2,Darker:-1,unknown:50})),'Bigger')
@@ -81,4 +81,23 @@ test('named motifs are copied, validated and reset independently', () => {
   assert.notEqual(copy.motifs[0],saved.motifs[0])
   assert.equal(mergePerformance(copy,defaults).motifs.length,0)
   assert.equal(saved.motifs.length,1)
+})
+
+test('Tools applies only what was touched, and saving during a cue leaves the cue out', async () => {
+  const { mergePerformance, DEFAULT_PERFORMANCE } = await import('../src/engine/performance.js')
+  const before = mergePerformance(DEFAULT_PERFORMANCE, { type: 'dj', trims: { energy: 60 } })
+  const applied = mergePerformance(before, { trims: cues.Bigger, energy: 'balanced' })
+  const cue = { before, applied }
+  let changes = addChange({}, { trims: { variation: 80 } })
+  changes = addChange(changes, { trims: { movement: 40 }, noFlash: true })
+  assert.deepEqual(changes, { trims: { variation: 80, movement: 40 }, noFlash: true })
+  // Opened during the cue, applied after it.
+  const after = mergePerformance(before, changes)
+  assert.deepEqual([after.trims.energy, after.trims.density, after.trims.variation], [60, 50, 80])
+  const saved = mergePerformance(withoutCue(mergePerformance(applied, changes), cue), changes)
+  assert.deepEqual([saved.trims.energy, saved.trims.density, saved.trims.variation, saved.type], [60, 50, 80, 'dj'])
+  // A value the operator set on purpose during the cue stays.
+  const own = addChange({}, { trims: { energy: 85 } })
+  assert.equal(mergePerformance(withoutCue(applied, cue), own).trims.energy, 85)
+  assert.equal(withoutCue(applied, null), applied)
 })

@@ -59,7 +59,8 @@ function GlobalVars() return vars end
 function SetVar(t,k,v) t[k]=v return true end
 function GetVar(t,k) return t[k] end
 function DelVar(t,k) t[k]=nil return true end
-function HandleToStr(h) return tostring(h) end
+reads=0
+function HandleToStr(h) reads=reads+1 return tostring(h) end
 function DataPool() return dp end
 function ShowData() return sd end
 function Root() return {ManetSocket={Showfile=show}} end
@@ -181,6 +182,7 @@ for c in io.lines() do
     obj.kids[1].Source='changed'
     plugins['2']=function() print('changed plugin called') end
   elseif c=='!age' then now=now+23
+  elseif c=='!reads' then print('reads',reads) reads=0
   elseif c=='!bare' then plugins['2'](nil,nil)
   elseif c=='!counts' then print('counts',writes,#dp.Layouts:Children(),#dp.Macros:Children(),#sd.Appearances:Children())
   elseif c=='!reorder' then

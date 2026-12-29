@@ -1370,3 +1370,157 @@ test('releasing, disabling or handing over White in blackout prevents relighting
     assert.ok(!take().includes('On Sequence ' + plan.sequences.hit))
   }
 })
+
+test('deck tempo drives the speed masters when audio has stopped, and nothing else', () => {
+  const { engine, advance, take } = rig()
+  engine.start()
+  for (let i = 0; i < 30; i++) { engine.onFrame(frame({ bpm: 120 })); advance(93) }
+  take()
+  const section = engine.getState().section
+  for (let i = 0; i < 100; i++) { engine.onLinkTempo({ bpm: 131, beatInBar: 1 + i % 4, linkBeatId: String(i) }); advance(100) }
+  const sent = take()
+  assert.ok(sent.includes('Master 3.1 At BPM 131'), sent.join())
+  assert.ok(sent.every(c => /^Master 3/.test(c)))
+  assert.ok(sent.length <= 4, 'no flood: ' + sent.length)
+  assert.equal(engine.getState().section, section)
+  engine.setManualBpm(100)
+  take()
+  engine.onLinkTempo({ bpm: 140 })
+  assert.deepEqual(take().filter(c => c.includes('140')), [])
+})
+
+test('a drop after a drumless build fires once its drums appear within a bar, and never without them', () => {
+  const run = drumsAt => {
+    let section = 'verse', changed = false
+    const r = rig({ fallbackGenre: 'techno', createSections: () => ({ update: () => ({ section, changed, confidence: 1, buildProgress: 1, dropConfirmed: section === 'drop', dropStrength: 1 }) }) })
+    r.engine.start()
+    const step = (n, drums) => { for (let i = 0; i < n; i++) { r.engine.onFrame(frame({ drums, rms: 0.1, tempoConfidence: 1 })); r.advance(93) } }
+    step(200, true)
+    section = 'build'; step(80, false)
+    r.take()
+    section = 'drop'; step(drumsAt, false); const early = r.take(); step(60, drumsAt < 60)
+    return { early, late: r.take(), events: r.events.filter(e => e.type === 'drop').length }
+  }
+  const good = run(12)
+  assert.ok(!good.early.includes('On Sequence 908'), 'not before the drums')
+  assert.ok(good.late.includes('On Sequence 908'))
+  assert.ok(good.late.some(c => c === 'On Sequence 907'), 'strobe too')
+  assert.equal(good.events, 1, 'once')
+  const never = run(60)
+  assert.ok(![...never.early, ...never.late].includes('On Sequence 908'), 'tonal glide stays dark')
+  const late = run(30)
+  assert.equal(late.events, 0, 'more than a bar late is not this drop')
+})
+
+test('Downbeat restarts the running effects just before the next 1, and nothing else', () => {
+  const { engine, take, advance } = rig()
+  engine.start(); engine.onGenre('edm'); engine.setManualBpm(120)
+  for (let i = 0; i < 40; i++) { advance(93); engine.onFrame(frame({ bpm: 120, lowBandEnergy: 0.5, rms: 0.3, tempoConfidence: 0.9 })) }
+  engine.triggerDrop(); advance(9000)
+  engine.onFrame(frame({ bpm: 120, lowBandEnergy: 0.5, rms: 0.3, tempoConfidence: 0.9 }))
+  const running = Object.entries(engine.getState().active).filter(([k, on]) => on && ['dimmer', 'movement'].includes(k)).map(([k]) => k)
+  assert.ok(running.length, 'something to restart')
+  take()
+  engine.downbeat()
+  advance(1939); assert.deepEqual(take(), [])
+  assert.equal(engine.getState().downbeatPending, true)
+  advance(1)
+  const sent = take()
+  for (const key of running) assert.equal(sent.filter(c => c.startsWith(`Goto Sequence ${plan.sequences[key]} Cue`)).length, 1, key + ': ' + sent)
+  assert.ok(sent.every(c => running.some(key => c.includes(`Sequence ${plan.sequences[key]}`))), String(sent))
+  assert.ok(!sent.some(c => / Fade (?!0$)/.test(c)), String(sent))
+  assert.equal(engine.getState().downbeatPending, false)
+
+  engine.downbeat(); engine.setBlackout(true); take(); advance(3000)
+  assert.deepEqual(take(), [], 'blackout cancels it')
+  engine.setBlackout(false); engine.downbeat(); engine.setListening(true); take(); advance(3000)
+  assert.deepEqual(take(), [], 'Take Over cancels it')
+})
+
+test('an armed drop fires once like a manual Drop, survives doubt, and runs out after 16 bars', () => {
+  let next = { section: 'verse', changed: false, confidence: 0.1 }
+  const seen = []
+  const { engine, take, advance, events } = rig({ createSections: () => ({ update: f => { seen.push(f.expectDrop); return next } }) })
+  const step = (patch) => { next = { confidence: 0.1, buildProgress: 0, ...patch }; advance(93); engine.onFrame(frame({ bpm: 120, drums: false })); return take() }
+  const hit = `On Sequence ${plan.sequences.hit}`
+  engine.start(); engine.setManualBpm(120); engine.setDropDetection(false); step({ section: 'verse' })
+  assert.equal(engine.armDrop(), true)
+  assert.equal(engine.getState().dropArmed, true)
+  step({ section: 'breakdown' }); assert.equal(seen.at(-1), true)
+  assert.ok(step({ section: 'drop' }).includes(hit), 'no drums, no confirmation, automatic drops off: still fires')
+  assert.equal(engine.getState().dropArmed, false)
+  step({ section: 'verse' })
+  assert.ok(!step({ section: 'drop' }).includes(hit), 'once only')
+
+  engine.armDrop(); advance(33000); step({ section: 'verse' })
+  assert.equal(engine.getState().dropArmed, false)
+  assert.ok(events.some(e => /within 16 bars/.test(e.reason)))
+  engine.armDrop(); assert.equal(engine.armDrop(), false, 'a second press cancels')
+  for (const stop of [() => engine.setBlackout(true), () => { engine.setBlackout(false); engine.armDrop(); engine.triggerDrop() }]) {
+    engine.armDrop(); stop(); assert.equal(engine.getState().dropArmed, false)
+  }
+})
+
+test('changes made during Freeze go out at once, and Resume brings the look up to date without audio', () => {
+  const { engine, take } = rig()
+  engine.start(); engine.onGenre('edm'); engine.triggerDrop(); take()
+  engine.setFrozen(true)
+  assert.deepEqual(take(), [])
+  engine.setPerformance({ night: [{ name: 'Doors', level: 20, density: 60, effects: false }] })
+  engine.setPhase(0)
+  const night = take()
+  assert.ok(night.some(c => /^Fader(Master|Temp) Sequence/.test(c)), String(night))
+  engine.setPhase(null)
+  assert.ok(take().length)
+  engine.setFrozen(false)
+  assert.deepEqual(take(), [], 'nothing changed, nothing sent')
+})
+
+test('a strobe limit holds at every tempo: the master is slow before the strobe starts and fast again after it', () => {
+  for (const bpm of [70, 128, 180, 225]) for (const strobeHz of [0, 3, 4, 8]) {
+    const { engine, sent, advance } = rig()
+    engine.start(); engine.onGenre('edm'); engine.setPerformance({ strobeHz }); engine.setManualBpm(bpm)
+    engine.triggerDrop(); engine.setManualBpm(bpm - 1)
+    engine.setPerformance({ strobeHz: strobeHz ? strobeHz + 1 : 0 })
+    advance(20000); engine.setManualBpm(bpm)
+    let beat = 0, on = false, worst = 0, ran = false
+    for (const { command } of sent) {
+      if (command.startsWith('Master 3.1 ')) beat = Number(command.split(' ').at(-1))
+      if (command === `On Sequence ${plan.sequences.strobe}`) on = ran = true
+      if (command === `Off Sequence ${plan.sequences.strobe}`) on = false
+      if (on) worst = Math.max(worst, beat * 4 / 60)
+    }
+    assert.ok(ran && !on, 'the strobe ran and ended')
+    if (strobeHz) assert.ok(worst <= strobeHz + 1, `${bpm} BPM, limit ${strobeHz}: ${worst}`)
+    else assert.ok(worst > 4)
+    assert.equal(beat, bpm, 'tempo restored')
+  }
+})
+
+test('a drop that passes without flash or strobe says why, and one that fires clears it', () => {
+  const run = (setup, drop = {}) => {
+    let next = { section: 'verse', changed: false }
+    const r = rig({ createSections: () => ({ update: () => next }) })
+    const step = (patch, extra = {}) => { next = { confidence: 1, buildProgress: 0, ...patch }; r.advance(93); r.engine.onFrame(frame({ bpm: 120, drums: true, ...extra })) }
+    r.engine.start(); r.engine.onGenre('edm'); r.engine.setManualBpm(120); step({ section: 'breakdown' })
+    setup(r.engine)
+    step({ section: 'drop', dropConfirmed: true, dropStrength: 1, ...drop }, drop.frame)
+    if (drop.frame) for (let i = 0; i < 40; i++) step({ section: 'drop', dropConfirmed: true, dropStrength: 1 }, drop.frame)
+    return { reason: r.engine.getState().skippedDrop?.reason, step, engine: r.engine }
+  }
+  assert.equal(run(() => {}).reason, undefined)
+  assert.match(run(e => e.setDropDetection(false)).reason, /switched off/)
+  assert.match(run(e => e.onGenre('corporate')).reason, /genre/)
+  assert.match(run(e => e.setHold(true)).reason, /held/)
+  assert.match(run(e => e.setPerformance({ type: 'band' })).reason, /Band/)
+  assert.match(run(e => e.setPerformance({ noFlash: true, noStrobe: true })).reason, /flash and strobe are off/)
+  assert.match(run(() => {}, { dropConfirmed: false, dropStrength: 0.2 }).reason, /no build/)
+  assert.match(run(() => {}, { frame: { drums: false } }).reason, /No drums/)
+  const again = run(e => { e.setHit(true) })
+  assert.match(again.reason, /All White/)
+  again.engine.setHit(false); again.engine.triggerDrop()
+  assert.equal(again.engine.getState().skippedDrop, null)
+  const quiet = run(() => {})
+  quiet.step({ section: 'breakdown' }); quiet.step({ section: 'verse', missed: 'The bass came back, but not loud enough' })
+  assert.match(quiet.engine.getState().skippedDrop.reason, /not loud enough/)
+})

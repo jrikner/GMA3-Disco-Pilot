@@ -80,12 +80,15 @@ export function controller({ record, available, host, now = Date.now, session = 
         return rest.join(' ')
       }
     },
-    press(payload, states) {
+    /** `black`: the app is already in Blackout. */
+    press(payload, states, black = false) {
       const [id, boot, seq, serial, action, ...extra] = payload.split(' ')
       if (id !== session || boot !== challenge || !/^\d+$/.test(serial) || !Number.isSafeInteger(+serial)
         || +serial <= lastPress || extra.length || !layoutTiles(available).some(t => action && t.action === action)) return
       lastPress = +serial
-      const valid = shown && !pending && seq === String(frame) && now() >= shown.at && now() - shown.at < LEASE_MS &&
+      // Going dark is always wanted, whatever the picture showed. Everything else, and coming back, needs a current one.
+      const dark = action === 'blackout' && !black
+      const valid = dark || shown && !pending && seq === String(frame) && now() >= shown.at && now() - shown.at < LEASE_MS &&
         shown.picture === states.join('|')
       receipt = valid ? 'y' : 'n'
       shown = null // one press per acknowledged picture, even on a lost receipt

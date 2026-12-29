@@ -16,7 +16,7 @@ export function PerformanceSelector({ value, change, disabled }) {
   </div>
 }
 
-export default function PerformanceBar({ stage, control, live, starting, change, lockedGenre, manualBpm }) {
+export default function PerformanceBar({ armLine, stage, control, live, starting, change, lockedGenre, manualBpm, children }) {
   const { listening, takeOver, resumePreview, held, armed, busy } = control
   const track = useCurrentTrack()
   const showTrack = track?.playing && live.source === 'link' && live.isCapturing && !manualBpm &&
@@ -38,14 +38,15 @@ export default function PerformanceBar({ stage, control, live, starting, change,
     <PerformanceSelector value={type} change={change} disabled={busy && !listening}/>
     <div className={styles.performanceNote} data-output-status="" tabIndex={-1}>
       <strong>{title}</strong>
-      {manualBpm && !listening && <span> · Tapped tempo</span>}
-      {detail && <small>{detail}</small>}
+      {manualBpm && !listening && <span> · Manual tempo</span>}
+      {armLine ? <small title={armLine}><b>ARM sends</b> · {armLine}</small> : detail && <small>{detail}</small>}
     </div>
     {showTrack && <div className={styles.nowPlaying}>
       <strong>P{track.number} · {track.title || 'Untitled track'}{track.artist && ' — ' + track.artist}</strong>
       <small data-warning={!!track.warning}>{track.warning || [track.state, track.label, track.upcoming].filter(Boolean).join(' · ') ||
         (track.beat ? 'Beat ' + track.beat : 'Position unavailable')}</small>
     </div>}
+    {children}
     {listening
       ? <button key="resume" data-handover className={styles.handover} disabled={held} onClick={resumePreview}>Resume Preview</button>
       : <button key="take" data-handover className={styles.handover}

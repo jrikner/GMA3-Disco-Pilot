@@ -101,19 +101,22 @@ export function gateStatus({ targets, host, passed = null, verified = null }) {
  * Diagnostic reads are still possible while disarmed. The count includes
  * every locally accepted command and cannot establish receipt.
  */
-export function consoleHeader({ ready, reachable, lastError, gateOk, host, port, sentCount = 0 }) {
+export function consoleHeader({ ready, reachable, lastError, gateOk, host, port, sentCount = 0, desk, preview }) {
   if (!ready) return { dot: 'error', text: 'Console not connected' }
   const at = `${host}:${port}`
   const sent = `${sentCount} sent`
   if (reachable === false || lastError) return { dot: 'ready', text: `Console ${at}: ${lastError || 'no answer'} · ${sent}` }
   if (!gateOk) return { dot: 'ready', text: `Holding the show's commands · ${at} · ${sent}` }
   if (reachable !== true) return { dot: 'ready', text: `Sending to ${at}, no answer yet · ${sent}` }
+  if (preview) return { dot: 'ready', text: `Blocked by Preview on the desk · ${at}` }
+  if (desk && !desk.ok) return { dot: 'ready', text: `Desk not confirming · ${desk.missed} missed · ${at}` }
+  if (desk?.ms != null) return { dot: 'connected', text: [`Desk confirmed ${desk.cue || 'the link'}`, `${desk.ms} ms`, desk.missed && `${desk.missed} missed`, at].filter(Boolean).join(' · ') }
   return { dot: 'connected', text: `Sending to ${at} · ${sent}` }
 }
 
 /** What a run of `Lua "…"` lines did, as one short line. */
 function luaLine(lines) {
-  if (lines.some((e) => /assert\(load\(s\)\) f\('/.test(e.command))) return 'Lua: read show'
+  if (lines.some((e) => /^Lua "local (t|r)=DP.* f\('/.test(e.command))) return 'Lua: read show'
   if (lines.some((e) => /DP_SRC/.test(e.command))) return 'Lua: plugin upload'
   return 'Lua: console check'
 }

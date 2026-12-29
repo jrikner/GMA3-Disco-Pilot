@@ -2,16 +2,23 @@
 # New, private local candidate each run. Never write into a previous build.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-dest=$(mktemp -d "$PWD/release/pilot-1218/stage-XXXXXXXX")
+# In a worktree, DISCO_ASSETS names the main checkout, which holds the ignored models, Java libraries and release/.
+assets=${DISCO_ASSETS:-$PWD}
+# A separate test app needs its own name and ID. macOS and the saved setups follow them.
+name=${DISCO_APP_NAME:-Disco Pilot Layout Sync}
+id=${DISCO_APP_ID:-com.jrikner.discopilot.layoutsync1215}
+label=${DISCO_APP_NAME:-Disco Pilot Compact}
+dest=$(mktemp -d "$assets/release/pilot-1218/stage-XXXXXXXX")
 echo "$dest"
 root="$dest/source"
 mkdir -p "$root" "$dest/evidence"
 cp -cR src electron scripts index.html package*.json vite.config.js tests public build tools "$root/"
 cp -cR node_modules "$root/"
+cp -cR "$assets/public/models" "$root/public/"
 cd "$root"
 bridge=release/track-intel/bridge
 mkdir -p "$bridge" classes
-cp -R tools/beat-link/target/lib "$bridge/"
+cp -R "$assets/tools/beat-link/target/lib" "$bridge/"
 javac --release 17 -cp "$bridge/lib/*" -d classes tools/beat-link/src/main/java/*.java
 printf 'Manifest-Version: 1.0\nMain-Class: BeatLinkBridge\nClass-Path:' >bridge.mf
 for jar in "$bridge"/lib/*.jar; do printf ' lib/%s' "$(basename "$jar")" >>bridge.mf; done
@@ -21,14 +28,13 @@ java -jar "$bridge/bridge.jar" --self-test
 npm run check:models
 node_modules/.bin/vite build
 node scripts/prepareCandidate.mjs "$root"
-name='Disco Pilot Layout Sync'
-node_modules/.bin/electron-builder --mac "${1:-dir}" --arm64 --publish never -c.directories.output="$dest" -c.extraMetadata.productName="$name" -c.productName="$name" -c.appId=com.jrikner.discopilot.layoutsync1215 -c.mac.notarize=false -c.npmRebuild=false -c.electronDist="$root/node_modules/electron/dist" -c.mac.signIgnore='[.]pak$' -c.dmg.sign=true -c.dmg.title="Disco Pilot Compact" -c.dmg.artifactName="Disco Pilot Compact - Apple Silicon.dmg"
+node_modules/.bin/electron-builder --mac "${1:-dir}" --arm64 --publish never -c.directories.output="$dest" -c.extraMetadata.productName="$name" -c.productName="$name" -c.appId="$id" -c.mac.notarize=false -c.npmRebuild=false -c.electronDist="$root/node_modules/electron/dist" -c.mac.signIgnore='[.]pak$' -c.dmg.sign=true -c.dmg.title="$label" -c.dmg.artifactName="$label - Apple Silicon.dmg"
 app="$dest/mac-arm64/$name.app"
 codesign --verify --deep --strict --verbose=1 "$app"
 codesign -dv "$app"
 node scripts/verifyCandidate.mjs "$root" "$app" "$dest/evidence"
 if [[ ${1:-dir} == dmg ]]; then
-  img="$dest/Disco Pilot Compact - Apple Silicon.dmg"
+  img="$dest/$label - Apple Silicon.dmg"
   codesign --verify --strict "$img"
   hdiutil verify "$img"
   mkdir "$dest/mounted"

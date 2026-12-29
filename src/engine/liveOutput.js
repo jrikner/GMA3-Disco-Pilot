@@ -21,8 +21,12 @@ export function connectionIdentity(status) {
 
 export function acceptsShortcut(event) {
   if (event.repeat || event.isComposing || event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return false
-  if (event.target?.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(event.target?.tagName)) return false
-  return !(event.target?.tagName === 'BUTTON' && event.key === ' ')
+  const { tagName, type = 'text', isContentEditable } = event.target || {}
+  // Only typing blocks a shortcut. A switch, slider or menu that still has focus must not stop Blackout.
+  const control = tagName === 'INPUT' && /^(checkbox|radio|range|button)$/.test(type)
+  if (isContentEditable || tagName === 'TEXTAREA' || (tagName === 'INPUT' && !control)) return false
+  // Space keeps operating a control reached with Tab.
+  return !(event.key === ' ' && (control || tagName === 'BUTTON' || tagName === 'SELECT'))
 }
 
 // Take Over can replay the release after DISARM. Accept only one complete,
@@ -50,12 +54,16 @@ function isPlanShutdown(command, action, sequences) {
 }
 
 export function createLiveOutput({
-  status, getGate, send, expiry, note, onCommand, onDisarm = () => {}, now = Date.now, setTimer, storage,
+  status, getGate, send, expiry, note, onCommand, onDisarm = () => {}, now = Date.now, ticks = () => performance.now(), setTimer, storage,
   setDeliveryTimer = setTimeout, clearDeliveryTimer = clearTimeout,
 }) {
   const listeners = new Set()
   const owner = Symbol('output controller')
-  let marker = null, recovery = null, lastReply = null
+  let marker = null, recovery = null, lastReply = null, lastTick = null
+  // The wall clock also counts sleep, so it decides. It can be corrected backwards at any time: then the steady
+  // clock says how old the reply is. NTP moving a millisecond must not end a show.
+  const replyAge = () => { const age = now() - lastReply; return age >= 0 ? age : ticks() - lastTick }
+  const replied = () => { lastReply = now(); lastTick = ticks() }
   try {
     marker = storage?.getItem(CRASH_KEY)
     const saved = marker && JSON.parse(marker)
@@ -64,7 +72,8 @@ export function createLiveOutput({
   } catch { /* Older and damaged markers still require manual acknowledgement. */ }
   let state = {
     mode: 'rehearsal', listening: false, commands: [], pending: [], problem: '', interrupted: Boolean(marker),
-    show: '', connection: '', draining: false, verified: false, recovery,
+    show: '', connection: '', draining: false, verified: false, recovery, deskPreview: false,
+    resumable: false, // armed output was lost, and nobody has acknowledged it yet
   }
   const publish = patch => {
     state = { ...state, ...patch }
@@ -100,8 +109,7 @@ export function createLiveOutput({
 
   function fresh() {
     if (!state.verified) return false
-    const elapsed = now() - lastReply
-    if (elapsed >= 0 && elapsed < MAX_REPLY_AGE) return true
+    if (replyAge() < MAX_REPLY_AGE) return true
     disarm('Console verification expired during a pause. Check the original console.', true)
     return false
   }
@@ -128,11 +136,13 @@ export function createLiveOutput({
     onCommand({ ...entry, mode, type: 'command' })
   }
 
-  function disarm(problem = '', lost = false, takingOver = false) {
+  // `sendFailed`: still try to release, but if that fails too the connection is gone and Resume show applies.
+  function disarm(problem = '', lost = false, takingOver = false, sendFailed = false) {
     generation++
+    blackRun = null
     const dropped = state.mode !== 'disarmed' || lost ? queue.clear() : []
     const wasArmed = state.mode === 'armed'
-    if (wasArmed && !lost && (now() - lastReply >= MAX_REPLY_AGE || now() < lastReply)) {
+    if (wasArmed && !lost && replyAge() >= MAX_REPLY_AGE) {
       lost = true
       problem = 'Console verification expired. Check the original console.'
     }
@@ -160,8 +170,9 @@ export function createLiveOutput({
     active.clear()
     onDisarm()
     publish({
-      mode: 'disarmed', listening: state.listening || takingOver, verified: false,
+      mode: 'disarmed', listening: state.listening || takingOver, verified: false, deskPreview: false,
       problem, interrupted: state.interrupted || (lost && (wasArmed || pending.size > 0)),
+      resumable: state.resumable || (lost && wasArmed),
     })
     if (release) {
       updatePending()
@@ -170,7 +181,7 @@ export function createLiveOutput({
         updatePending()
       }, error => {
         pending.set('playback', { sending:false })
-        publish({interrupted:true,problem:'Release unconfirmed. Check the original console. '+error.message})
+        publish({interrupted:true,resumable:state.resumable || sendFailed,problem:'Release unconfirmed. Check the original console. '+error.message})
         updatePending()
       })
       return
@@ -261,12 +272,40 @@ export function createLiveOutput({
             updatePending()
           }
           if (run === generation && !reply?.success) {
-            disarm(reply?.error || 'Send failed. Verify the console again.')
+            disarm(reply?.error || 'Send failed. Verify the console again.', false, false, true)
           }
         })
       },
     })(command, action)
     if (!accepted) disarm('The gate refused an output command.', true)
+  }
+
+  // One desk step for the whole blackout, repeated until the desk confirms it or the look comes back.
+  let blackRun = null
+  function startBlack() {
+    if (!fresh()) return
+    if (!sameSocket()) { disarm('Connection changed. Check effects at the original console.', true); return }
+    if (!ownsOutput()) { disarm(LOST_OWNER, true); return }
+    const run = blackRun = {}
+    pending.set('blackout', { sending: true })
+    updatePending()
+    const current = () => run === blackRun && state.mode === 'armed'
+    void (async () => {
+      try {
+        while (current()) if (await expiry.black()) break
+        if (!current()) return
+        pending.clear()
+        active.clear()
+        updatePending()
+      } catch (error) {
+        if (current()) disarm('Blackout not confirmed. Check the console. ' + error.message, true)
+      }
+    })()
+  }
+  function endBlack() {
+    if (!blackRun) return
+    blackRun = null
+    if (pending.delete('blackout')) updatePending()
   }
 
   const queue = createSendQueue({ send: dispatch, now, setTimer })
@@ -282,8 +321,8 @@ export function createLiveOutput({
   return {
     getState: () => state,
     diagnostics: () => {
-      const age = state.verified && lastReply != null ? now()-lastReply : null
-      return { ...queue.metrics(), age, current: age != null && age >= 0 && age < MAX_REPLY_AGE }
+      const age = state.verified && lastReply != null ? replyAge() : null
+      return { ...queue.metrics(), age, current: age != null && age < MAX_REPLY_AGE }
     },
     subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn) },
     configure(plan, actions = {}) {
@@ -298,7 +337,7 @@ export function createLiveOutput({
     },
     verify(connection, show) {
       if (state.mode !== 'disarmed' || state.listening || state.interrupted || pending.size || !status().ready || status().building || !show || connectionIdentity(status()) !== connection) return false
-      lastReply = now()
+      replied()
       publish({ verified: true, connection, show, problem: '' })
       return true
     },
@@ -309,7 +348,7 @@ export function createLiveOutput({
         disarm(LOST_OWNER, true)
         return false
       }
-      lastReply = now()
+      replied()
       return true
     },
     arm() {
@@ -340,6 +379,19 @@ export function createLiveOutput({
       return true
     },
     disarm,
+    /** The desk ignores starts while in Preview. Returns true when it has just left it and needs the look again. */
+    setDeskPreview(on) {
+      if (state.mode !== 'armed' || state.deskPreview === on) return false
+      if (on) queue.clear()
+      publish({ deskPreview: on })
+      return !on
+    },
+    /** Commands the desk never ran. Wait while newer ones are queued: the next check compares again. */
+    resend(lost) {
+      if (state.mode !== 'armed' || state.deskPreview || blackRun || queue.depth()) return
+      note(`Resent ${lost.length} command${lost.length === 1 ? '' : 's'} the desk did not receive`)
+      for (const { command, action } of lost) queue(command, action)
+    },
     takeOver() {
       if (!state.listening) disarm(state.problem, false, true)
     },
@@ -349,7 +401,7 @@ export function createLiveOutput({
       if (state.mode === 'armed' || state.draining || !forgetMarker(true)) return
       queue.clear()
       pending.clear()
-      publish({ interrupted: false, problem: '', verified: false })
+      publish({ interrupted: false, problem: '', verified: false, resumable: false })
       updatePending()
     },
     clearQueue() {
@@ -359,9 +411,14 @@ export function createLiveOutput({
       // releases or adjustments from a different event.
       shuttingDown = true
       queueMicrotask(() => { shuttingDown = false })
+      if (state.mode === 'armed' && expiry?.black) startBlack()
     },
     enqueue(command, action = 'custom', until) {
       if (state.mode === 'disarmed') return
+      // Already carried by the one blackout request: record it, send nothing more.
+      if (shuttingDown && blackRun) { event(command, action, 'armed'); return }
+      if (blackRun && !action.startsWith('off:')) endBlack()
+      if (state.deskPreview && !shuttingDown && !action.startsWith('off:')) return
       let effectRelease = false
       if (state.mode === 'armed') {
         // Guard before enqueue so a changed release cannot replace a queued

@@ -136,3 +136,14 @@ test('R13-05 software and unknown announcements cannot become tempo sources',()=
     assert.equal(at(150).live,null)
   }
 })
+test('BUG-045: a player that gets a new address keeps the tempo at once', () => {
+  const {send,at}=fixture()
+  send(announce(1,mac),a,0)
+  send(beat(),a,100)
+  assert.equal(at(100).live.address,a)
+  send(announce(1,mac),b,400)
+  send(beat(),b,500)
+  const state=at(600)
+  assert.deepEqual(state.devices.map(d=>d.address),[b])
+  assert.equal(state.live.address,b)
+})

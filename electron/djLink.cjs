@@ -74,6 +74,9 @@ function createReader(selected, emit) {
     if (flags) Object.assign(row, { channels: flags.channels, flagsAt: now })
     if (beat) Object.assign(row, { ...beat, name: beat.name || row.name, at: now, serial: ++serial,
       count: prior.count + 1, effectiveBpm: beat.bpm * beat.multiplier })
+    // The same player on a new address: its old entry would count as a second player with that number for 10 s.
+    if (mac) for (const [other, d] of devices)
+      if (other !== key && d.mac === mac && d.number === number && d.role === role) devices.delete(other)
     devices.set(key, row)
     dirty = true
     tick(now, (beat || delegated) && key)
@@ -91,33 +94,62 @@ function createReader(selected, emit) {
 }
 
 function listen(address, emit) {
-  const available = () => interfaces().filter(i => address === '*' ? !i.internal : i.address === address)
+  let adapter
+  // A renewed DHCP lease changes the address, not the adapter the operator chose.
+  const available = () => {
+    const all = interfaces()
+    if (address === '*') return all.filter(i => !i.internal)
+    const exact = all.filter(i => i.address === address)
+    return exact.length ? exact : all.filter(i => i.name === adapter && !i.internal)
+  }
   const selected = available()
+  adapter = selected[0]?.name
   if (!selected.length) throw Error('No matching network. Connect the DJ network and scan again.')
   const reader = createReader(selected, emit)
   const sockets = new Map()
   let closed = false, bound = 0, timer
-  function stop() {
-    if (closed) return
-    closed = true
+  function release() {
     clearInterval(timer)
+    timer = null
+    bound = 0
     for (const socket of sockets.values()) {
       try { socket.close() } catch { /* bind failed */ }
     }
+    sockets.clear()
+  }
+  function stop() {
+    if (closed) return
+    closed = true
+    release()
+  }
+  // Cable, switch, sleep or DHCP: close, say so, and listen again when the network is back.
+  function lost() {
+    release()
+    emit({ listening: false, devices: [], error: 'Network disconnected. Listening resumes when it returns.' })
+    timer = setInterval(() => {
+      let current
+      try { current = available() } catch { return }
+      if (!current.length) return
+      clearInterval(timer)
+      timer = null
+      reader.updateNetworks(current)
+      try { open() } catch { lost() }
+    }, 2500)
   }
   function bind(port) {
     const socket = dgram.createSocket({ type: 'udp4', reuseAddr: true })
     sockets.set(port, socket)
     socket.on('error', error => {
       if (closed || sockets.get(port) !== socket) return
-      stop()
+      release()
+      closed = true
       emit({ listening: false, devices: [], error: 'Cannot listen on UDP ' + port + ' (' + error.code + ')' })
     })
     socket.on('message', (bytes, remote) => {
-      if (!closed && bound === 2) reader.receive(port, bytes, remote.address, Date.now())
+      if (!closed && bound === 2 && sockets.get(port) === socket) reader.receive(port, bytes, remote.address, Date.now())
     })
     socket.bind(port, () => {
-      if (closed || timer || ++bound !== 2) return
+      if (closed || timer || sockets.get(port) !== socket || ++bound !== 2) return
       reader.tick(Date.now())
       let refreshAt = Date.now() + 2500
       timer = setInterval(() => {
@@ -127,8 +159,7 @@ function listen(address, emit) {
           let current
           try { current = available() } catch { current = [] }
           if (!current.length) {
-            stop()
-            emit({ listening: false, devices: [], error: 'Network disconnected. Reconnect and retry the scan.' })
+            lost()
             return
           }
           reader.updateNetworks(current)
@@ -137,14 +168,15 @@ function listen(address, emit) {
       }, 100)
     })
   }
-  try {
+  function open() {
     bind(50000)
     bind(50001)
-  } catch (error) { stop(); throw error }
+  }
+  try { open() } catch (error) { stop(); throw error }
   // Beat Link needs exclusive ownership of the announcement socket. Keep
   // receiving live beats and mixer flags on 50001 throughout the handoff.
   stop.delegateDiscovery = enabled => {
-    if (closed || !timer) throw Error('Wait for device discovery to start.')
+    if (closed || !timer || bound !== 2) throw Error('Wait for device discovery to start.')
     const socket = sockets.get(50000)
     if (enabled && socket) {
       sockets.delete(50000)

@@ -58,7 +58,8 @@ function GetPresetData(h)
   if h==off then return {count=0} end
   error('unexpected handle')
 end
-package.loaded.socket={udp=function() return {
+local ticks=0 function Timer(f) slices=(slices or 0)+1 f() end
+package.loaded.socket={gettime=function() ticks=ticks+0.03 return ticks end,udp=function() return {
   sendto=function(_,packet)
     local i,n,body=string.unpack('>i4i4z',packet,25)
     io.write(body)
@@ -119,4 +120,10 @@ test('fixture reader uses MA 2.5 nested selection grid and patch coordinates wit
   assert.deepEqual(member.xyz,[-4.5,2.25,6])
   assert.deepEqual(member.grid,[7,4,2])
   assert.equal(member.gridKnown,true)
+})
+
+test('the reader works in slices and refuses a show that changes half way', {skip:!hasLua},()=>{
+  const read = change => execFileSync('lua',['-'],{encoding:'utf8',input:lua+change+'\nlocal function read(...) '+readerSource()+" end read('127.0.0.1',9124,'abc') assert(slices and slices>20,slices)"})
+  assert.equal(JSON.parse(read('')).show,'test')
+  assert.match(read("local n=0 function Timer(f) slices=(slices or 0)+1 n=n+1 if n==21 then Root=function() return {ManetSocket={Showfile='other'}} end end f() end"),/show changed during the read/)
 })

@@ -469,7 +469,9 @@ test('the Lua plugin runs the same check and refuses on a clash', { skip: !hasLu
       local speed = {${speed.map(([no, name, refs, level = 50]) => `[${no}] = { Name = '${name}', GetReferences = function() return {${Array(refs).fill('1').join(',')}} end, GetFader = function() ${level === 'error' ? "error('no fader')" : `return ${level}`} end }`).join(', ')}}
       local matPool = ${mats}
       if matPool and matPool.MaxCount == nil then matPool.MaxCount = function() return 1000 end end
-      function DataPool() return { Sequences = seqs, MAtricks = matPool, PresetPools = ${presets} } end
+      local pool = { Sequences = seqs, MAtricks = matPool, PresetPools = ${presets} }
+      function DataPool() return pool end
+      function Root() return { ManetSocket = { Showfile = 'show' } } end
       function ShowData() return { Masters = { Speed = speed } } end
       sent = 0
       function Cmd(c)

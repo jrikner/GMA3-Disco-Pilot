@@ -18,6 +18,14 @@ test('route check closes on failure and never needs a send method', async () => 
   socket.connect = () => socket.emit('error', new Error('EHOSTUNREACH'))
   assert.deepEqual(await networkRoute(options, () => socket), { error: 'EHOSTUNREACH' })
   assert.equal(closed, true)
+  // Node hands a failed connect to the callback, without an error event.
+  closed = false
+  socket.connect = (port, target, done) => done(new Error('ENETUNREACH'))
+  assert.deepEqual(await networkRoute(options, () => socket), { error: 'ENETUNREACH' })
+  assert.equal(closed, true)
+  socket.connect = (port, target, done) => done()
+  socket.address = () => ({ address: '0.0.0.0' })
+  assert.match((await networkRoute(options, () => socket)).error, /No network route/)
 })
 
 test('invalid input never opens a socket or looks up a hostname', async () => {

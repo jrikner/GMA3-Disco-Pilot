@@ -73,20 +73,26 @@ function watch(target,report) {
 }
 
 // Refresh from the renderer only while the picker is visible. A stalled or
-// closed window loses its lease even if renderer cleanup never executes.
-function meterBank(targets,send) {
-  let last=Date.now()
+// closed window loses its lease even if renderer cleanup never executes: the
+// levels are cleared, never left standing, and the next renewal starts again.
+function meterBank(targets,send,open=watch) {
+  let last, clock, stops=[], ended=false
   const latest=new Map()
-  const stops=targets.slice(0,16).map(t=>watch(t,data=>latest.set(t,{data,at:Date.now()})))
-  const clock=setInterval(()=>{
-    if(Date.now()-last>4500)return stop()
-    send([...latest.values()].filter(item=>Date.now()-item.at<1000).map(item=>item.data))
-  },125)
-  function stop(){
+  function start(){
+    last=Date.now()
+    stops=targets.slice(0,16).map(t=>open(t,data=>latest.set(t,{data,at:Date.now()})))
+    clock=setInterval(()=>{
+      if(Date.now()-last>4500){ pause(); send([]); return }
+      send([...latest.values()].filter(item=>Date.now()-item.at<1000).map(item=>item.data))
+    },125)
+  }
+  function pause(){
     clearInterval(clock)
+    clock=null
     stops.forEach(close=>close())
     latest.clear()
   }
-  return {stop,renew(){last=Date.now()}}
+  start()
+  return {stop(){ ended=true; if(clock)pause() },renew(){ if(ended)return; if(clock)last=Date.now(); else start() }}
 }
 module.exports={frame,subscription,meterBank}

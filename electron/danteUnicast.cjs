@@ -57,8 +57,8 @@ const errors = {
 
 function createUnicastFlow(route, media, { createSocket, every, cancel, now }, fail) {
   const control = createSocket({ type: 'udp4' })
-  const sequence = randomInt(1, 65535)
-  let timer, handle, senderPort, lastAudio, requestedAt, releaseDeadline
+  const sequence = randomInt(1, 65534)
+  let timer, handle, packet, resent = false, senderPort, lastAudio, requestedAt, releaseDeadline
   let closed = false, finish
   const released = new Promise(resolve=>{finish=resolve})
   function complete(confirmed,reason) {
@@ -83,8 +83,7 @@ function createUnicastFlow(route, media, { createSocket, every, cancel, now }, f
       complete(false,'Subscription was never acknowledged. No release sent.')
       return released
     }
-    const release = header(16, sequence + 1, RELEASE)
-    release.set(handle, 10)
+    const release = releaseOf(handle)
     // Let the datagram leave before closing, even on a route switch.
     // Never hold the socket open indefinitely for a failed send.
     releaseDeadline = setTimeout(()=>complete(false,'Release unconfirmed'), 300)
@@ -101,10 +100,23 @@ function createUnicastFlow(route, media, { createSocket, every, cancel, now }, f
     const time = now()
     if (time - (lastAudio ?? requestedAt) >= TIMEOUT) {
       failure(Error(handle ? 'No Dante audio. Check the transmitter and select the input again.' : 'No response from the Dante transmitter.'))
+    } else if (!handle && !resent && time - requestedAt >= 500) {
+      resent = true
+      ask()
     } else if (senderPort && time - lastAudio < 500) {
       try { media.send(KEEPALIVE, senderPort, route.source, e => { if (e) failure(e) }) }
       catch (e) { failure(e) }
     }
+  }
+  // The same request again, same sequence: one lost packet must not fail the start.
+  const ask = () => {
+    try { control.send(packet ??= request(route, media.address().port, sequence), route.port, route.source, error => { if (error) failure(error) }) }
+    catch (error) { failure(error) }
+  }
+  const releaseOf = (held, number = sequence + 1) => {
+    const release = header(16, number, RELEASE)
+    release.set(held, 10)
+    return release
   }
   function start(ready) {
     control.on('error', failure)
@@ -116,6 +128,13 @@ function createUnicastFlow(route, media, { createSocket, every, cancel, now }, f
           b.readUInt16BE(4)===sequence+1 && b.readUInt16BE(6)===RELEASE) {
         const ok=b.readUInt16BE(8)===1
         return complete(ok,ok?'Released':'Release rejected')
+      }
+      // Both requests arrived and the transmitter opened two flows: give the second one back.
+      if (!closed && handle && resent && from.address === route.source && from.port === route.port && b.length >= 16 && b.length <= 1500 &&
+          b.readUInt16BE(2) === b.length && b.readUInt16BE(4) === sequence && b.readUInt16BE(6) === CREATE && b.readUInt16BE(8) === 1 &&
+          !handle.equals(b.subarray(10, 16))) {
+        control.send(releaseOf(b.subarray(10, 16), sequence + 2), route.port, route.source, () => {})
+        return
       }
       if (closed || handle || requestedAt == null ||
           from.address !== route.source || from.port !== route.port ||
@@ -135,8 +154,7 @@ function createUnicastFlow(route, media, { createSocket, every, cancel, now }, f
       try {
         requestedAt = now()
         timer = every(tick, 250)
-        control.send(request(route, media.address().port, sequence), route.port, route.source,
-          error => { if (error) failure(error) })
+        ask()
       } catch (error) { failure(error) }
     })
   }

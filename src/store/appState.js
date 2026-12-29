@@ -1,3 +1,4 @@
+import { readLink, writeLink } from '../djlink/lastLink.js'
 import { durableFields, normalizeSetup } from './validateSetup.js'
 import {clampInputGain, gainModePatch} from '../audio/inputGain.js'
 /**
@@ -149,6 +150,16 @@ const useStore = create(persist((set, get) => ({
   })),
   chooseDj: djChoice => set({ djChoice }),
   chooseMixer: djMixer => set({ djMixer }),
+  djLast: readLink(globalThis.window?.localStorage),
+  // A network this Mac no longer has under that address is looked for everywhere: the pairing goes by hardware address.
+  resumeDj: async () => {
+    const { djLast: last, djAddress } = get()
+    if (!last || djAddress) return
+    const networks = await window.electronAPI?.djInterfaces?.().catch(() => null) ?? []
+    if (get().djAddress) return
+    get().setDjAddress(networks.some(n => n.address === last.address) ? last.address : '*')
+    set({ djChoice: last.choice, djMixer: last.mixer, djScan: Date.now() })
+  },
   screen: 'home',  // 'home' | 'wizard' | 'dashboard'
   wizardStep: 0,
   setScreen: (screen) => set({ screen }),
@@ -163,7 +174,7 @@ const useStore = create(persist((set, get) => ({
     return {
       beforeExample: s,
       screen: 'dashboard',
-      ...djDefaults, history: [], live: initial.live, overrides: initial.overrides,
+      ...djDefaults, run: null, history: [], live: initial.live, overrides: initial.overrides,
       session: {
         ...DEFAULT_SESSION,
         name: 'Band example',
@@ -174,6 +185,10 @@ const useStore = create(persist((set, get) => ({
       },
     }
   }),
+  // Live choices made on the dashboard (effect bans, Band or DJ, phase, drops). They outlast a visit
+  // to Overview or Setup and end with this run: never saved, cleared when another setup opens.
+  run: null,
+  setRun: run => set({ run }),
   exitExample: () => set(s => s.beforeExample || s),
 
   // ── Session (the setup) ─────────────────────────────────────────────────────
@@ -189,7 +204,7 @@ const useStore = create(persist((set, get) => ({
     const next=loadSession(normalizeSetup({fixtureGroups:[],...session}))
     set({
     session:next,profileName,savedSession:profileName ? next : null,
-    wizardStep: 0, history: [], ...djDefaults,
+    wizardStep: 0, history: [], run: null, ...djDefaults,
     overrides: { lockedGenre: null, disabledPhasers: {}, manualBpm: null, blackout: false, holdFreeze: false },
     live: { ...useStore.getInitialState().live },
     })
@@ -282,5 +297,12 @@ const useStore = create(persist((set, get) => ({
     return persisted
   },
 }))
+
+useStore.subscribe((s, p) => {
+  if (!s.djAddress || s.beforeExample || (s.djAddress === p.djAddress && s.djChoice === p.djChoice && s.djMixer === p.djMixer)) return
+  const djLast = { address: s.djAddress, choice: s.djChoice, mixer: s.djMixer }
+  writeLink(globalThis.window?.localStorage, djLast)
+  useStore.setState({ djLast })
+})
 
 export default useStore

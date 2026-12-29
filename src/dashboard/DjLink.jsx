@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { endpoint, fresh, identity, matchDevice } from '../djlink/liveDeck.js'
+import { linkLabel } from '../djlink/lastLink.js'
 import useStore from '../store/appState.js'
 import TrackPanel from './TrackPanel.jsx'
 import styles from './DjLink.module.css'
@@ -12,7 +13,7 @@ const tempo = bpm => Number(bpm.toFixed(2)) + ' BPM'
 
 export default function DjLink() {
   const { djAddress: address, setDjAddress, djState, djChoice, djMixer, djScan, scanDj, chooseDj,
-    chooseMixer, live, overrides } = useStore()
+    chooseMixer, live, overrides, djLast, resumeDj } = useStore()
   const { listening, error, devices, channels, blocked } = djState
   const [networks, setNetworks] = useState([])
   const [problem, setProblem] = useState('')
@@ -50,14 +51,14 @@ export default function DjLink() {
   const selected = active && fresh(active, Date.now()) ? active : null
   const status = !address ? 'Off' : error ? 'Disconnected' : !listening ? 'Starting…'
     : scanning ? 'Scanning…' : count + (count === 1 ? ' device found' : ' devices found')
-  const timing = overrides.manualBpm ? 'Tapped tempo · ' + tempo(overrides.manualBpm)
+  const timing = overrides.manualBpm ? 'Manual tempo · ' + tempo(overrides.manualBpm)
     : overrides.holdFreeze ? 'Input frozen' : !live.isCapturing ? 'Listening stopped'
     : selected && live.source === 'link' ? playerLabel(selected) + ' · ' + tempo(selected.effectiveBpm)
     : live.bpm && live.source !== 'link' ? 'Audio · ' + tempo(live.bpm) : 'Audio · waiting for music'
   const guidance = !address ? 'Scan all local networks, or choose the network connected to the decks for automatic timing.'
     : blocked && djChoice !== 'audio' ? blocked
     : !live.isCapturing ? 'Start Listening on the playback screen to use deck timing. Discovery works without audio.'
-    : overrides.manualBpm ? 'Use Auto Tempo on the playback screen to release your tapped tempo.'
+    : overrides.manualBpm ? 'Use Auto Tempo on the playback screen to release your manual tempo.'
     : djChoice === 'audio' ? 'Pair a player for its tempo, or choose Automatic to follow the mix.'
     : deck && !selected ? 'Waiting for fresh on-air beats from ' + playerLabel(deck) + '. Audio is the fallback.'
     : !channels ? 'No mixer data. A player in headphones can supply tempo.'
@@ -67,6 +68,7 @@ export default function DjLink() {
     <div className={styles.header}>
       <h3>Pro DJ Link</h3>
       <span role="status">{status}</span>
+      {!address && djLast && <button onClick={() => { refresh(); void resumeDj() }}>Resume {linkLabel(djLast)}</button>}
       <button onClick={scan} disabled={Boolean(scanning)}>{error ? 'Retry Scan' : 'Scan for Devices'}</button>
     </div>
     <div className={styles.group}>
@@ -136,7 +138,7 @@ export default function DjLink() {
           </div>
         })}
       </div>
-      <p>Pairs last for this session. Unpair a player to return to audio. Unpair a mixer to use automatic on-air detection.</p>
+      <p>The last network and pairs stay on this Mac: after a restart, press Resume. Unpair a player to return to audio. Unpair a mixer to use automatic on-air detection.</p>
     </>}
     {!address && <p>Scanning listens for broadcasts without sending commands. Your tempo stays on audio until you choose a source.</p>}
   </section>

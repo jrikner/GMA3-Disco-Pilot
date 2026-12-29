@@ -6,6 +6,32 @@ Disco Pilot is an Electron and React app that analyses music and drives a layere
 
 **Current boundary.** Jonathan's last console instruction was “console is read only until i say were done”. Earlier permission for controlled tests does not lift that restriction. Use mocks by default. Keep the running app and operator profile intact. No desk writes, Preview changes, onPC joins, selection, transport, speed changes, effect triggers, installs, removals, new Dante subscriptions or routing changes. Avoid taking over UDP 9124. A separate Mac application can still join the live show. No hardware connection is necessary to pick up this work.
 
+## 21 December 2026: audit fixes
+
+74 findings from a second audit are fixed on branch `claude/gma3-disco-pilot-audit-20c22c`, one commit each with the ID in the subject (`git log --grep BUG-014`). 708 offline tests pass. No desk, onPC, Dante or DJ hardware was contacted. Stage `PEEwvb9J` does not contain these changes.
+
+**Test build:** `release/pilot-1218/stage-Sutf7sF6` in the main checkout, built from `c4b2e00d` as **Disco Pilot Audit Test** (`com.jrikner.discopilot.audittest1221`), signed, not notarized, not installed. It has its own settings folder, so it starts without saved setups. Installer SHA-256 `28bd8c0f769e55c588088d59a957265e349bf3c29ec8df7968ea8f442f5e6919`, app.asar `99a5ee223b484d4550c884c9d678223740de3fd03792fa699df59d85ce24abdd`. Twelve browser tests pass against the packaged app (`evidence/packaged`), with the simulated Dante part of `backup` skipped. `ui` and `operator` timed out when run beside others on a busy Mac and pass alone; `rig` must start from the main checkout. The earlier `stage-BffsyJ81` is superseded: it can miss **Resume show** when the Mac's own send fails. Do not run it next to the installed app: both use UDP 9124 and would control the same desk.
+
+To build another from a worktree:
+
+```bash
+DISCO_ASSETS=/Users/JonathanRikner/Desktop/Projects/GMA3-Disco-Pilot DISCO_APP_NAME='Disco Pilot Audit Test' DISCO_APP_ID=com.jrikner.discopilot.audittest1221 bash scripts/stage-compact.sh dmg
+```
+
+**Step-by-step version for Jonathan: [DESK-TEST.md](DESK-TEST.md).**
+
+What needs a desk, once Jonathan allows it (follow DESK-TEST.md for the order):
+
+1. ARM, Take Over and DISARM. The lease proof now runs in slices, renewals are one packet, and commands carry serial numbers so a lost one is sent again.
+2. Pull the network cable while armed, with and without "keep Base, Colour and Position on". Then **Resume show**.
+3. Downbeat: does a Goto restart a phaser that runs on a speed master?
+4. Preview on the desk while armed: nothing new may start, Off must still work.
+5. The 60 s self-test in Tools → System, then two reads of the show in a row. The second is one packet.
+6. Import and Verify: the show reader now arrives in numbered pieces, with a count check and a 30 s clean-up timer.
+7. On Dante hardware: start with a lost request (resend after 0.5 s; a flow opened twice is given back), and the backup input. **While the backup runs, the app opens and releases a short muted Dante subscription to the lost source about every 9 s** to see whether it is back. A setup without a backup input never does this.
+
+Browser tests that already failed before this work, at the same line: `app`, `output`, `djlink`, `example`, `calibration`. `genre` needs WebGL. `ui`, `rig` and `access` need a staged build and pass on `Sutf7sF6`. The playback benchmark still misses its three synthetic drops.
+
 ## First message for a fresh Claude Code session
 
 > Pick up Disco Pilot in the current working copy. Read CLAUDE.md and docs/handoff/README.md, verify the checkout and run the quick offline check. Keep all existing edits and leave the installed app, desk and audio alone. Tell me which build is installed, what was tested and what remains unresolved. If I include a task below, continue with it and verify the result offline.
@@ -80,7 +106,7 @@ If a target lacks a valid receipt, the fallback is **Review all conflicts → Us
 
 ## Verification and next work
 
-1. **Music.** Run `bash docs/handoff/check-offline.sh full`. On 20 December 608 tests passed with no skips. The four music scripts also finished. The playback probe still missed all three drops at 12, 28 and 44 seconds across 559 frames with no false or manual triggers. `scripts/test-playback-drops.mjs` asserts frame count, output, labels and false/manual triggers, but never requires a hit. Compare `tests/dropReference.mjs`, `scripts/test-drop-detection.mjs`, `src/engine/rehearsalTrace.js` and `src/engine/lightingEngine.js` at the three timestamps. Trace detector output, section state, eligibility, restraint and emitted events before proposing a change. Keep safety gates intact and test silence and false positives. Do not tune against only this clip.
+1. **Music.** Run `bash docs/handoff/check-offline.sh full`. On 20 December 608 tests passed with no skips. The music scripts also finished (three since 21 December, the old drop score was removed). The playback probe still missed all three drops at 12, 28 and 44 seconds across 559 frames with no false or manual triggers. `scripts/test-playback-drops.mjs` asserts frame count, output, labels and false/manual triggers, but never requires a hit. Compare `tests/dropReference.mjs`, `src/engine/rehearsalTrace.js` and `src/engine/lightingEngine.js` at the three timestamps. Trace detector output, section state, eligibility, restraint and emitted events before proposing a change. Keep safety gates intact and test silence and false positives. Do not tune against only this clip.
 2. **Quit.** Some instrumented instances stalled after successful mock sends and required cleanup. A native Quit with default graphics exited in about 7 seconds on a blank profile and 25 seconds on a copied test profile. The cause is unresolved. Use [the native run](../../release/pilot-1218/stage-PEEwvb9J/evidence/native-profile.log) and [operator notes](../../release/individual-pools/README.md). Never kill an app by shared name.
 3. **Hardware and distribution.** A prior read-only Compact XT 2.5.1.1 trial found five groups with 56 memberships and 40 distinct subfixtures. All patch XYZ values were zero. A separately authorized temporary receive-only Dante flow for Y001 QL1 RX13 from Y002 Rio1608-D TX5 was released. BlackHole later went silent. These are historical observations. No route or permission carries forward. Actual programming, physical effects, output release timing, both uninstall paths, real 3D calibration, isolated DJ collision tests and distribution review remain open under the register. Follow D22 for component licensing and source availability. The physical checks require Jonathan to lift the restriction and identify an isolated show, isolated outputs and one hardware operator with a separate user and programmer.
 

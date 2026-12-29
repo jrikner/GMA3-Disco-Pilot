@@ -248,3 +248,26 @@ test('R10-07 failed and unacknowledged release retain the exact outstanding hand
     assert.equal(calls,1)
   }
 })
+test('BUG-046: a lost request is sent once more, and a flow opened twice is given back', async () => {
+  const r = rig()
+  const pending = r.start(route)
+  const control = r.sockets[1]
+  r.tick(250)
+  assert.equal(control.sent.length, 1)
+  r.tick(250)
+  r.tick(250)
+  assert.equal(control.sent.length, 2)
+  assert.deepEqual(control.sent[1].bytes, control.sent[0].bytes)
+  const first = r.ack(), second = r.ack()
+  second[15] ^= 1
+  control.emit('message', first, controlFrom)
+  control.emit('message', first, controlFrom)
+  assert.equal(control.sent.length, 2, 'the same flow answered twice stays')
+  control.emit('message', second, controlFrom)
+  assert.equal(control.sent.length, 3)
+  assert.equal(control.sent[2].bytes.readUInt16BE(6), 0x101)
+  assert.deepEqual(control.sent[2].bytes.subarray(10, 16), second.subarray(10, 16))
+  await r.stop()
+  assert.deepEqual(control.sent.at(-1).bytes.subarray(10, 16), first.subarray(10, 16))
+  await pending.catch(() => {})
+})

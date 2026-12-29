@@ -93,9 +93,8 @@ try {
 
   // The pending verification cannot regain authority through sleep or clock rollback.
   for (const jump of [60000,-60000]) {
-    await verify()
     await page.evaluate(() => { window.delayRead = true; window.lateReply = null })
-    await click('ARM')
+    await click('Verify Console')
     await page.waitForFunction(() => !!window.lateReply)
     await page.evaluate(offset => {
       window.delayRead = false
@@ -110,22 +109,22 @@ try {
   }
   await verify()
   await page.evaluate(()=>{
-    window.stallRead=true
+    window.stallArm=true
     window.lateReply = null
   })
   await click('ARM')
   await page.getByText(/Verification expired during a pause/).first().waitFor({timeout:18000})
   assert.ok(await button('ARM').isDisabled())
   assert.ok((await calls()).every(cmd=>cmd.startsWith('Lua ')))
-  console.log('Expired ARM rejected after clock jumps and a 10.3 second transport stall')
+  console.log('Expired ARM rejected after clock jumps and a 12.3 second transport stall')
 
-  // Suspend the final read during ARM, take over, then deliver that valid but obsolete result.
+  // Hold back the desk's confirmation during ARM, take over, then deliver that valid but obsolete result.
   await verify()
-  await page.evaluate(() => { window.delayRead = true })
+  await page.evaluate(() => { window.delayArm = true; window.lateReply = null })
   await click('ARM')
   await page.waitForFunction(() => !!window.lateReply)
   await listen()
-  await page.evaluate(() => { window.delayRead = false; window.lateReply() })
+  await page.evaluate(() => { window.delayArm = false; window.lateReply() })
   await page.waitForTimeout(300)
   assert.ok((await calls()).every(cmd => cmd.startsWith('Lua ')), 'late ARM must not start playback')
   await resume()

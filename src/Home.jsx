@@ -8,7 +8,7 @@ import { wadaEnabled } from './ma3/colourPlan.js'
 import { buildRecipePlan } from './ma3/showPlan.js'
 import { programProblem } from './ma3/programGuard.js'
 import { recipeProblem } from './ma3/recipePolicy.js'
-import { protectDraft, previousDraft } from './store/drafts.js'
+import { protectDraft, previousDrafts } from './store/drafts.js'
 import { readProfile } from './store/validateSetup.js'
 import { compareSetups } from './store/compareSetups.js'
 import styles from './wizard/Wizard.module.css'
@@ -30,12 +30,12 @@ export default function Home() {
   const state = useSyncExternalStore(onOutputChange, getOutputState)
   const recovery = state.interrupted || state.pending.length > 0
   const [path,setPath] = useState('')
-  const [previous,setPrevious] = useState(null)
+  const [previous,setPrevious] = useState([])
   const {profileName} = useStore()
   const keepDraft=()=>{
     try {
       protectDraft(window.localStorage,session,profileName)
-      setPrevious(previousDraft(window.localStorage))
+      setPrevious(previousDrafts(window.localStorage))
       return true
     } catch (e) { setError(e.message); return false }
   }
@@ -55,7 +55,7 @@ export default function Home() {
   }).catch(e => setError(e.message))
   useEffect(() => {
     refresh()
-    try { setPrevious(previousDraft(window.localStorage)) }
+    try { setPrevious(previousDrafts(window.localStorage)) }
     catch (e) { setError('Cannot recover the previous draft. '+e.message) }
   }, [])
   useEffect(() => { if (selected) compare.current.showModal() }, [selected])
@@ -147,8 +147,14 @@ export default function Home() {
             </div>
           </div>
           {path && <p className={styles.hint} style={{overflowWrap:'anywhere'}}>Setup folder · {path}</p>}
-          {previous && <button className={styles.btnSecondary} disabled={busy || recovery}
-            onClick={()=>select({...previous,before:session})}>Compare previous draft</button>}
+          {previous.length > 0 && <div className={home.files}>
+            <label htmlFor="previous-drafts">Previous drafts</label>
+            <select id="previous-drafts" disabled={busy || recovery} aria-label="Open a previous draft" value=""
+              onChange={e => e.target.value && select({...previous[e.target.value],before:session})} className={styles.input}>
+              <option value="">Compare and open…</option>
+              {previous.map((d,i) => <option key={i} value={i}>{d.name}{d.at ? ' · ' + new Date(d.at).toLocaleString() : ''}</option>)}
+            </select>
+          </div>}
           {savedProfiles.length > 0 && <div className={home.files}>
             <label htmlFor="saved-setups">Saved setups</label>
             <select id="saved-setups" disabled={busy || recovery} aria-label="Open a saved setup" value=""

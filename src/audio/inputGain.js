@@ -19,6 +19,12 @@ export function gainModePatch(state, enabled) {
     ? clampInputGain(state.manualInputGain ?? current, DANTE_INPUT) : current}
 }
 
+// Mac audio input, too loud. The levels are after the gain, so scale from the measured peak: going back to the
+// gain listening started with may keep clipping, since that one was never checked. Always at least 1 dB down.
+export function loudGainTarget(peak,current) {
+  return Math.max(MIN_INPUT_GAIN,Math.min(current*0.89,current*0.65/Math.max(peak,0.65)))
+}
+
 // Use unamplified network samples. Never chase pauses or the noise floor.
 // Leave 6 dB for transients and limit upward steps to 6 dB per window.
 export function danteGainTarget(levels,current) {

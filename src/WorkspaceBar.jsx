@@ -29,9 +29,17 @@ export function Icon({ name, size = 18 }) {
   </svg>
 }
 
+/** Changes that did not reach the disk. Shown wherever a setup can be changed. */
+export function SaveNotice({ className }) {
+  const status=React.useSyncExternalStore(onSaveStatus,getSaveStatus)
+  return status.error && <div role="alert" className={className}>
+    {status.error} {!status.readOnly && <button className={styles.btnSecondary} onClick={retrySave}>Retry autosave</button>}
+    {' '}Use Save Setup to save under a different name.
+  </div>
+}
+
 export default function WorkspaceBar({ step, busy, children, actions, canSave = true, onSaved }) {
   const { session, setScreen, setWizardStep } = useStore()
-  const status=React.useSyncExternalStore(onSaveStatus,getSaveStatus)
   const atHome = step === undefined
   return (
     <div className={styles.wizard}>
@@ -58,10 +66,7 @@ export default function WorkspaceBar({ step, busy, children, actions, canSave = 
             <SaveSetup session={session} disabled={busy} onSaved={onSaved} />
           )}
         </header>
-        {status.error && <div role="alert" className={styles.notice}>
-          {status.error} {!status.readOnly && <button className={styles.btnSecondary} onClick={retrySave}>Retry autosave</button>}
-          {' '}Use Save Setup to save under a different name.
-        </div>}
+        <SaveNotice className={styles.notice}/>
         {children}
       </main>
     </div>

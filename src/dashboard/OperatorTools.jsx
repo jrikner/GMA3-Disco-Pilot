@@ -5,11 +5,12 @@ import { PerformanceSelector } from './PerformanceBar.jsx'
 import Preflight from './Preflight.jsx'
 import StageDesign, { StagePreview } from './StageDesign.jsx'
 import DirectionEditor from './DirectionEditor.jsx'
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { engine } from '../engine/show.js'
+import { addChange, cueRun, withoutCue } from '../engine/director.js'
 import { mergePerformance, DEFAULT_PERFORMANCE } from '../engine/performance.js'
-import useStore from '../store/appState.js'
+import useStore, { getSaveStatus } from '../store/appState.js'
 import Calibration from './Calibration.jsx'
 import LookAudition from './LookAudition.jsx'
 import { describe, recordEvent, snapshot } from './recorder.js'
@@ -20,26 +21,28 @@ function Performance({ stageTab, plan, session, showLocked, armed, compact, togg
   const exposure = stage.restraintStats.exposureMs
   const [second, setSecond] = useState(false)
   const [comparison, review] = useState(null)
-  const [draft, set] = useState(() => engine.getState().performance)
+  const [changes, setChanges] = useState({})
+  const draft = useMemo(() => mergePerformance(stage.performance, changes), [stage.performance, changes])
   const [undo,setUndo]=useState(null)
   const [status, report] = useState('')
   function apply(save) {
     const before = engine.getState().performance
     const saved = session.performance
-    const applied = engine.setPerformance(draft)
-    if (save) useStore.getState().updateSession({performance:draft})
+    const applied = engine.setPerformance(changes)
+    if (save) useStore.getState().updateSession({performance:mergePerformance(withoutCue(applied, cueRun.current), changes)})
+    setChanges({})
     setUndo({before,saved,save,applied})
-    report(save ? 'Applied to setup draft. Save Setup updates the file.' : 'Applied for this run')
+    report(save && getSaveStatus().error ? 'Not saved. Applied for this run only.' : save ? 'Applied to setup draft. Save Setup updates the file.' : 'Applied for this run')
   }
   function revert() {
     if (JSON.stringify(engine.getState().performance)!==JSON.stringify(undo.applied)) return report('A newer live edit superseded this change.')
     engine.setPerformance(undo.before)
     if (undo.save) useStore.getState().updateSession({performance:undo.saved})
-    set(undo.before)
+    setChanges({})
     setUndo(null)
     report('Previous settings restored')
   }
-  function edit(patch) { set(mergePerformance(draft, patch)); report('Unapplied changes') }
+  function edit(patch) { setChanges(addChange(changes, patch)); report('Unapplied changes') }
   return <>
     <div hidden={stageTab}>
     <button className={styles.compact} aria-pressed={compact} onClick={toggle}>Compact dashboard</button>
@@ -70,6 +73,9 @@ function Performance({ stageTab, plan, session, showLocked, armed, compact, togg
       onClick={() => edit({ restraint })}>{restraint}</button>)}
     <label><input type="checkbox" checked={draft.noFlash} onChange={e => edit({ noFlash: e.target.checked })}/>No automatic flash</label>
     <label><input type="checkbox" checked={draft.noStrobe} onChange={e => edit({ noStrobe: e.target.checked })}/>No automatic strobe</label>
+    <label>Strobe limit <select value={draft.strobeHz} onChange={e => edit({ strobeHz: +e.target.value })}>
+      <option value="0">None</option>{[3,4,5,6,8,10,12].map(hz => <option key={hz} value={hz}>{hz} flashes per second</option>)}
+    </select></label>
     <p>Logical exposure · White {Math.round(exposure.white)} ms · hits {Math.round(exposure.hit)} ms · strobe {Math.round(exposure.strobe)} ms · recovery {Math.ceil(stage.restraintStats.recoveryMs/1000)} s</p>
     <p>Creative limits only. Manual actions can still trigger effects.</p>
     <button disabled={armed} onClick={async () => {
@@ -169,7 +175,11 @@ function Timeline() {
     </select>
     <button onClick={() => latest()}>Refresh snapshot</button>
     <button disabled={!event} onClick={() => { if (!play && index === data.events.length - 1) seek(0); run(!play) }}>{play ? 'Pause' : 'Replay'}</button>
-    <button onClick={save}>Export JSON</button> {status}
+    <button onClick={save}>Export JSON</button>
+    {window.electronAPI?.logReveal && <button title="One text file per day with every command, decision and reply time" onClick={async () => {
+      const result = await window.electronAPI.logReveal()
+      report(result.success ? '' : result.error)
+    }}>Show log file</button>} {status}
     {event ? <>
       <input type="range" aria-label="Review event" min="0" max={data.events.length - 1} value={index} onChange={e => { run(false); seek(Number(e.target.value)) }}/>
       <p>{frame && event.at - frame.at < 1000 ? [frame.source, frame.bpm ? frame.bpm.toFixed(2) + ' BPM' : 'no tempo', 'energy ' + (frame.energy?.toFixed(2) ?? '—')].join(' · ') : 'No nearby meter sample'}</p>
@@ -218,7 +228,7 @@ export default function OperatorTools({ tab, select, djTrigger, showLocked, lock
       {!control.example && <div hidden={tab !== 'Design' && tab !== 'Stage'}><Performance plan={plan} stageTab={tab === 'Stage'} showLocked={showLocked} session={session} armed={control.armed} compact={compact} toggle={toggle}/></div>}
       <Calibration visible={tab === 'Calibrate'} session={session} plan={plan} saved={calibration} control={control} showLocked={showLocked}/>
       {tab === 'System' && <Shortcuts/>}
-      {tab === 'System' && <Preflight session={session} control={control}/> }
+      {tab === 'System' && <Preflight showLocked={showLocked} session={session} control={control}/> }
       {tab === 'System' && <button aria-pressed={showLocked} onClick={() => lockShow(!showLocked)}>{showLocked ? 'Unlock setup' : 'Lock setup'}</button>}
       {tab === 'Timeline' && <Timeline/>}
       {tab === 'DJ Link' && <DjLink/>}

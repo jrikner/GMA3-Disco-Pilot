@@ -73,7 +73,7 @@ try{
  await key('x')
  await click('End Blackout')
  console.log('Modal blackout, disabled and remapped hints passed')
- await page.getByRole('combobox',{name:'Night phase'}).selectOption('3')
+ await click('Peak')
  await click('Director cues')
  const signature=page.getByLabel('Signature',{exact:true})
  const name='W'.repeat(36)

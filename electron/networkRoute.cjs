@@ -11,9 +11,11 @@ async function networkRoute({ host, port } = {}, createSocket = dgram.createSock
   try {
     await new Promise((resolve, reject) => {
       socket.once('error', reject)
-      socket.connect(port, target, resolve)
+      socket.connect(port, target, error => error ? reject(error) : resolve())
     })
-    return { address: socket.address().address }
+    const { address } = socket.address()
+    if (address === '0.0.0.0') throw Error('No network route to this address. Check the cable and the network settings.')
+    return { address }
   } catch (error) {
     return { error: error.message }
   } finally {

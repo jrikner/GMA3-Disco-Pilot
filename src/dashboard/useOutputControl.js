@@ -3,7 +3,7 @@ import { recipeProblem } from '../ma3/recipePolicy.js'
 import { groupProblem, programProblem, verificationTargets } from '../ma3/programGuard.js'
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { currentGate, engine, forgetOutputTrust, getOutputState, onOutputChange, output } from '../engine/show.js'
-import { connectionIdentity, MAX_REPLY_AGE } from '../engine/liveOutput.js'
+import { connectionIdentity } from '../engine/liveOutput.js'
 import { consoleKey, gateStatus, planTargets, recordVerified } from '../ma3/sendGate.js'
 import { readProblems, readRange } from '../ma3/clobber.js'
 import { importShow, pingConsole } from '../ma3/importShow.js'
@@ -11,6 +11,13 @@ import { inventoryProblems } from '../ma3/buildInventory.js'
 import * as client from '../osc/client.js'
 import { createConsoleWatch, PING_TIMEOUT_MS } from '../osc/heartbeat.js'
 import useStore from '../store/appState.js'
+
+// A sliced read of a large show takes a while. Longer than this, or a clock that jumps, is a pause.
+const READ_LIMIT_MS = 25000
+const ARM_LIMIT_MS = 12000
+// ARM right after Verify reuses that read. The desk script still proves every object it will play.
+export const REUSE_READ_MS = 60000
+const RELEASING = /still releasing/
 
 function disarm(reason, lost = false) {
   output.disarm(reason, lost)
@@ -22,6 +29,7 @@ export default function useOutputControl(plan, session, osc) {
   const state = useSyncExternalStore(onOutputChange, getOutputState)
   const [busy, setBusy] = useState(false)
   const generation = useRef(0)
+  const lastRead = useRef(null)
   const device = client.getStatus()
   const connection = connectionIdentity(device)
   const matched = client.matchesDestination(osc)
@@ -34,10 +42,20 @@ export default function useOutputControl(plan, session, osc) {
     return recipeProblem(plan) || programProblem(plan, session)
   }, [plan, session, example])
   const held = state.pending.length > 0 || state.interrupted
+  const canResume = state.resumable && state.interrupted && !state.draining && !state.listening && !blocked
 
   useEffect(() => {
     return () => { generation.current++ }
   }, [plan, blocked, osc.host, osc.port, osc.prefix])
+
+  useEffect(() => {
+    window.electronAPI?.setArmed?.(armed)
+    return () => window.electronAPI?.setArmed?.(false)
+  }, [armed])
+
+  // Preview on the desk: keep the look and the timer, hold new looks, then send the whole look again.
+  function deskPreview(on) { if (output.setDeskPreview(Boolean(on))) engine.resync() }
+  useEffect(() => armed ? expiry.onPreview(deskPreview) : undefined, [armed])
 
   useEffect(() => {
     if (!state.verified) return
@@ -50,15 +68,19 @@ export default function useOutputControl(plan, session, osc) {
     const watch = createConsoleWatch({
       ping: async () => {
         if (!output.fresh() || !client.matchesDestination(useStore.getState().osc)) return false
+        // Side by side: one lost ping must not also cost a renewal of the desk timer.
+        const renewal = getOutputState().mode === 'armed' ? expiry.renew(output.resend).then(() => null, error => error) : null
         const ping = await pingConsole({ action: 'ping', timeoutMs: PING_TIMEOUT_MS })
         if (id !== generation.current || getOutputState().connection !== connection || !getOutputState().verified) return false
-        if (ping.success && (ping.show !== state.show || ping.preview)) {
-          disarm('Show changed or Preview is active. Check the original console.', true)
+        if (ping.success && ping.show !== state.show) {
+          // The desk script still knows its own sequences after Save As, so release them now.
+          disarm('Show name changed on the console. Playback released. Verify again before arming.')
           return false
         }
-        if (ping.success && getOutputState().mode === 'armed') {
-          try { await expiry.renew() } catch { disarm('Desk release timer not confirmed. Check playback.',true); return false }
-        }
+        if (ping.success) deskPreview(ping.preview)
+        const failed = await renewal
+        if (id !== generation.current || !getOutputState().verified) return false
+        if (failed) { disarm('Desk release timer not confirmed. Check playback.', true); return false }
         return ping.success && output.confirmReply(connection, ping.show)
       },
       onReply() {
@@ -75,20 +97,22 @@ export default function useOutputControl(plan, session, osc) {
     return () => watch.stop()
   }, [blocked, state.verified, state.connection, state.show, matched, connection, device.building])
 
-  const verify = async (arm = false) => {
+  // After a dropout one press checks the show, proves every object on the desk and brings the look back.
+  const verify = async (arm = false, resume = false) => {
     const live = getOutputState()
     if (useStore.getState().beforeExample) return
     if (blocked) return disarm(blocked)
-    if (busy || held || armed || device.building || device.connecting || live.listening || live.mode === 'armed') return
-    if (arm && (!live.verified || live.mode !== 'disarmed' || !output.fresh())) return
+    if (busy || (resume ? !canResume : held) || armed || device.building || device.connecting || live.listening || live.mode === 'armed') return
+    if (arm && !resume && (!live.verified || live.mode !== 'disarmed' || !output.fresh())) return
     // A reply may be buffered while the renderer sleeps or the send IPC
     // stalls. Do not restart the permission clock on a delayed completion.
+    const limit = arm ? ARM_LIMIT_MS : READ_LIMIT_MS
     const started = Date.now()
     const ticking = performance.now()
     let last = started
     function requireFreshRead() {
       const now = Date.now()
-      if (now < last || now - started >= MAX_REPLY_AGE || performance.now() - ticking >= MAX_REPLY_AGE) {
+      if (now < last || now - started >= limit || performance.now() - ticking >= limit) {
         throw new Error('Verification expired during a pause. Verify again.')
       }
       last = now
@@ -114,11 +138,15 @@ export default function useOutputControl(plan, session, osc) {
       useStore.getState().updateOsc({ ready: true, reachable: ping.success, lastError: ping.error || null })
       if (!ping.success) throw new Error(ping.error || 'No reply from the console.')
       if (!ping.show || ping.preview) throw new Error('Leave Preview and check the console show name.')
-      if (arm && (key !== state.connection || state.show !== ping.show)) throw new Error('Console show changed. Verify again.')
+      if (arm && (state.show !== ping.show || (resume ? !state.connection.startsWith(consoleKey(connected) + '#') : key !== state.connection))) throw new Error('Console show changed. Verify again.')
       const targets = planTargets(plan)
       const fullTargets = verificationTargets(plan)
       const numbers = targets.sequences.map(t => t.no)
-      const result = await importShow(readRange(fullTargets))
+      const known = lastRead.current
+      const reuse = arm && known && known.plan === plan && known.session === session && known.dump.show === ping.show &&
+        (resume ? known.console === consoleKey(connected) : known.key === key && performance.now() - known.at < REUSE_READ_MS)
+      const readAt = performance.now()
+      const result = reuse ? { success: true, dump: known.dump } : await importShow(readRange(fullTargets))
       requireFreshRead()
       if (!valid()) throw new Error('Connection changed. Verify again.')
       if (!result.success) {
@@ -133,11 +161,32 @@ export default function useOutputControl(plan, session, osc) {
       if (numbers.some(n => n < dump.seqRange[0] || n > dump.seqRange[1])) throw new Error('Some sequences are outside the verified range.')
       const problems = inventoryProblems(session.buildInventory, consoleKey(connected), dump, fullTargets)
       if (problems.length) throw new Error(problems[0])
+      if (!reuse) {
+        lastRead.current = { key, console: consoleKey(connected), plan, session, dump, at: readAt }
+        // The read may have taken a while: confirm the show and Preview state as they are now.
+        const after = await pingConsole()
+        requireFreshRead()
+        if (!valid()) throw new Error('Connection changed. Verify again.')
+        if (!after.success || after.show !== ping.show || after.preview) throw new Error('Show changed during the read. Verify again.')
+      }
       requireFreshRead()
       if (arm) {
-        await prepareLease(numbers, ping.show, valid, playbackProof(session.buildInventory,plan))
+        const { base, colour, position } = plan.sequences
+        const keep = session.show?.holdOnLoss ? [base, colour, position].filter(n => numbers.includes(n)) : []
+        for (;;) {
+          try {
+            await prepareLease(numbers, ping.show, valid, playbackProof(session.buildInventory,plan), plan.sequences.base, keep)
+            break
+          } catch (error) {
+            // The desk ran out of time by itself and is fading out: that takes about a second.
+            requireFreshRead()
+            if (!resume || !valid() || !RELEASING.test(error.message)) throw error
+            await new Promise(done => setTimeout(done, 300))
+          }
+        }
         requireFreshRead()
         if (!valid()) return
+        if (resume) output.acknowledge()
       }
       recordVerified(consoleKey(connected), targets)
       requireFreshRead()
@@ -157,6 +206,7 @@ export default function useOutputControl(plan, session, osc) {
   }
 
   return {
+    canResume, resume: () => verify(true, true),
     state, armed, rehearsal, held, busy, example, listening: state.listening,
     blocked, canArm: !blocked && !state.listening && state.verified && matched && state.connection === connection && gateStatus(currentGate()).ok,
     verify, disarm,
