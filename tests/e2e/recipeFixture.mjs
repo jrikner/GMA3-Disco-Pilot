@@ -185,7 +185,8 @@ export function simulateDesk({session,fixture}) {
 // before seeding the throwaway profile. No OSC or other network sockets.
 export async function testRenderer(executablePath,audio) {
   const { chromium, _electron } = await import('playwright')
-  const args=[...audio ? ['--use-file-for-fake-audio-capture='+audio,'--autoplay-policy=no-user-gesture-required'] : [],
+  const args=[...audio ? ['--use-file-for-fake-audio-capture='+audio,'--autoplay-policy=no-user-gesture-required',
+    '--disable-features=AudioServiceSandbox'] : [], // a packaged app's audio process may not read the test track otherwise
     '--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream','--mute-audio','--disable-webgl','--disable-background-networking']
   if (executablePath) {
     const fs=await import('node:fs'),path=await import('node:path'),os=await import('node:os')

@@ -1,8 +1,8 @@
 # Desk test plan · Disco Pilot Audit Test
 
-For the build in `release/pilot-1218/stage-Sutf7sF6`, made from `c4b2e00d`. Jonathan runs every step. This plan does not lift the console restriction for anyone else, and nothing in it has been run yet.
+For the build in `release/pilot-1218/stage-jGGSBxlV`, made from `cdc756e7`. Jonathan runs every step. This plan does not lift the console restriction for anyone else, and nothing in it has been run yet.
 
-**This build cannot strobe on a desk** with restraint off, the default (fixed on 30 December in `claude/drops-and-tests`). Steps 4.7 and 4.9 will flash without a strobe. Build a new test app with the fix before the desk session and update the path below.
+**The drop strobe is fixed in this build.** Earlier builds, the installed app included, only flash on a desk. Expect a real strobe in 4.7 and 4.9.
 
 Do the parts in order. Parts 1 to 3 decide whether the rest is worth doing. Parts 8 and 9 are separate sessions.
 
@@ -28,7 +28,7 @@ Do the parts in order. Parts 1 to 3 decide whether the rest is worth doing. Part
 Open the test app from its folder; there is no need to install it:
 
 ```bash
-open "/Users/JonathanRikner/Desktop/Projects/GMA3-Disco-Pilot/release/pilot-1218/stage-Sutf7sF6/mac-arm64/Disco Pilot Audit Test.app"
+open "/Users/JonathanRikner/Desktop/Projects/GMA3-Disco-Pilot/release/pilot-1218/stage-jGGSBxlV/mac-arm64/Disco Pilot Audit Test.app"
 ```
 
 macOS asks for Local Network and Microphone access again, because this is a new app. Allow both. It starts with no setups.
