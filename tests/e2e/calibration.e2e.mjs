@@ -15,7 +15,7 @@ try {
   page.on('pageerror', e => errors.push(e.message))
   await page.addInitScript(() => {
     const session = {
-      name:'Club',tonightContexts:['rock'],
+      name:'Club',tonightContexts:['rock'],show:{positionPreset:'2.1'}, // no movement without an approved base position
       fixtureGroups:[{maGroupName:'Heads',fixtureType:'Moving head',attributes:{pt:true,rgb:true}}],
     }
     if (!localStorage.getItem('disco-pilot')) localStorage.setItem('disco-pilot', JSON.stringify({version:3,state:{session}}))
@@ -67,7 +67,7 @@ try {
   await click('Reset calibration')
   await click('Undo')
   assert(await button('Save calibration').isDisabled())
-  await click('Peak')
+  await page.getByRole('dialog').getByRole('button',{name:'Peak',exact:true}).click()
   await click('Smaller')
   await click('Close')
   assert.deepEqual(await calibration(),saved)
@@ -76,7 +76,7 @@ try {
   await click('Rehearse Club')
   await open()
   assert.match(await button('Groove').innerText(),/55% · 0.75× · 55%/)
-  assert.match(await button('Peak').innerText(),/Estimated/)
+  assert.match(await page.getByRole('dialog').getByRole('button',{name:'Peak',exact:true}).innerText(),/Estimated/)
   await page.setViewportSize({width:1400,height:900})
   await click('Subtle')
   await click('Smaller')

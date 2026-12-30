@@ -44,10 +44,10 @@ export async function testOperator(page) {
       const latency = await page.evaluate(b => window.timestamps[b], bpm) - at
       console.log('DJ Link', bpm, latency, 'ms')
       assert(latency >= 0 && latency < 60000 / bpm)
-      await page.getByText('Source DJ Link', { exact: true }).waitFor({ timeout: 1200 })
+      await page.getByText('DJ Link tempo', { exact: true }).waitFor({ timeout: 1200 })
     }
     await page.getByLabel('no tempo yet').waitFor({ timeout: 2200 })
-    await page.getByText('Source Audio', { exact: true }).waitFor({ timeout: 1200 })
+    await page.getByText('Audio input', { exact: true }).first().waitFor({ timeout: 1200 })
     await click('Tools')
     await click('Timeline')
     await click('Incorrect drop')
