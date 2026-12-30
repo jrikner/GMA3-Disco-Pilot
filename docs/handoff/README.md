@@ -30,7 +30,13 @@ What needs a desk, once Jonathan allows it (follow DESK-TEST.md for the order):
 6. Import and Verify: the show reader now arrives in numbered pieces, with a count check and a 30 s clean-up timer.
 7. On Dante hardware: start with a lost request (resend after 0.5 s; a flow opened twice is given back), and the backup input. **While the backup runs, the app opens and releases a short muted Dante subscription to the lost source about every 9 s** to see whether it is back. A setup without a backup input never does this.
 
-Browser tests that already failed before this work, at the same line: `app`, `output`, `djlink`, `example`, `calibration`. `genre` needs WebGL. `ui`, `rig` and `access` need a staged build and pass on `Sutf7sF6`. The playback benchmark still misses its three synthetic drops.
+### 30 December 2026: follow-up on branch `claude/drops-and-tests`
+
+- **The drop strobe never started on a desk.** With restraint off, the default, its duration went out as the word `Infinity`; the desk's Lua reads that as nil and stops before the On. Automatic and manual drops only flashed. Fixed in `deskExpiry.js`. The installed app, stage `PEEwvb9J` and stage `Sutf7sF6` all still have the fault. After the next build, expect strobes on drops that did not strobe before.
+- **Drops.** Only 19 of the 44 evaluation songs have reviewed labels; the "36 of 67 found, 75 false" figure counts automatic guesses for the other 25. On the 15 reviewed tuning songs: 25 of 40 found, 25 false. The lower build threshold confirms 10 instead of 7, false confirmations stay at 5. The four hold-out songs did not change. Retuning everything and a short-gap rule did worse on songs left out, so more reviewed songs are needed before tuning again. The playback benchmark's three drops have dips that only the rejected rule would catch.
+- **Browser tests.** `app`, `output`, `djlink`, `example` and `calibration` pass again; `audioLoss` is new. `genre` needs WebGL; `ui`, `rig` and `access` need a staged build.
+- **GitHub** runs the offline suite and 17 browser tests on every pull request (`.github/workflows/checks.yml`).
+- The Band example has moving heads but no approved base position, so it shows no movement. Changing that is a visible change and waits for Jonathan.
 
 ## First message for a fresh Claude Code session
 

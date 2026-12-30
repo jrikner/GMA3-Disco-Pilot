@@ -2,6 +2,8 @@
 
 For the build in `release/pilot-1218/stage-Sutf7sF6`, made from `c4b2e00d`. Jonathan runs every step. This plan does not lift the console restriction for anyone else, and nothing in it has been run yet.
 
+**This build cannot strobe on a desk** with restraint off, the default (fixed on 30 December in `claude/drops-and-tests`). Steps 4.7 and 4.9 will flash without a strobe. Build a new test app with the fix before the desk session and update the path below.
+
 Do the parts in order. Parts 1 to 3 decide whether the rest is worth doing. Parts 8 and 9 are separate sessions.
 
 ## Stop and make it dark
