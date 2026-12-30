@@ -13,6 +13,7 @@ echo "$dest"
 root="$dest/source"
 mkdir -p "$root" "$dest/evidence"
 cp -cR src electron scripts index.html package*.json vite.config.js tests public build tools "$root/"
+node_modules/.bin/install-electron # npm install no longer downloads it
 cp -cR node_modules "$root/"
 cp -cR "$assets/public/models" "$root/public/"
 cd "$root"
