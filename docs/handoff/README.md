@@ -32,13 +32,24 @@ What needs a desk, once Jonathan allows it (follow DESK-TEST.md for the order):
 
 ### 30 December 2026: follow-up on branch `claude/drops-and-tests`
 
-**Current test build:** `release/pilot-1218/stage-jGGSBxlV` in the main checkout, built from `cdc756e7`, same name, ID and settings folder as `Sutf7sF6`, which it replaces. Signed, not notarized, not installed. Installer SHA-256 `b11d3d5a133d3de5d1e138dec3827bbe5544a13d6ac0ca7fcb32a43700447cd4`, app.asar `93f3593e3700dffc5392f6d1924118cfd130e481e9e259dc44db2d95a74125cc`. Thirteen browser tests pass against the packaged app (`evidence/packaged`). `layout` hung once while closing after all its checks and passed on a second run. `ui` and `rig` were not run on it.
+**Earlier test build (Electron 41):** `release/pilot-1218/stage-jGGSBxlV` in the main checkout, built from `cdc756e7`, same name, ID and settings folder as `Sutf7sF6`, which it replaces. Signed, not notarized, not installed. Installer SHA-256 `b11d3d5a133d3de5d1e138dec3827bbe5544a13d6ac0ca7fcb32a43700447cd4`, app.asar `93f3593e3700dffc5392f6d1924118cfd130e481e9e259dc44db2d95a74125cc`. Thirteen browser tests pass against the packaged app (`evidence/packaged`). `layout` hung once while closing after all its checks and passed on a second run. `ui` and `rig` were not run on it.
 
 - **The drop strobe never started on a desk.** With restraint off, the default, its duration went out as the word `Infinity`; the desk's Lua reads that as nil and stops before the On. Automatic and manual drops only flashed. Fixed in `deskExpiry.js`. The installed app, stage `PEEwvb9J` and stage `Sutf7sF6` all still have the fault. After the next build, expect strobes on drops that did not strobe before.
 - **Drops.** Only 19 of the 44 evaluation songs have reviewed labels; the "36 of 67 found, 75 false" figure counts automatic guesses for the other 25. On the 15 reviewed tuning songs: 25 of 40 found, 25 false. The lower build threshold confirms 10 instead of 7, false confirmations stay at 5. The four hold-out songs did not change. Retuning everything and a short-gap rule did worse on songs left out, so more reviewed songs are needed before tuning again. The playback benchmark's three drops have dips that only the rejected rule would catch.
 - **Browser tests.** `app`, `output`, `djlink`, `example` and `calibration` pass again; `audioLoss` is new. `genre` needs WebGL; `ui`, `rig` and `access` need a staged build.
 - **GitHub** runs the offline suite and 17 browser tests on every pull request (`.github/workflows/checks.yml`).
 - The Band example has moving heads but no approved base position, so it shows no movement. Changing that is a visible change and waits for Jonathan.
+
+### 30 December 2026: Electron 44 on branch `claude/electron-44`
+
+**Current test build:** `release/pilot-1218/stage-2CiepRQj` in the main checkout, built from `707e7cbc`, same name, ID and settings folder as `stage-jGGSBxlV`, which it replaces. Signed, not notarized, not installed. Installer SHA-256 `36962c19af2fd0015d70cf6c8e37cffc19251214c62a6b5326d735dc47a9bd61`, app.asar `0399aefe88144b5e40c370a6ec170f8485cdf73ff0f46749eb96ae77b235f55e`.
+
+- Electron 41.0.3 → 44.13.3, plus patched build tools. No app code and no library inside the app changed. The app now needs macOS 13 or later.
+- `npm install` no longer downloads Electron. `stage-compact.sh` runs `install-electron` itself.
+- `npm audit` went from 40 to 8, all in electron-builder's packaging chain; npm offers no safe update for them.
+- 709 offline tests and 17 browser tests pass. 15 packaged tests pass, `ui` and `rig` included. The genre model gives identical scores on both versions.
+- **One unexplained failure:** the first packaged `output` run timed out waiting for ARM to become available after Verify Console. It then passed 11 of 11 on this build, five of them under heavy load, and 11 of 11 on the previous build. If Verify ever needs a second press, note the message shown.
+- 25 timed quits of `stage-jGGSBxlV` took at most 1.8 s, and six of this build 0.1 s. The old 7 to 25 s quits did not reproduce.
 
 ## First message for a fresh Claude Code session
 
